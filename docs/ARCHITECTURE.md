@@ -1,0 +1,94 @@
+# ERP architecture and implementation plan
+
+M00 plan, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+
+## One desktop app and one database
+
+React and TypeScript render the Tauri desktop window. A small set of typed Tauri commands hands requests to Rust. Rust validates each request and performs all writes through one database service. SQLite remains authoritative. The release bundles the frontend assets for offline work. The later static viewer opens exported files locally and has read-only projections. It shares golden fixtures with the desktop to check that both paths produce the same results.
+
+```mermaid
+flowchart LR
+    UI[React desktop UI] --> IPC[Typed Tauri commands]
+    IPC --> Core[Rust domain services]
+    Core --> DB[(Local SQLite)]
+    DB --> Jobs[Rust snapshot and export jobs]
+    Jobs --> Files[Local XLSX or SQLite snapshot files]
+    Files --> Viewer[Static read-only viewer opened by the user]
+```
+
+| Proposed location | Responsibility |
+|---|---|
+| `src/` | Desktop shell, feature views, accessibility, form drafts, Tailwind CSS tokens, shadcn-style shared components and typed command calls. Use the bundled frontend and a local-only development entry point. |
+| `src-tauri/src/` | Typed command boundary, shared money/quantity/date types and Rust modules for catalogue/parties, stock/production, dispatch/customer accounts, wages, suppliers/materials, reporting and export. Commands call the same services exercised by domain tests. |
+| `src-tauri/migrations/` | Forward SQLite migrations, starting at M02. Use application-managed local data paths for the live database, photos and settings. Keep synthetic fixtures in the test tree, with temporary databases created by tests. |
+| `viewer/` from M13 | Static code with bounded, versioned XLSX/SQLite import, local validation and parity tests against desktop read projections. Use synthetic fixtures for hosting tests. |
+
+## Schema concept and invariants
+
+The groups below describe ownership and relationships. Add tables and migrations with their own milestones so existing data can upgrade incrementally.
+
+| Starts | Data and invariants |
+|---|---|
+| M02 | Schema versions, versioned fiscal settings, reference counters, committed data revision, request IDs and audit. Business date is canonical AD, with separately recorded posting timestamp and an immutable sequence for same-date ordering. References remain unique per type/fiscal numbering policy and persist through edits. Verify the BS conversion source, supported range and fiscal boundary fixtures before exposing the calendar. |
+| M03–M04 | Articles with immutable packing mode/capacity and a matching big-carton SKU, colours, costs/prices, materials, suppliers, customers, branches, collection locations and opening entries. Movements point to their source. Opening finished stock distinguishes packed and unpacked counts. Opening stock and dues stay distinguishable from regular activity. Keep customer and supplier ledgers distinct. |
+| M05–M06 | Production headers with effective daily uniqueness per department, production lines and material/finished-stock movement streams. Dispatch lines preserve variant, packing mode, capacity, carton SKU, quantity, cost and price snapshots. Dispatch creates the customer obligation and stock changes atomically. Effective movements derive packed, unpacked, damaged and shortage quantities. Replayed production uses the unpacked stock available after prior effective transactions. |
+| M07–M08 | Extend the M06 obligation service with receipts, cash allocations, advances, waivers, linked returns/refunds and revision history. Balances are projections of effective entries. Preserve the cash event and its date through allocation changes. A return links to the original dispatch line where known. Replay and preview dependent changes before committing an edit, void, reversal or backdate. |
+| M09–M10 | Department cash payments and explicit production coverage, plus material receipts, consumption and supplier payable, cash payment and advance allocation events. Keep amounts with unknown estimates explicit. An application of supplier advance offsets a payable using an existing payment. Explicit allocation is the proposed starting rule, pending confirmation of eligibility and dates before M10. |
+| M11–M13 | Rust report projections shared by internal exports and viewer parity fixtures. Customer-facing outputs have a deliberately limited data model. Safe snapshot/backup uses a consistent SQLite image with a revision. Backup and restore also handle managed photos/settings. |
+
+- Use one Rust write entry point. Validate input and obtain a write transaction before checking dependent state. Parameterize SQL, enable foreign keys on every connection, enforce unique and checked constraints, and commit relationships, movements, allocations, reference counters, audit and revision together. A retry with the same request ID and input returns the original successful result. Reject reuse of an ID with different input. A failed operation leaves the previous committed state intact.
+- Use integer paisa, integer pairs and bounded scaled decimals for materials. Choose and record precision and bounds by M02 for exact arithmetic, then verify units when materials are introduced. Use checked intermediate arithmetic for calculations and lossless decimal strings across IPC where JavaScript integers could lose precision. Preserve null for unknown estimates and treat business rounding rules as tested domain rules.
+- Keep immutable internal IDs and append-only audit with effective revisions, voids and linked reversals. Replay effective events in business-date and immutable-sequence order where dependent balances or carton use must change. Require confirmation when replay changes a manually selected allocation. Keep stock, margin and balances derived from their source events.
+- Process export jobs after commit from a consistent snapshot. A failed or locked export leaves the prior usable export and committed data available. Prevent an older export from overwriting a newer revision. Before migration, take a consistent backup. For restore, verify a staged copy with SQLite integrity and foreign-key checks before replacing active data.
+
+## Packing and stock rules
+
+The owner approved tracking packed and unpacked stock separately and removing shipped loose pairs from the production remainder. The operating details below are proposed defaults for the affected milestones. They keep physical packaging visible and make corrections replayable.
+
+| Event | Proposed deterministic handling |
+|---|---|
+| Opening stock and physical counts | Enter full cartons and unpacked pairs separately per article-colour, with damaged pairs separate. For a pairs-only count, ask the operator for the physical split. Reconcile all buckets to the supplied count. For count corrections, record the resulting counts or specify the adjusted bucket and reason. Opening and physical counts create no new carton consumption. |
+| Finished production | Cover any recorded shortage with incoming pairs first. Add remaining new pairs to that variant's unpacked stock. Form as many full cartons as fit the article's fixed capacity and consume that many units of its matching big-carton SKU. Keep the remainder available for later production or dispatch. Upper production changes neither stock nor cartons. If the carton SKU would go negative, show the proposed deduction and request confirmation before committing production. |
+| Dispatch of cartons and loose pairs | Reserve the entered full cartons from packed stock first. Fulfil loose pairs from unpacked stock, then open the minimum number of existing cartons to supply any remaining loose pairs. Move the leftovers from opened cartons to unpacked stock. The dispatch neither consumes a new carton nor credits a previously consumed carton back to supplies. If there are enough pairs but insufficient full cartons in the requested form, show the split and ask the operator to correct the stock count or change the dispatch quantities. D06 permits warned sell-through of existing archived stock only. |
+| Confirmed negative finished stock | If total stock is insufficient, preview the planned movement from existing stock and the shortage. Track unfulfilled pairs as a separate shortage after confirmation. Keep physical carton and unpacked counts nonnegative. Net sellable pairs equal packed pairs plus unpacked pairs minus shortage. If a requested carton is missing, count its missing pairs as shortage and keep any remaining loose stock that was not part of the loose request. Cover shortages oldest first when finished production adds new pairs. |
+| Returns and historical corrections | For sellable returns, default to unpacked pairs and allow an explicit intact-carton count when physically received. A damaged return affects only damaged stock. A return records the physical quantities that came back. Clear an existing shortage through new production or an audited count reconciliation if the count resolves it. Returns add no carton consumption. When an edit, void, reversal or backdate affects prior stock, replay by business date and immutable sequence. Preview changed packing and carton material deltas, validate later dispatches, and commit the effects together. Reject a correction that would leave an unreconciled dispatch. |
+
+In the approved boxed example, producing 210 pairs yields 10 full cartons and 10 unpacked pairs. Dispatching those 10 leaves 10 full cartons and zero unpacked pairs. Production of 10 more carries 10 unpacked pairs forward without using a carton. Production of the next 10 reaches 11 full cartons and zero unpacked pairs. Across those postings, only 11 units of the boxed-carton SKU are used. [Packing acceptance cases](TEST_CASES.md#packing-stock-and-material-case-details).
+
+## Proposed tool versions
+
+Use one npm lockfile for the desktop frontend and `Cargo.lock` for Rust. Pin the working Rust toolchain and record the Node/npm baseline in M01 after the first successful build. The versions here are planning candidates. The app build, crate feature set and package resolution are still to verify.
+
+| Part | Candidate and reason |
+|---|---|
+| System JavaScript | Node 24 LTS via `nodejs-lts-krypton`. M00 verified Node 24.22.3 with npm 12.2.3. Vite supports this Node line. [M00 results](STATUS.md#verification-evidence), [Node LTS releases](https://nodejs.org/en/about/previous-releases), [Vite requirements](https://vite.dev/guide/). |
+| Frontend | React and React DOM 19.3, TypeScript 7.0, Vite 8.4 and its React plugin 6.3 are a candidate set based on the upstream React/TS starter. Keep Node types aligned with Node 24 if needed. Use Tailwind CSS and shadcn-style shared components, one project-local linter (the starter uses Oxlint), and a compatible stable Vitest release for frontend tests. Validate the chosen scripts and Tauri integration in M01. [React versions](https://react.dev/versions), [Vite React/TS starter](https://github.com/vitejs/vite/blob/main/packages/create-vite/template-react-ts/package.json), [Vite supported versions](https://vite.dev/releases), [Vitest prerequisites](https://vitest.dev/guide/). |
+| Desktop and Rust | Tauri 2 with matching stable generation of the project-local JS CLI, API and Rust build crates. The Tauri 2.13.0 Rust crate declares Rust 1.92 or newer. M00 verified stable Rust 1.100.1. Compile the actual dependencies and pin the working toolchain in M01. [M00 results](STATUS.md#verification-evidence), [Tauri crate manifest](https://docs.rs/crate/tauri/2.13.0/source/Cargo.toml), [Tauri CLI](https://v2.tauri.app/reference/cli/). |
+| Database at M02 | Candidate `rusqlite` 0.43 with `bundled` and `backup`. Resolve the exact version and bundled SQLite on the pinned Rust toolchain when M02 starts. [rusqlite feature list](https://docs.rs/crate/rusqlite/0.43.0/features). |
+
+## Milestone dependencies and acceptance
+
+| Checkpoint | Dependency and result to verify |
+|---|---|
+| M00 → M01 | Verify the development prerequisites and obtain separate owner authorization to start M01. M01 adds the frontend and native scaffold, local-only permissions, Git ignores and locked builds, and verifies Linux launch and shell UX. Confirm only the M01 shell portion of AC05 here. |
+| M02 → M04 | Build the storage/typed command foundation on M01 using the approved fiscal policy (AC01–03, AC15). Model fixed packing and separate carton SKUs in M03 (AC04–05). Use those services for opening counts and packing split reconciliation in M04 (AC06). |
+| M05 → M08 | M05 implements finished-production carton usage and split stock (AC07–08). M06 posts stock plus the canonical customer obligation and verifies the complete production-dispatch-production remainder example (AC07, AC09–10). M07 adds receipts, advances and settlements to the same service and completes advance application in dispatch (AC11–12). M08 depends on these services for returns and correction replay (AC13). |
+| M09 → M12 | Build wage coverage on production (AC14), and supplier/material receipts, payments and advances on the existing stock and payable foundations (AC16). Build report and print projections from the effective ledgers (AC17–18), then connect exports and recovery UI to snapshots and revisions (AC19–20). |
+| M13 → M15 | Verify viewer parity with exported fixtures (AC21). Package and run release checks on Linux and each available target OS (AC22). Reconcile an owner-run synthetic pilot and a separate restore before approved opening-data import (AC23). |
+
+## Development and verification commands
+
+The commands below are planned from the repository root after M01 creates the scripts, manifests and lockfiles. They were not run during M00. Cargo commands require the project Rust toolchain. npm commands use project-local tools. All app checks use synthetic data.
+
+| Purpose | Command |
+|---|---|
+| Install the project's locked frontend packages in an existing scaffold | `npm ci` |
+| Open the actual desktop app in development | `npm run tauri -- dev` |
+| Check frontend lint, types and tests | `npm run lint`, `npm run typecheck`, `npm test` |
+| Build frontend assets | `npm run build` |
+| Check Rust formatting and lint | `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` |
+| Run Rust tests | `cargo test --manifest-path src-tauri/Cargo.toml --locked` |
+| Build release executable without installing a desktop package | `npm run tauri -- build --no-bundle` |
+| Build the selected packages, after platform prerequisites are verified | `npm run tauri -- build` at M14 |
+
+For M01, open the actual Tauri window on Linux. Use the mouse and keyboard to navigate tabs, switch theme, inspect focus and reopen the app. Later manual checks cover synthetic transaction totals, customer-safe print, export/viewer parity and a restore into a separate test copy. Record each observed result in [project status](STATUS.md).
