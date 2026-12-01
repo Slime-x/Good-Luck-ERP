@@ -28,6 +28,14 @@ All amounts are NPR, stored exactly as paisa. Use fictional records, isolated da
 
 For every completed milestone record test ID, test file/command, actual result, and manual evidence or explicit pending reason in STATUS.md. Add regression case for every accounting/inventory bug discovered later.
 
+## M01 shell acceptance
+
+AC05 covers the desktop shell at M01. Test module access from the sidebar, the overview cards and keyboard-driven module search. Verify tab reuse, active-tab selection after closing, shortcuts, visible focus, narrow and wide layouts, and theme and tab restoration after reopen. Empty screens describe each planned module without posting controls or business figures. The record persistence and form cases in AC05 are verified with their corresponding features.
+
+For changes to either Obsidian variant, check normal-size text at 4.5:1 or higher on its surfaces and focus and selection markers at 3:1 or higher against adjacent surfaces. In the native window, use the mouse and shortcut to switch themes and verify that keyboard focus is visible in the picker and on the selected tab. [W3C text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [W3C non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
+The [Linux walkthrough](../README.md#manual-m01-checklist) exercises the native window. Exact automated and native results belong in [project status](STATUS.md#m01--desktop-shell).
+
 ## Packing, stock and material case details
 
 These cases extend the existing acceptance IDs. At M00 their inputs and expected results are documentation. Implement executable tests in the listed milestone. Details marked *proposed* follow the [packing plan](ARCHITECTURE.md#packing-and-stock-rules) and require confirmation before implementation of that case.

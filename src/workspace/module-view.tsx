@@ -1,0 +1,102 @@
+import { ArrowRight, ChevronRight, Layers3 } from 'lucide-react'
+import { Button } from '../components/ui/button'
+import { EmptyState } from '../components/ui/empty-state'
+import { modules, type ModuleId } from './modules'
+
+const quickModules = [
+  'inventory',
+  'production',
+  'dispatches',
+  'customers',
+] as const
+
+export function ModuleView({
+  active,
+  onOpenModule,
+  onBrowse,
+}: {
+  active: ModuleId
+  onOpenModule: (id: ModuleId) => void
+  onBrowse: () => void
+}) {
+  const { label, description, icon } = modules[active]
+  const isOverview = active === 'overview'
+
+  return (
+    <div className="workspace-content mx-auto max-w-[1120px]">
+      <div className="mb-5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <span>Workspace</span>
+        <ChevronRight size={13} aria-hidden="true" />
+        <span className="text-foreground">{label}</span>
+      </div>
+      <header className="mb-7">
+        <h1 className="text-[2rem] leading-tight font-semibold tracking-[-0.045em]">
+          {label}
+        </h1>
+        {!isOverview && (
+          <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
+            {description}
+          </p>
+        )}
+      </header>
+
+      {isOverview ? (
+        <>
+          <EmptyState
+            featured
+            icon={Layers3}
+            title="Your workspace is ready"
+            description="Stock, collections and factory activity will appear here as the corresponding modules become available."
+          >
+            <Button variant="primary" onClick={onBrowse}>
+              Browse modules
+              <ArrowRight size={15} aria-hidden="true" />
+            </Button>
+          </EmptyState>
+          <section aria-labelledby="quick-modules" className="mt-8">
+            <h2
+              id="quick-modules"
+              className="mb-3.5 text-base font-semibold tracking-tight"
+            >
+              Open a module
+            </h2>
+            <div className="quick-modules grid gap-3.5">
+              {quickModules.map((id) => {
+                const { label, description, icon: Icon } = modules[id]
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    onClick={() => onOpenModule(id)}
+                    className="quick-module group flex cursor-pointer flex-col items-start rounded-xl border border-border bg-card px-4 py-3.5 text-left transition-colors hover:border-primary/45 hover:bg-accent/30"
+                  >
+                    <span className="mb-3 flex w-full items-center justify-between">
+                      <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground">
+                        <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <ArrowRight
+                        className="text-muted-foreground group-hover:text-accent-foreground"
+                        size={15}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span className="text-sm font-semibold">{label}</span>
+                    <span className="mt-1 text-xs leading-5 text-muted-foreground">
+                      {description}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        </>
+      ) : (
+        <EmptyState icon={icon} title="Available in a future milestone">
+          <Button variant="outline" onClick={() => onOpenModule('overview')}>
+            Back to overview
+          </Button>
+        </EmptyState>
+      )}
+    </div>
+  )
+}

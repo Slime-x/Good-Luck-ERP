@@ -80,3 +80,15 @@ The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS 
 - **D09.** Supplier advances are in scope for M10. Confirm the method and effective date for allocating advances to later bills. The plan uses a distinct cash event and an explicit allocation as its initial proposal. Approve rules separately before enabling complex supplier returns or adjustments.
 
 The owner approved prerequisite installation in principle and then separately approved executing `sudo pacman -Syu --needed webkit2gtk-4.1 nodejs-lts-krypton npm rustup` after reviewing the full system update and package changes. [Setup procedure](M00_SETUP.md#after-approval).
+
+## M01 scope and shell choices · 2026-12-01
+
+The owner confirmed M00 at `92a1bd0` and authorized M01 only. The shell groups planned desktop areas in the sidebar and module picker. It keeps Overview open and restores the open tabs and selected theme within each WebView origin. The initial theme follows the system. Below 761 CSS pixels the sidebar gives way to the module picker. These choices affect workspace navigation and presentation.
+
+The installed Oxlint binary exited with an illegal instruction during the Linux check. ESLint 10 with TypeScript and React Hooks rules is the project linter. The locked TypeScript 6.0 release satisfies the linter parser’s supported range. The local Rust and frontend build commands are recorded in [architecture](ARCHITECTURE.md#development-and-verification-commands).
+
+The owner selected Obsidian for M01 dark mode. Its background is `#09090B`, sidebar `#111113`, cards `#18181B`, borders and selected surfaces `#27272A`, primary text `#FAFAFA`, muted text `#A1A1AA`, and interactive accent `#D4D4D8`. The accent also identifies keyboard focus and the current sidebar module.
+
+The owner requested the Obsidian treatment for light mode as well. The paired light palette uses a `#FAFAFA` background, `#F4F4F5` sidebar, white cards, `#D4D4D8` borders, and `#E4E4E7` selection fills. Primary and muted text use `#18181B` and `#52525B`. The `#27272A` accent carries through to actions, focus and selection markers.
+
+The owner approved M01, including both Obsidian themes, and authorized publishing the verified checkpoint to GitHub. M02 requires separate authorization.

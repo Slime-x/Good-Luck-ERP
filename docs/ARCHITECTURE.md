@@ -1,6 +1,6 @@
 # ERP architecture and implementation plan
 
-M00 plan, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+M00 plan and M01 implementation, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
 
 ## One desktop app and one database
 
@@ -55,16 +55,25 @@ The owner approved tracking packed and unpacked stock separately and removing sh
 
 In the approved boxed example, producing 210 pairs yields 10 full cartons and 10 unpacked pairs. Dispatching those 10 leaves 10 full cartons and zero unpacked pairs. Production of 10 more carries 10 unpacked pairs forward without using a carton. Production of the next 10 reaches 11 full cartons and zero unpacked pairs. Across those postings, only 11 units of the boxed-carton SKU are used. [Packing acceptance cases](TEST_CASES.md#packing-stock-and-material-case-details).
 
-## Proposed tool versions
+## Tool versions
 
-Use one npm lockfile for the desktop frontend and `Cargo.lock` for Rust. Pin the working Rust toolchain and record the Node/npm baseline in M01 after the first successful build. The versions here are planning candidates. The app build, crate feature set and package resolution are still to verify.
+`package-lock.json` and `src-tauri/Cargo.lock` record the exact desktop dependencies. `rust-toolchain.toml` pins Rust 1.100.1 with rustfmt and Clippy. The Linux JavaScript baseline is Node 24.22.3 and npm 12.2.3.
 
-| Part | Candidate and reason |
+| Part | M01 implementation |
 |---|---|
-| System JavaScript | Node 24 LTS via `nodejs-lts-krypton`. M00 verified Node 24.22.3 with npm 12.2.3. Vite supports this Node line. [M00 results](STATUS.md#verification-evidence), [Node LTS releases](https://nodejs.org/en/about/previous-releases), [Vite requirements](https://vite.dev/guide/). |
-| Frontend | React and React DOM 19.3, TypeScript 7.0, Vite 8.4 and its React plugin 6.3 are a candidate set based on the upstream React/TS starter. Keep Node types aligned with Node 24 if needed. Use Tailwind CSS and shadcn-style shared components, one project-local linter (the starter uses Oxlint), and a compatible stable Vitest release for frontend tests. Validate the chosen scripts and Tauri integration in M01. [React versions](https://react.dev/versions), [Vite React/TS starter](https://github.com/vitejs/vite/blob/main/packages/create-vite/template-react-ts/package.json), [Vite supported versions](https://vite.dev/releases), [Vitest prerequisites](https://vitest.dev/guide/). |
-| Desktop and Rust | Tauri 2 with matching stable generation of the project-local JS CLI, API and Rust build crates. The Tauri 2.13.0 Rust crate declares Rust 1.92 or newer. M00 verified stable Rust 1.100.1. Compile the actual dependencies and pin the working toolchain in M01. [M00 results](STATUS.md#verification-evidence), [Tauri crate manifest](https://docs.rs/crate/tauri/2.13.0/source/Cargo.toml), [Tauri CLI](https://v2.tauri.app/reference/cli/). |
+| Frontend | React and React DOM 19.3.1, TypeScript 6.0.3, Vite 8.4.0 with React plugin 6.3.0, and Tailwind CSS 4.3.5. Local shadcn-style primitives use shared theme tokens, class variants and native HTML controls. Inter and its SIL Open Font License notice are bundled with the app. |
+| Checks | ESLint 10.16.0 with TypeScript and React Hooks rules, Prettier, Vitest 5.1.2 with Testing Library and jsdom, and Rust formatting, Clippy and unit tests. |
+| Desktop | The project-local Tauri CLI, Tauri crate and Wry runtime are on Tauri 2.13.0. The native project uses the host WebKitGTK and GTK on Linux. |
 | Database at M02 | Candidate `rusqlite` 0.43 with `bundled` and `backup`. Resolve the exact version and bundled SQLite on the pinned Rust toolchain when M02 starts. [rusqlite feature list](https://docs.rs/crate/rusqlite/0.43.0/features). |
+
+## M01 desktop workspace
+
+- `src/workspace/modules.ts` defines the sidebar groups, tab labels, module search and empty screens from a shared module catalogue. Opening balances, exports, backups and recovery appear under Data & backups. The later viewer is a separate product.
+- `src/workspace/app.tsx` and `tab-strip.tsx` coordinate module selection, accessible tab and panel focus, and shortcuts. Overview stays open. Closing the active tab selects its right neighbour, then its left neighbour if needed. Narrow windows use the module picker when the sidebar is hidden.
+- `src/workspace/preferences.ts` stores theme and the list of open module IDs in WebView local storage. The first theme follows the system. These preferences are scoped to the WebView origin, so the development and release executables have separate preferences. Malformed or obsolete tab preferences recover to supported IDs.
+- `src/components/ui/` holds the shared button, dialog, keycap and empty state. `src/styles.css` defines Tailwind theme tokens, focus styling and breakpoints. Obsidian light and dark share the semantic token names and use their respective neutral accents for focus, primary actions and selection markers.
+- `src-tauri/src/main.rs` creates one native window and limits navigation to the development origin or the bundled Tauri origins. It denies additional windows. The Tauri configuration grants zero native capabilities, has no plugins, and applies a release Content Security Policy that blocks network connections and permits local bundled scripts, styles, images and fonts. Vite binds to `127.0.0.1:1420` and serves the development policy, including loopback hot reload.
+- Shell fixtures use synthetic module IDs and local preferences in `src/workspace/app.test.tsx`. The test bootstrap is in `src/test/`.
 
 ## Milestone dependencies and acceptance
 
@@ -78,12 +87,13 @@ Use one npm lockfile for the desktop frontend and `Cargo.lock` for Rust. Pin the
 
 ## Development and verification commands
 
-The commands below are planned from the repository root after M01 creates the scripts, manifests and lockfiles. They were not run during M00. Cargo commands require the project Rust toolchain. npm commands use project-local tools. All app checks use synthetic data.
+Run these commands from the repository root. Cargo selects the pinned project toolchain. npm uses project-local tools. All app checks use synthetic data.
 
 | Purpose | Command |
 |---|---|
 | Install the project's locked frontend packages in an existing scaffold | `npm ci` |
 | Open the actual desktop app in development | `npm run tauri -- dev` |
+| Check frontend formatting | `npm run format:check` |
 | Check frontend lint, types and tests | `npm run lint`, `npm run typecheck`, `npm test` |
 | Build frontend assets | `npm run build` |
 | Check Rust formatting and lint | `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings` |
@@ -91,4 +101,4 @@ The commands below are planned from the repository root after M01 creates the sc
 | Build release executable without installing a desktop package | `npm run tauri -- build --no-bundle` |
 | Build the selected packages, after platform prerequisites are verified | `npm run tauri -- build` at M14 |
 
-For M01, open the actual Tauri window on Linux. Use the mouse and keyboard to navigate tabs, switch theme, inspect focus and reopen the app. Later manual checks cover synthetic transaction totals, customer-safe print, export/viewer parity and a restore into a separate test copy. Record each observed result in [project status](STATUS.md).
+For M01, use the [Linux launch and walkthrough](../README.md#launch-on-linux). Later manual checks cover synthetic transaction totals, customer-safe print, export/viewer parity and a restore into a separate test copy. Record each observed result in [project status](STATUS.md).

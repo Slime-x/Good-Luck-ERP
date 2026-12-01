@@ -1,0 +1,15 @@
+[package]
+name = "good-luck-footwear-erp"
+version = "0.1.0"
+description = "Good Luck Footwear ERP desktop workspace"
+edition = "2024"
+rust-version = "1.100"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", default-features = false, features = ["wry", "compression"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

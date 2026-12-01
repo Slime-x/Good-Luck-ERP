@@ -1,0 +1,86 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use tauri::{Url, WebviewWindowBuilder};
+
+fn allow_navigation(url: &Url, development_url: Option<&Url>) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if let Some(development_url) = development_url {
+        return url.origin() == development_url.origin();
+    }
+
+    // Tauri uses the custom protocol on Linux/macOS and an HTTP(S) origin on Windows.
+    matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    )
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let config = app.config();
+            let development_url = if tauri::is_dev() {
+                config.build.dev_url.clone()
+            } else {
+                None
+            };
+            WebviewWindowBuilder::from_config(app, &config.app.windows[0])?
+                .on_navigation(move |url| allow_navigation(url, development_url.as_ref()))
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to run Good Luck Footwear ERP");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packaged_assets_are_allowed_on_tauri_origins() {
+        for url in [
+            "tauri://localhost/",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/",
+        ] {
+            assert!(allow_navigation(&Url::parse(url).unwrap(), None), "{url}");
+        }
+    }
+
+    #[test]
+    fn packaged_app_rejects_external_and_local_file_navigation() {
+        for url in [
+            "https://example.com/",
+            "http://127.0.0.1:1420/",
+            "tauri://external/",
+            "https://tauri.localhost.example.com/",
+            "http://tauri.localhost:1420/",
+            "http://someone@tauri.localhost/",
+            "file:///tmp/example.html",
+            "data:text/plain,example",
+        ] {
+            assert!(!allow_navigation(&Url::parse(url).unwrap(), None), "{url}");
+        }
+    }
+
+    #[test]
+    fn development_is_limited_to_the_configured_origin() {
+        let dev = Url::parse("http://127.0.0.1:1420/").unwrap();
+        assert!(allow_navigation(
+            &dev.join("#overview").unwrap(),
+            Some(&dev)
+        ));
+        assert!(!allow_navigation(
+            &Url::parse("http://127.0.0.1:1421/").unwrap(),
+            Some(&dev)
+        ));
+        assert!(!allow_navigation(
+            &Url::parse("https://example.com/").unwrap(),
+            Some(&dev)
+        ));
+    }
+}

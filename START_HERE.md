@@ -1,8 +1,8 @@
 # Start here — Good Luck Footwear Codex kit
 
-This planning package consolidates the earlier factory requirements, 54-answer interview, final accounting/packing clarifications, GUI selection and final eight answers. Latest user instructions override v0.2. Proposed assumptions are identified in [DECISIONS.md](docs/DECISIONS.md). There is no application implementation yet.
+This planning package consolidates the earlier factory requirements, 54-answer interview, final accounting/packing clarifications, GUI selection and final eight answers. Latest user instructions override v0.2. Proposed assumptions are identified in [DECISIONS.md](docs/DECISIONS.md).
 
-M00 is verified for this checkout. M01 requires separate owner authorization. Start with the [current status](docs/STATUS.md), [M00 setup guide](docs/M00_SETUP.md) and [owner-approved decisions](docs/DECISIONS.md#owner-approval-and-corrections--2026-12-01).
+M00 is verified at `92a1bd0`. The M01 desktop shell is verified on Linux and owner-approved. See the [current status](docs/STATUS.md), [launch guide](README.md#launch-on-linux), [M00 setup guide](docs/M00_SETUP.md) and [owner-approved decisions](docs/DECISIONS.md#owner-approval-and-corrections--2026-12-01).
 
 The first four steps below are for initializing a fresh copy of the planning package. Use the current status when resuming this repository.
 
