@@ -1,6 +1,6 @@
 # ERP architecture and implementation plan
 
-M00 plan and M01 implementation, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+M00 plan and M01–M02 implementation, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
 
 ## One desktop app and one database
 
@@ -64,7 +64,7 @@ In the approved boxed example, producing 210 pairs yields 10 full cartons and 10
 | Frontend | React and React DOM 19.3.1, TypeScript 6.0.3, Vite 8.4.0 with React plugin 6.3.0, and Tailwind CSS 4.3.5. Local shadcn-style primitives use shared theme tokens, class variants and native HTML controls. Inter and its SIL Open Font License notice are bundled with the app. |
 | Checks | ESLint 10.16.0 with TypeScript and React Hooks rules, Prettier, Vitest 5.1.2 with Testing Library and jsdom, and Rust formatting, Clippy and unit tests. |
 | Desktop | The project-local Tauri CLI, Tauri crate and Wry runtime are on Tauri 2.13.0. The native project uses the host WebKitGTK and GTK on Linux. |
-| Database at M02 | Candidate `rusqlite` 0.43 with `bundled` and `backup`. Resolve the exact version and bundled SQLite on the pinned Rust toolchain when M02 starts. [rusqlite feature list](https://docs.rs/crate/rusqlite/0.43.0/features). |
+| Database at M02 | `rusqlite` 0.43.0 with bundled SQLite 3.54.1 and the Backup API. [Database foundation](DATABASE.md) · [rusqlite features](https://docs.rs/crate/rusqlite/0.43.0/features). |
 
 ## M01 desktop workspace
 
@@ -72,8 +72,12 @@ In the approved boxed example, producing 210 pairs yields 10 full cartons and 10
 - `src/workspace/app.tsx` and `tab-strip.tsx` coordinate module selection, accessible tab and panel focus, and shortcuts. Overview stays open. Closing the active tab selects its right neighbour, then its left neighbour if needed. Narrow windows use the module picker when the sidebar is hidden.
 - `src/workspace/preferences.ts` stores theme and the list of open module IDs in WebView local storage. The first theme follows the system. These preferences are scoped to the WebView origin, so the development and release executables have separate preferences. Malformed or obsolete tab preferences recover to supported IDs.
 - `src/components/ui/` holds the shared button, dialog, keycap and empty state. `src/styles.css` defines Tailwind theme tokens, focus styling and breakpoints. Obsidian light and dark share the semantic token names and use their respective neutral accents for focus, primary actions and selection markers.
-- `src-tauri/src/main.rs` creates one native window and limits navigation to the development origin or the bundled Tauri origins. It denies additional windows. The Tauri configuration grants zero native capabilities, has no plugins, and applies a release Content Security Policy that blocks network connections and permits local bundled scripts, styles, images and fonts. Vite binds to `127.0.0.1:1420` and serves the development policy, including loopback hot reload.
+- `src-tauri/src/main.rs` creates one native window and limits navigation to the development origin or the bundled Tauri origins. It denies additional windows. The M01 configuration granted zero native capabilities and applied a release Content Security Policy for local bundled assets. M02 adds a local-only database capability and its IPC endpoint. The app has no plugins. Vite binds to `127.0.0.1:1420` and serves the development policy, including loopback hot reload.
 - Shell fixtures use synthetic module IDs and local preferences in `src/workspace/app.test.tsx`. The test bootstrap is in `src/test/`.
+
+## M02 database foundation
+
+The Tauri setup opens the managed SQLite database before starting the shell. The Rust database service owns schema migrations, writes, fiscal issuance, audit, revision and recovery. The renderer calls five scoped commands and sees an error page if startup fails. See the [schema and migration history](DATABASE.md#schema-and-migration-history), [backup and restore design](DATABASE.md#snapshot-and-restoration) and [manual verification](DATABASE.md#manual-m02-checklist-on-linux).
 
 ## Milestone dependencies and acceptance
 

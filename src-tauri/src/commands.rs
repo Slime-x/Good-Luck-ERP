@@ -1,0 +1,125 @@
+use std::sync::Arc;
+
+use good_luck_footwear_erp::{
+    Error,
+    calendar::{BusinessDate, Calendar, CalendarDates, supported_dates},
+    db::{Database, DatabaseStatus, FiscalPolicy, Snapshot},
+};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use uuid::Uuid;
+
+pub struct Storage(pub Result<Arc<Database>, CommandError>);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    code: &'static str,
+    message: String,
+}
+
+type CommandResult<T> = Result<T, CommandError>;
+
+impl From<Error> for CommandError {
+    fn from(error: Error) -> Self {
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl Storage {
+    fn database(&self) -> CommandResult<&Arc<Database>> {
+        self.0.as_ref().map_err(Clone::clone)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    #[serde(flatten)]
+    database: DatabaseStatus,
+    first_date: CalendarDates,
+    last_date: CalendarDates,
+}
+
+#[tauri::command]
+pub async fn database_status(storage: State<'_, Storage>) -> CommandResult<Status> {
+    let database = storage.database()?.status()?;
+    let (first_date, last_date) = supported_dates();
+    Ok(Status {
+        database,
+        first_date,
+        last_date,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConvertDate {
+    calendar: Calendar,
+    date: String,
+}
+
+#[tauri::command]
+pub fn convert_date(input: ConvertDate) -> CommandResult<CalendarDates> {
+    Ok(BusinessDate::parse(input.calendar, &input.date)?.calendars())
+}
+
+#[tauri::command]
+pub async fn get_fiscal_policy(storage: State<'_, Storage>) -> CommandResult<FiscalPolicy> {
+    Ok(storage.database()?.fiscal_policy()?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetFiscalPolicy {
+    request_id: String,
+    expected_version: String,
+    start_month: u32,
+    start_day: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyChange {
+    data_revision: String,
+    policy_version: String,
+}
+
+#[tauri::command]
+pub async fn set_fiscal_policy(
+    storage: State<'_, Storage>,
+    input: SetFiscalPolicy,
+) -> CommandResult<PolicyChange> {
+    let request_id = Uuid::parse_str(&input.request_id)
+        .map_err(|_| Error::InvalidInput("Use a UUID for the request ID."))?;
+    let expected = input
+        .expected_version
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value > 0 && value.to_string() == input.expected_version)
+        .ok_or(Error::InvalidInput("Use a positive fiscal policy version."))?;
+    let result = storage.database()?.change_fiscal_policy(
+        request_id,
+        expected,
+        input.start_month,
+        input.start_day,
+    )?;
+    let version = result.fiscal_policy_version.ok_or(Error::Storage)?;
+    Ok(PolicyChange {
+        data_revision: result.revision.to_string(),
+        policy_version: version.to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn create_database_snapshot(storage: State<'_, Storage>) -> CommandResult<Snapshot> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.create_snapshot())
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}

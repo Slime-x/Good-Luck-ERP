@@ -36,6 +36,18 @@ For changes to either Obsidian variant, check normal-size text at 4.5:1 or highe
 
 The [Linux walkthrough](../README.md#manual-m01-checklist) exercises the native window. Exact automated and native results belong in [project status](STATUS.md#m01--desktop-shell).
 
+## M02 executable foundation checks
+
+| Acceptance | Checks and fixtures |
+|---|---|
+| AC01 | `src-tauri/src/db/tests.rs` applies the shipped migrations, rejects foreign-key violations and unsupported schemas, upgrades the synthetic `src-tauri/tests/fixtures/m02_v1.sql` data, and injects migration and backup failures. |
+| AC02 | `src-tauri/tests/m02_values.rs` checks exact quantities, bounds, D03 rounding, every supported date and Nepal midnight. The calendar unit checks cover every month-end and default and custom fiscal transitions across the supported years. The database cases check calendar-driven counters, suffix reuse, duplicate rejection, rollback and corrected date ordering. |
+| AC03 | The database cases abort post, edit, void and reversal after a tentative effect, retry the same request concurrently, and exit a child process before commit. The native IPC probe rejects unknown and SQL commands. |
+| AC15 | The database cases snapshot a live WAL while a write is uncommitted, verify the restored reference totals, upgrade older images with prior fiscal policies, preserve counters and reject invalid, out-of-range or blocked restores. |
+| AC05 regression | Existing M01 tests exercise navigation, keyboard and theme preferences. The native M02 script exercises database startup, error handling and reopen in isolated AppData. |
+
+The [reproducible commands and Linux checklist](DATABASE.md#manual-m02-checklist-on-linux) and [actual results](STATUS.md#m02--database-foundation) track these cases.
+
 ## Packing, stock and material case details
 
 These cases extend the existing acceptance IDs. At M00 their inputs and expected results are documentation. Implement executable tests in the listed milestone. Details marked *proposed* follow the [packing plan](ARCHITECTURE.md#packing-and-stock-rules) and require confirmation before implementation of that case.

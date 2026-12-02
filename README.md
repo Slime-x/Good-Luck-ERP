@@ -1,6 +1,6 @@
 # Good Luck Footwear ERP
 
-Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. Planned business modules show empty states.
+Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. Planned business modules show empty states.
 
 ## Launch on Linux
 
@@ -22,3 +22,5 @@ For live frontend editing, run `npm run tauri -- dev`. Tauri CLI 2.13.0 may try 
 5. Resize the window down and back up. Confirm the module picker remains reachable when the sidebar hides, the page scrolls vertically, and the selected tab remains reachable as more tabs open.
 
 See the [verification commands](docs/ARCHITECTURE.md#development-and-verification-commands) and [Linux results](docs/STATUS.md).
+
+See the [M02 database guide and manual verification checklist](docs/DATABASE.md#manual-m02-checklist-on-linux). The checklist launches an isolated Linux profile.

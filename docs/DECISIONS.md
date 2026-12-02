@@ -92,3 +92,19 @@ The owner selected Obsidian for M01 dark mode. Its background is `#09090B`, side
 The owner requested the Obsidian treatment for light mode as well. The paired light palette uses a `#FAFAFA` background, `#F4F4F5` sidebar, white cards, `#D4D4D8` borders, and `#E4E4E7` selection fills. Primary and muted text use `#18181B` and `#52525B`. The `#27272A` accent carries through to actions, focus and selection markers.
 
 The owner approved M01, including both Obsidian themes, and authorized publishing the verified checkpoint to GitHub. M02 requires separate authorization.
+
+## M02 foundation choices · 2026-12-01
+
+The owner approved the M01 checkpoint at `ccc9028` and authorized M02 only. D03 and D07 govern the exact-value and calendar services.
+
+- Material values use six decimal places as delegated engineering precision. Paisa and pairs use signed 64-bit integers with sign checks where required. Intermediate arithmetic and ties-away-from-zero rounding follow the approved D03 calculation.
+- Calendar conversion ships the three published BS years 2081–2083 and rejects other years. Fiscal configuration changes the recurring BS start month and day. Counters share their high-water mark by type prefix and displayed suffix across policy versions, including after a restore. This preserves each previously issued number even when older records are recovered.
+- Restore uses the staged SQLite image and returns the pre-restore recovery copy. The recovered data revision is the selected image's revision. M12 will refresh exports after restore and handle user-facing recovery of photos, settings and external-drive backups. M02 exposes local managed snapshot creation and keeps replacement in the Rust service.
+
+See [database implementation and limits](DATABASE.md).
+
+### M02 owner review · calendar coverage
+
+The owner requested reliable coverage through at least 2100 BS and excluded approximations. This review extends the contiguous range to 2063–2083 BS. The 2084–2100 portion remains pending authoritative calendar data. The conversion table uses fixed per-year Gregorian anchors so adding verified years preserves every existing mapping and posted date. A saved fiscal policy remains readable and restorable when a newly covered year lacks its recurring start day. Issuing a new reference for that fiscal year requires a valid policy. [Evidence and extension procedure](DATABASE.md#calendar-evidence-and-updates)
+
+On 2 December 2026 the owner approved M02 with the current coverage limit and authorized publication to GitHub main. The owner confirmed that later calendar mappings must come from verified sources. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) tracks calendar extension, an advance expiry warning and a safe update procedure before production deployment. Unrelated development milestones retain their own approval gates.

@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+release="$PWD/src-tauri/target/release/good-luck-footwear-erp"
+development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
+xvfb=${GLF_M02_XVFB:-Xvfb}
+registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
+for executable in "$release" "$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon; do
+  command -v "$executable" >/dev/null || { printf 'Missing %s\n' "$executable" >&2; exit 1; }
+done
+
+probe=$(mktemp -d /tmp/glf-m02-native.XXXXXXXX)
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+printf 'Isolated native test files in %s\n' "$probe"
+
+read -ra atspi_flags <<< "$(pkg-config --cflags --libs atspi-2 gobject-2.0)"
+cc -Wall -Wextra -Werror scripts/fixtures/window-tree.c -o "$probe/window-tree" "${atspi_flags[@]}"
+read -ra xtest_flags <<< "$(pkg-config --cflags --libs xtst x11)"
+cc -Wall -Wextra -Werror scripts/fixtures/x11-input.c -o "$probe/x11-input" "${xtest_flags[@]}"
+unset WAYLAND_DISPLAY XAUTHORITY NO_AT_BRIDGE
+export GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
+"$xvfb" -displayfd 3 -screen 0 1400x900x24 -nolisten tcp 3>"$probe/display" >"$probe/xvfb.log" 2>&1 &
+pids+=("$!")
+for attempt in {1..50}; do
+  [[ -s $probe/display ]] && break
+  sleep .1
+done
+if [[ ! -s $probe/display ]]; then
+  tail -n 10 "$probe/xvfb.log" >&2
+  exit 1
+fi
+export DISPLAY=":$(cat "$probe/display")"
+export AT_SPI_BUS_ADDRESS="unix:path=$probe/a11y.sock"
+pids+=("$(dbus-daemon --session --address="$AT_SPI_BUS_ADDRESS" --fork --print-pid)")
+"$registry" >"$probe/registry.log" 2>&1 &
+pids+=("$!")
+
+profile() {
+  export XDG_DATA_HOME="$probe/$1/data" XDG_CONFIG_HOME="$probe/$1/config" XDG_CACHE_HOME="$probe/$1/cache"
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+}
+launch() {
+  "$1" >"$probe/$2.log" 2>&1 &
+  app_pid=$!
+  pids+=("$app_pid")
+}
+expect_window() {
+  local expected=$1 current=
+  for attempt in {1..50}; do
+    current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
+    if rg -q "$expected" <<<"$current"; then return; fi
+    if rg -q 'heading M02 IPC failed' <<<"$current"; then break; fi
+    sleep .2
+  done
+  printf 'Expected %s in the window tree. Observed\n%s\n' "$expected" "$current" >&2
+  return 1
+}
+
+profile release
+launch "$release" release
+first_pid=$app_pid
+expect_window '^heading Overview$'
+release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'2\n0'
+launch "$release" locked
+expect_window '^heading Unable to open the ERP database$'
+expect_window 'database is in use'
+kill "$app_pid" "$first_pid"
+wait "$app_pid" "$first_pid" 2>/dev/null || true
+launch "$release" reopen
+expect_window '^heading Overview$'
+kill "$app_pid"
+wait "$app_pid" 2>/dev/null || true
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;')" = ok
+printf 'Release opened SQLite, reported the second-instance lock and reopened the same isolated database.\n'
+
+xapp="$probe/x11-input"
+read_app() { "$probe/window-tree" "$app_pid" "$@"; }
+selected() { expect_window "page tab \[selected\]( \[focused\])? $1\$"; }
+click_named() {
+  local geometry x y
+  geometry=$(read_app "$1")
+  read -r x y <<<"$geometry"
+  test -n "$x" && test -n "$y"
+  "$xapp" click "$x" "$y"
+}
+
+profile workspace
+launch "$release" workspace
+expect_window '^heading Overview$'
+"$xapp" activate
+selected Overview
+printf 'Native release opened at %s\n' "$("$xapp" size)"
+if [[ $(read_app) == *"Switch to light theme"* ]]; then
+  click_named 'Switch to light theme'
+fi
+expect_window 'Switch to dark theme'
+"$xapp" key Control_L k
+expect_window 'dialog Go to module'
+expect_window 'list item \[selected\] \[focused\] Overview'
+for letter in c a t a l o g u e; do "$xapp" key "$letter"; done
+"$xapp" key Return
+expect_window 'page tab \[selected\] \[focused\] Catalogue'
+"$xapp" key Control_L w
+selected Overview
+printf 'Obsidian Light keyboard focus reached the picker and the selected tab\n'
+click_named 'Switch to dark theme'
+expect_window 'Switch to light theme'
+"$xapp" key Control_L Shift_L l
+expect_window 'Switch to dark theme'
+printf 'Mouse and keyboard changed theme in both directions\n'
+
+click_named Catalogue
+selected Catalogue
+expect_window 'heading Available in a future milestone'
+click_named Inventory
+selected Inventory
+click_named Catalogue
+selected Catalogue
+read -r tab_x tab_y <<<"$(read_app Inventory | awk '$1 > 228 && $2 < 55 { print }')"
+"$xapp" click "$tab_x" "$tab_y"
+selected Inventory
+read -r tab_x tab_y <<<"$(read_app Catalogue | awk '$1 > 228 && $2 < 55 { print }')"
+"$xapp" click "$tab_x" "$tab_y"
+selected Catalogue
+test "$(read_app | rg -c 'page tab( \[[^]]+\])* (Overview|Catalogue|Inventory)$')" -eq 3
+test "$(read_app | rg -c 'page tab( \[[^]]+\])* Catalogue$')" -eq 1
+click_named 'Close Catalogue tab'
+selected Inventory
+"$xapp" key Control_L Tab
+selected Overview
+"$xapp" key Control_L Shift_L Tab
+selected Inventory
+"$xapp" key Left
+selected Overview
+"$xapp" key Right
+selected Inventory
+"$xapp" key Delete
+selected Overview
+printf 'Sidebar, tab reuse, click-to-switch, click-to-close, Ctrl+Tab, reverse cycling, arrows and Delete verified\n'
+
+"$xapp" key Control_L k
+expect_window 'dialog Go to module'
+expect_window 'combo box Find a module'
+expect_window 'list item \[selected\] \[focused\] Overview'
+for letter in b a c k u p s; do "$xapp" key "$letter"; done
+"$xapp" key Return
+selected 'Data & backups'
+"$xapp" key Control_L k
+expect_window 'dialog Go to module'
+"$xapp" key Escape
+selected 'Data & backups'
+[[ $(read_app) != *"dialog Go to module"* ]]
+"$xapp" key Control_L w
+selected Overview
+printf 'Ctrl+K picker, text search, Enter, Escape and Ctrl+W verified\n'
+
+click_named 'Inventory Finished stock and stock movements'
+selected Inventory
+click_named 'Production'
+selected Production
+click_named 'Reports'
+selected Reports
+"$xapp" resize 480 420
+test "$("$xapp" size)" = 480x420
+[[ $(read_app) != *"landmark Modules"* ]]
+expect_window 'button Go to module'
+expect_window 'button Keyboard shortcuts'
+selected Reports
+click_named 'Keyboard shortcuts'
+expect_window 'dialog Keyboard shortcuts'
+"$xapp" key Escape
+"$xapp" resize 1200 800
+test "$("$xapp" size)" = 1200x800
+expect_window 'landmark Modules'
+selected Reports
+printf 'Resized 1200×800 → 480×420 → 1200×800, with compact module access and selected tab intact\n'
+
+click_named 'Data & backups'
+selected 'Data & backups'
+click_named 'Switch to dark theme'
+expect_window 'Switch to light theme'
+"$xapp" close
+wait "$app_pid"
+launch "$release" workspace-reopen
+expect_window "^heading Data & backups$"
+"$xapp" activate
+selected 'Data & backups'
+expect_window 'Switch to light theme'
+expect_window 'page tab Inventory'
+expect_window 'page tab Production'
+expect_window 'page tab Reports'
+"$xapp" close
+wait "$app_pid"
+printf 'Native close/reopen restored dark theme, active tab and background tabs.\n'
+
+mkdir "$probe/www"
+cp scripts/fixtures/m02-ipc.html "$probe/www/index.html"
+cp scripts/fixtures/m02-ipc.js "$probe/www/"
+python3 -m http.server 1420 --bind 127.0.0.1 --directory "$probe/www" >"$probe/server.log" 2>&1 &
+server_pid=$!
+pids+=("$server_pid")
+for attempt in {1..30}; do
+  kill -0 "$server_pid"
+  if curl -fsS http://127.0.0.1:1420/ 2>/dev/null | rg -q 'M02 IPC check'; then break; fi
+  sleep .1
+done
+kill -0 "$server_pid"
+profile development
+launch "$development" ipc
+expect_window '^heading M02 IPC passes$'
+backup_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/backups"
+mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite3')
+test "${#backups[@]}" -eq 1
+test "$(sqlite3 -readonly "${backups[0]}" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n1'
+printf 'All five scoped commands, validation, duplicate retry, backup integrity and rejection of unknown commands passed through the native development WebView.\n'

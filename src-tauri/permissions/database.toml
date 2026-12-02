@@ -1,0 +1,10 @@
+[[permission]]
+identifier = "allow-database-foundation"
+description = "Read database status, convert dates, manage fiscal settings and create a managed database snapshot."
+commands.allow = [
+    "database_status",
+    "convert_date",
+    "get_fiscal_policy",
+    "set_fiscal_policy",
+    "create_database_snapshot",
+]

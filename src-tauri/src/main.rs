@@ -1,6 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Url, WebviewWindowBuilder};
+mod commands;
+
+use std::sync::Arc;
+
+use good_luck_footwear_erp::{Error, db::Database};
+use tauri::{Manager, Url, WebviewWindowBuilder};
 
 fn allow_navigation(url: &Url, development_url: Option<&Url>) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
@@ -19,7 +24,23 @@ fn allow_navigation(url: &Url, development_url: Option<&Url>) -> bool {
 
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            commands::database_status,
+            commands::convert_date,
+            commands::get_fiscal_policy,
+            commands::set_fiscal_policy,
+            commands::create_database_snapshot,
+        ])
         .setup(|app| {
+            let database = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|_| Error::Storage)
+                .and_then(|path| Database::open(&path.join("database")));
+            app.manage(commands::Storage(
+                database.map(Arc::new).map_err(Into::into),
+            ));
+
             let config = app.config();
             let development_url = if tauri::is_dev() {
                 config.build.dev_url.clone()

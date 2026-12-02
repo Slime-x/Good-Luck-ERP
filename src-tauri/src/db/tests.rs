@@ -1,0 +1,803 @@
+use std::{
+    fs,
+    process::Command,
+    sync::{Arc, Barrier},
+};
+
+use chrono::{DateTime, Utc};
+use rusqlite::{Transaction, params};
+use tempfile::{TempDir, tempdir};
+use uuid::Uuid;
+
+use super::{
+    migration::{self, MIGRATIONS, Migration},
+    *,
+};
+use crate::calendar::BusinessDate;
+
+fn fresh() -> (TempDir, Database) {
+    let dir = tempdir().unwrap();
+    let db = Database::open(dir.path()).unwrap();
+    (dir, db)
+}
+
+fn now() -> DateTime<Utc> {
+    "2026-07-17T08:00:00Z".parse().unwrap()
+}
+
+fn request(date: &str, prefix: &str) -> EventRequest<i64> {
+    EventRequest {
+        request_id: Uuid::new_v4(),
+        business_date: date.parse().unwrap(),
+        allow_backdate: true,
+        action: EventAction::Post {
+            prefix: ReferencePrefix::new(prefix).unwrap(),
+        },
+        payload: 125,
+    }
+}
+
+fn run(db: &Database, req: &EventRequest<i64>) -> Result<WriteReceipt> {
+    db.write_event_with_clock(req, now, |_, _, _| Ok(()))
+}
+
+fn scalar(connection: &Connection, sql: &str) -> i64 {
+    connection.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir.join("backups"))
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn v1(dir: &Path) -> Connection {
+    fs::create_dir(dir.join("backups")).unwrap();
+    let mut conn = open_connection(
+        &dir.join(DATABASE_FILE),
+        OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .unwrap();
+    migration::upgrade(&mut conn, &dir.join("backups"), &MIGRATIONS[..1]).unwrap();
+    conn.execute_batch(include_str!("../../tests/fixtures/m02_v1.sql"))
+        .unwrap();
+    conn
+}
+
+#[test]
+fn ac01_clean_open_foreign_keys_and_second_instance() {
+    let (dir, db) = fresh();
+    assert_eq!(db.status().unwrap().schema_version, 2);
+    let conn = db.connection().unwrap();
+    assert_eq!(scalar(&conn, "PRAGMA foreign_keys"), 1);
+    assert_eq!(scalar(&conn, "PRAGMA synchronous"), 2);
+    let journal: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal, "wal");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 2);
+    assert!(
+        conn.execute(
+            "INSERT INTO audit_log (revision, action, fiscal_policy_version)
+        VALUES (99, 'fiscal_policy', 1)",
+            []
+        )
+        .is_err()
+    );
+    drop(conn);
+    assert!(matches!(
+        Database::open(dir.path()),
+        Err(Error::AlreadyOpen)
+    ));
+    drop(db);
+    assert_eq!(
+        Database::open(dir.path())
+            .unwrap()
+            .status()
+            .unwrap()
+            .data_revision,
+        "0"
+    );
+}
+
+#[test]
+fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
+    let dir = tempdir().unwrap();
+    drop(v1(dir.path()));
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 2);
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    let next = run(&db, &request("2026-07-17", "D")).unwrap();
+    assert_eq!(next.event.unwrap().reference, "D-83/0002");
+    let old = names(dir.path()).pop().unwrap();
+    assert!(old.starts_with("erp-v0001-r1-"));
+    let old_conn = open_connection(
+        &dir.path().join("backups").join(&old),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(migration::verify_image(&old_conn).unwrap(), 1);
+    assert_eq!(revision(&old_conn).unwrap(), 1);
+    drop(old_conn);
+    let recovery = db.restore_snapshot(&old).unwrap();
+    assert_eq!(recovery.data_revision, "2");
+    assert_eq!(db.status().unwrap().schema_version, 2);
+    assert_eq!(db.status().unwrap().data_revision, "1");
+}
+
+#[test]
+fn ac01_failed_migration_rolls_back_ddl_and_data() {
+    let dir = tempdir().unwrap();
+    let mut conn = v1(dir.path());
+    let broken = [
+        Migration {
+            name: MIGRATIONS[0].name,
+            sql: MIGRATIONS[0].sql,
+        },
+        Migration {
+            name: "broken",
+            sql: "CREATE TABLE partial (id INTEGER);
+            UPDATE data_state SET revision = 90;
+            INSERT INTO missing VALUES (1);",
+        },
+    ];
+    assert!(matches!(
+        migration::upgrade(&mut conn, &dir.path().join("backups"), &broken),
+        Err(Error::MigrationFailed(_))
+    ));
+    assert_eq!(migration::verify_image(&conn).unwrap(), 1);
+    assert_eq!(revision(&conn).unwrap(), 1);
+    assert_eq!(names(dir.path()).len(), 1);
+    drop(conn);
+    assert_eq!(
+        Database::open(dir.path())
+            .unwrap()
+            .status()
+            .unwrap()
+            .schema_version,
+        2
+    );
+}
+
+#[test]
+fn ac01_backup_failure_leaves_old_schema_and_rows() {
+    let dir = tempdir().unwrap();
+    let mut conn = v1(dir.path());
+    fs::remove_dir(dir.path().join("backups")).unwrap();
+    assert!(migration::upgrade(&mut conn, &dir.path().join("backups"), MIGRATIONS).is_err());
+    assert_eq!(migration::verify_image(&conn).unwrap(), 1);
+    assert_eq!(revision(&conn).unwrap(), 1);
+}
+
+#[test]
+fn ac01_refuses_unrelated_and_future_databases() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILE);
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute("CREATE TABLE unrelated (key TEXT)", [])
+        .unwrap();
+    assert!(matches!(
+        Database::open(dir.path()),
+        Err(Error::UnsupportedDatabase)
+    ));
+    assert_eq!(
+        scalar(
+            &connection,
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'unrelated'"
+        ),
+        1
+    );
+    drop(connection);
+
+    let (dir, db) = fresh();
+    db.connection()
+        .unwrap()
+        .pragma_update(None, "user_version", 999)
+        .unwrap();
+    drop(db);
+    assert!(matches!(
+        Database::open(dir.path()),
+        Err(Error::UnsupportedDatabase)
+    ));
+}
+
+#[test]
+fn ac02_fiscal_boundary_policy_reuses_suffix_without_reusing_reference() {
+    let (_dir, db) = fresh();
+    for (date, prefix, expected) in [
+        ("2026-07-16", "D", "D-82/0001"),
+        ("2026-07-17", "D", "D-83/0001"),
+        ("2026-07-17", "P", "P-83/0001"),
+    ] {
+        assert_eq!(
+            run(&db, &request(date, prefix))
+                .unwrap()
+                .event
+                .unwrap()
+                .reference,
+            expected
+        );
+    }
+    assert!(matches!(
+        db.change_fiscal_policy(Uuid::new_v4(), 1, 8, 30),
+        Err(Error::InvalidInput(_))
+    ));
+    let id = Uuid::new_v4();
+    let change = db.change_fiscal_policy(id, 1, 5, 1).unwrap();
+    assert_eq!(change.fiscal_policy_version, Some(2));
+    assert_eq!(db.change_fiscal_policy(id, 1, 5, 1).unwrap(), change);
+    assert!(matches!(
+        db.change_fiscal_policy(id, 1, 4, 1),
+        Err(Error::RequestConflict)
+    ));
+    assert!(matches!(
+        db.change_fiscal_policy(Uuid::new_v4(), 1, 4, 1),
+        Err(Error::StaleRevision)
+    ));
+    assert_eq!(
+        run(&db, &request("2026-07-17", "D"))
+            .unwrap()
+            .event
+            .unwrap()
+            .reference,
+        "D-82/0002"
+    );
+    db.change_fiscal_policy(Uuid::new_v4(), 2, 4, 1).unwrap();
+    assert_eq!(
+        run(&db, &request("2026-07-17", "D"))
+            .unwrap()
+            .event
+            .unwrap()
+            .reference,
+        "D-83/0002"
+    );
+    assert_eq!(
+        scalar(
+            &db.connection().unwrap(),
+            "SELECT count(DISTINCT reference) FROM posted_events"
+        ),
+        5
+    );
+}
+
+#[test]
+fn ac02_database_rejects_duplicate_reference_and_counter_overflow() {
+    let (_dir, db) = fresh();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let conn = db.connection().unwrap();
+    assert!(
+        conn.execute(
+            "INSERT INTO posted_events (event_id, prefix, fiscal_policy_version, fiscal_year,
+            reference_number, initial_business_date, created_revision)
+         VALUES (?1, 'D', 1, 2083, 1, '2026-07-17', 2)",
+            [Uuid::new_v4().to_string()],
+        )
+        .is_err_and(
+            |error| matches!(error, rusqlite::Error::SqliteFailure(code, _)
+        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+        )
+    );
+    conn.execute("UPDATE reference_counters SET last_number = ?1", [i64::MAX])
+        .unwrap();
+    drop(conn);
+    assert!(matches!(
+        run(&db, &request("2026-07-17", "D")),
+        Err(Error::Overflow)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, "1");
+}
+
+#[test]
+fn ac02_invalid_prefix_future_and_backdate_are_rejected_before_post() {
+    let (_dir, db) = fresh();
+    assert!(ReferencePrefix::new("D/").is_err());
+    let mut req = request("2026-07-18", "D");
+    assert!(matches!(run(&db, &req), Err(Error::FutureDate)));
+    req.business_date = "2026-07-16".parse::<BusinessDate>().unwrap();
+    req.allow_backdate = false;
+    assert!(matches!(run(&db, &req), Err(Error::BackdateConfirmation)));
+    req.request_id = Uuid::nil();
+    assert!(matches!(run(&db, &req), Err(Error::InvalidInput(_))));
+    assert_eq!(db.status().unwrap().data_revision, "0");
+}
+
+#[test]
+fn ac03_every_event_path_rolls_back_and_corrections_keep_history() {
+    let (dir, db) = fresh();
+    db.connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE fixture_effect (
+            revision INTEGER PRIMARY KEY REFERENCES audit_log (revision),
+            value INTEGER NOT NULL);",
+        )
+        .unwrap();
+    let injected_failure = |tx: &Transaction<'_>, receipt: &WriteReceipt, _: &EventRequest<i64>| {
+        tx.execute(
+            "INSERT INTO fixture_effect VALUES (?1, 125)",
+            [receipt.revision],
+        )?;
+        Err(Error::Storage)
+    };
+    let post_request = request("2026-07-17", "D");
+    assert!(
+        db.write_event_with_clock(&post_request, now, injected_failure)
+            .is_err()
+    );
+    assert_eq!(db.status().unwrap().data_revision, "0");
+    let posted = db
+        .write_event_with_clock(&post_request, now, |tx, receipt, req| {
+            tx.execute(
+                "INSERT INTO fixture_effect VALUES (?1, ?2)",
+                params![receipt.revision, req.payload],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        db.write_event_with_clock(&post_request, now, |_, _, _| panic!("duplicate effect"))
+            .unwrap(),
+        posted
+    );
+    let event = posted.event.as_ref().unwrap();
+    let target = event.event_id;
+    let revision = posted.revision;
+    assert_eq!(event.reference, "D-83/0001");
+    let mut req = request("2026-07-16", "D");
+    let reason = String::from("synthetic correction");
+    for action in [
+        EventAction::Edit {
+            event_id: target,
+            expected_revision: revision,
+            reason: reason.clone(),
+        },
+        EventAction::Void {
+            event_id: target,
+            expected_revision: revision,
+            reason: reason.clone(),
+        },
+        EventAction::Reverse {
+            event_id: target,
+            expected_revision: revision,
+            reason: reason.clone(),
+        },
+    ] {
+        req.action = action;
+        assert!(
+            db.write_event_with_clock(&req, now, injected_failure)
+                .is_err()
+        );
+        assert_eq!(db.status().unwrap().data_revision, "1");
+    }
+    req.action = EventAction::Edit {
+        event_id: target,
+        expected_revision: revision,
+        reason: reason.clone(),
+    };
+    let edited = run(&db, &req).unwrap();
+    assert_eq!(edited.event.as_ref().unwrap(), event);
+    req.request_id = Uuid::new_v4();
+    assert!(matches!(run(&db, &req), Err(Error::StaleRevision)));
+    req.action = EventAction::Reverse {
+        event_id: target,
+        expected_revision: edited.revision,
+        reason: reason.clone(),
+    };
+    req.business_date = post_request.business_date;
+    let reversed = run(&db, &req).unwrap().event.unwrap();
+    assert_eq!(reversed.reference, "D-83/0002");
+    assert_eq!(reversed.reverses_event_id, Some(target));
+    req.request_id = Uuid::new_v4();
+    assert!(matches!(run(&db, &req), Err(Error::EventUnavailable)));
+    let other = run(&db, &request("2026-07-17", "D")).unwrap();
+    req.action = EventAction::Void {
+        event_id: other.event.as_ref().unwrap().event_id,
+        expected_revision: other.revision,
+        reason,
+    };
+    let voided = run(&db, &req).unwrap();
+    assert_eq!(voided.event, other.event);
+    req.request_id = Uuid::new_v4();
+    assert!(matches!(run(&db, &req), Err(Error::EventUnavailable)));
+    let conn = db.connection().unwrap();
+    assert_eq!(scalar(&conn, "SELECT sum(value) FROM fixture_effect"), 125);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM audit_log"), 5);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM write_requests"), 5);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM posted_events"), 3);
+    let actions: String = conn
+        .query_row(
+            "SELECT group_concat(action, ',' ORDER BY revision) FROM audit_log",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(actions, "post,edit,reverse,post,void");
+    let order: String = conn.query_row(
+        "SELECT group_concat(sequence, ',' ORDER BY initial_business_date, sequence) FROM posted_events",
+        [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(order, "1,2,3");
+    assert!(
+        conn.execute(
+            "UPDATE posted_events SET sequence = 9 WHERE sequence = 1",
+            []
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute("DELETE FROM audit_log WHERE revision = 1", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("DELETE FROM posted_events WHERE sequence = 1", [])
+            .is_err()
+    );
+    // The domain fixture table is solely for atomicity tests, outside the shipping schema.
+    conn.execute("DROP TABLE fixture_effect", []).unwrap();
+    drop(conn);
+    drop(db);
+    assert_eq!(
+        Database::open(dir.path())
+            .unwrap()
+            .status()
+            .unwrap()
+            .data_revision,
+        "5"
+    );
+}
+
+#[test]
+fn ac03_duplicate_submit_from_two_threads_returns_same_result() {
+    let (_dir, db) = fresh();
+    let db = Arc::new(db);
+    let req = Arc::new(request("2026-07-17", "D"));
+    let start = Arc::new(Barrier::new(2));
+    let receipts = std::thread::scope(|scope| {
+        let threads = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    run(&db, &req).unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(receipts[0], receipts[1]);
+    let mut changed = Arc::try_unwrap(req).unwrap();
+    changed.payload += 1;
+    assert!(matches!(run(&db, &changed), Err(Error::RequestConflict)));
+    assert_eq!(db.status().unwrap().data_revision, "1");
+}
+
+#[test]
+fn abrupt_exit_helper() {
+    if std::env::var("GLF_M02_CRASH_FIXTURE").as_deref() != Ok("1") {
+        return;
+    }
+    let path = std::env::current_dir().unwrap();
+    assert!(
+        path.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("glf-m02-crash-")
+    );
+    let db = Database::open(&path).unwrap();
+    let req = request("2026-07-17", "D");
+    db.write_event_with_clock(&req, now, |_, _, _| std::process::exit(77))
+        .unwrap();
+}
+
+#[test]
+fn ac03_abrupt_exit_releases_lock_and_leaves_no_partial_post() {
+    let dir = tempfile::Builder::new()
+        .prefix("glf-m02-crash-")
+        .tempdir()
+        .unwrap();
+    let db = Database::open(dir.path()).unwrap();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    drop(db);
+    let exit = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "db::tests::abrupt_exit_helper"])
+        .env("GLF_M02_CRASH_FIXTURE", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(exit.status.code(), Some(77));
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    let after = run(&db, &request("2026-07-17", "D")).unwrap();
+    assert_eq!(after.event.unwrap().reference, "D-83/0002");
+}
+
+#[test]
+fn ac15_snapshot_during_uncommitted_write_restores_committed_state() {
+    let (dir, db) = fresh();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let mut captured = None;
+    db.write_event_with_clock(&request("2026-07-17", "D"), now, |_, _, _| {
+        captured = Some(db.create_snapshot()?);
+        Ok(())
+    })
+    .unwrap();
+    let snapshot = captured.unwrap();
+    assert_eq!(snapshot.data_revision, "1");
+    assert_eq!(db.status().unwrap().data_revision, "2");
+    let recovery = db.restore_snapshot(&snapshot.name).unwrap();
+    assert_eq!(recovery.data_revision, "2");
+    {
+        let conn = db.connection().unwrap();
+        assert_eq!(migration::verify_image(&conn).unwrap(), 2);
+        assert_eq!(
+            scalar(&conn, "SELECT sum(reference_number) FROM posted_events"),
+            1
+        );
+    }
+    drop(db);
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    db.restore_snapshot(&recovery.name).unwrap();
+    assert_eq!(db.status().unwrap().data_revision, "2");
+}
+
+#[test]
+fn ac15_invalid_backups_leave_active_database_untouched() {
+    let (dir, db) = fresh();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let snapshot = db.create_snapshot().unwrap();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    assert!(matches!(
+        db.restore_snapshot("../erp.sqlite3"),
+        Err(Error::InvalidSnapshot)
+    ));
+
+    let backup_path = dir.path().join("backups").join(&snapshot.name);
+    let damaged = Connection::open(&backup_path).unwrap();
+    damaged.pragma_update(None, "foreign_keys", false).unwrap();
+    damaged.execute(
+        "INSERT INTO audit_log (revision, action, fiscal_policy_version) VALUES (90, 'fiscal_policy', 1)",
+        [],
+    ).unwrap();
+    drop(damaged);
+    assert!(matches!(
+        db.restore_snapshot(&snapshot.name),
+        Err(Error::InvalidSnapshot)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, "2");
+
+    let next = db.create_snapshot().unwrap();
+    let next_path = dir.path().join("backups").join(&next.name);
+    let altered = Connection::open(&next_path).unwrap();
+    altered
+        .execute("CREATE TABLE unrelated (id INTEGER)", [])
+        .unwrap();
+    drop(altered);
+    assert!(matches!(
+        db.restore_snapshot(&next.name),
+        Err(Error::InvalidSnapshot)
+    ));
+    fs::write(next_path, b"not a database").unwrap();
+    assert!(matches!(
+        db.restore_snapshot(&next.name),
+        Err(Error::InvalidSnapshot)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, "2");
+    assert_eq!(
+        scalar(
+            &db.connection().unwrap(),
+            "SELECT sum(reference_number) FROM posted_events"
+        ),
+        3
+    );
+    assert_eq!(names(dir.path()).len(), 2);
+}
+
+#[test]
+fn ac15_restore_does_not_reissue_references_from_discarded_revisions() {
+    let (_dir, db) = fresh();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let snapshot = db.create_snapshot().unwrap();
+    let later = run(&db, &request("2026-07-17", "D")).unwrap();
+    assert_eq!(later.event.unwrap().reference, "D-83/0002");
+    run(&db, &request("2026-07-17", "P")).unwrap();
+    db.restore_snapshot(&snapshot.name).unwrap();
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    assert_eq!(
+        run(&db, &request("2026-07-17", "D"))
+            .unwrap()
+            .event
+            .unwrap()
+            .reference,
+        "D-83/0003"
+    );
+    assert_eq!(
+        run(&db, &request("2026-07-17", "P"))
+            .unwrap()
+            .event
+            .unwrap()
+            .reference,
+        "P-83/0002"
+    );
+}
+
+#[test]
+fn ac15_failed_live_replacement_keeps_active_image_and_recovery_copy() {
+    let (dir, db) = fresh();
+    let snapshot = db.create_snapshot().unwrap();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    db.connection()
+        .unwrap()
+        .busy_timeout(Duration::from_millis(10))
+        .unwrap();
+    let mut blocker = open_connection(
+        &dir.path().join(DATABASE_FILE),
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .unwrap();
+    let external_writer = blocker
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(db.restore_snapshot(&snapshot.name).is_err());
+    drop(external_writer);
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    assert!(
+        names(dir.path())
+            .iter()
+            .any(|name| name.starts_with("erp-v0002-r1-"))
+    );
+    assert_eq!(
+        migration::verify_image(&db.connection().unwrap()).unwrap(),
+        2
+    );
+}
+
+#[test]
+fn ac02_events_sort_by_effective_date_then_immutable_sequence() {
+    let (_dir, db) = fresh();
+    let first = run(&db, &request("2026-07-17", "D")).unwrap();
+    run(&db, &request("2026-07-16", "D")).unwrap();
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let mut edit = request("2026-07-16", "D");
+    edit.action = EventAction::Edit {
+        event_id: first.event.unwrap().event_id,
+        expected_revision: first.revision,
+        reason: "synthetic effective date correction".into(),
+    };
+    let read_order = || {
+        db.connection()
+            .unwrap()
+            .query_row(
+                "SELECT group_concat(sequence, ',' ORDER BY a.business_date, p.sequence)
+             FROM posted_events AS p JOIN audit_log AS a ON a.revision = (
+                 SELECT max(revision) FROM audit_log WHERE event_id = p.event_id
+             )",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(read_order(), "2,1,3");
+    run(&db, &edit).unwrap();
+    assert_eq!(read_order(), "1,2,3");
+}
+
+#[test]
+fn ac03_fiscal_policy_audit_failure_rolls_back_setting_and_request() {
+    let (_dir, db) = fresh();
+    db.connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fixture_reject_audit BEFORE INSERT ON audit_log
+         BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;",
+        )
+        .unwrap();
+    let id = Uuid::new_v4();
+    assert!(db.change_fiscal_policy(id, 1, 5, 1).is_err());
+    assert_eq!(db.fiscal_policy().unwrap().version, "1");
+    assert_eq!(db.status().unwrap().data_revision, "0");
+    let conn = db.connection().unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM write_requests"), 0);
+    conn.execute_batch("DROP TRIGGER fixture_reject_audit")
+        .unwrap();
+    drop(conn);
+    let result = db.change_fiscal_policy(id, 1, 5, 1).unwrap();
+    assert_eq!(result.revision, 1);
+    assert_eq!(result.fiscal_policy_version, Some(2));
+}
+
+#[test]
+fn ac01_ac15_calendar_extension_preserves_saved_fiscal_policy_dates_and_references() {
+    let dir = tempdir().unwrap();
+    let old = v1(dir.path());
+    old.execute_batch(
+        "INSERT INTO write_requests VALUES (
+             2, '1d0a37e9-8ac1-48a6-901f-b3003473a562', zeroblob(32), '2026-07-17T08:00:00+00:00'
+         );
+         INSERT INTO fiscal_policies VALUES (2, 7, 30, 2);
+         INSERT INTO audit_log (revision, action, fiscal_policy_version) VALUES (2, 'fiscal_policy', 2);
+         UPDATE data_state SET revision = 2;"
+    ).unwrap();
+    drop(old);
+
+    let db = Database::open(dir.path()).unwrap();
+    let pre_upgrade = names(dir.path()).pop().unwrap();
+    assert!(pre_upgrade.starts_with("erp-v0001-r2-"));
+    assert_eq!(db.fiscal_policy().unwrap().start_day, 30);
+    assert!(matches!(
+        db.change_fiscal_policy(Uuid::new_v4(), 2, 7, 30),
+        Err(Error::InvalidInput(_))
+    ));
+    // B.S. 2070 had only 29 days in month 7. The legacy policy can still be
+    // restored but this fiscal period needs a defined boundary before posting.
+    assert!(matches!(
+        run(&db, &request("2013-12-01", "D")),
+        Err(Error::FiscalBoundaryUnavailable {
+            year: 2070,
+            month: 7,
+            day: 30
+        })
+    ));
+    assert_eq!(db.status().unwrap().data_revision, "2");
+
+    let within_original_range = run(&db, &request("2026-07-17", "D")).unwrap();
+    assert_eq!(within_original_range.event.unwrap().reference, "D-82/0001");
+    let recovery = db.restore_snapshot(&pre_upgrade).unwrap();
+    assert_eq!(recovery.data_revision, "3");
+    let conn = db.connection().unwrap();
+    let saved: (String, String, String) = conn
+        .query_row(
+            "SELECT e.initial_business_date, a.business_date, e.reference
+         FROM posted_events e JOIN audit_log a ON a.revision = e.created_revision",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        saved,
+        ("2026-07-17".into(), "2026-07-17".into(), "D-83/0001".into())
+    );
+    let dates: BusinessDate = saved.0.parse().unwrap();
+    assert_eq!(dates.calendars().bs, "2083-04-01");
+    drop(conn);
+    assert_eq!(db.fiscal_policy().unwrap().start_day, 30);
+    assert_eq!(
+        run(&db, &request("2026-07-17", "D"))
+            .unwrap()
+            .event
+            .unwrap()
+            .reference,
+        "D-82/0002",
+    );
+}
+
+#[test]
+fn ac15_rejects_snapshot_with_a_valid_gregorian_date_outside_calendar_coverage() {
+    let old_dir = tempdir().unwrap();
+    let old = v1(old_dir.path());
+    old.execute_batch(
+        "UPDATE posted_events SET initial_business_date = '2044-02-29';
+         UPDATE audit_log SET business_date = '2044-02-29';",
+    )
+    .unwrap();
+    drop(old);
+
+    let (dir, db) = fresh();
+    let name = format!("erp-v0001-r1-{}.sqlite3", Uuid::new_v4());
+    // The fixture source is an already closed rollback-journal database.
+    fs::copy(
+        old_dir.path().join(DATABASE_FILE),
+        dir.path().join("backups").join(&name),
+    )
+    .unwrap();
+    assert!(matches!(
+        db.restore_snapshot(&name),
+        Err(Error::InvalidSnapshot)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, "0");
+    assert_eq!(names(dir.path()), [name]);
+}

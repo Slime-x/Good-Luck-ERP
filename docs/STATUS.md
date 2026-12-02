@@ -1,6 +1,51 @@
 # Persistent project status
 
-Last updated 1 December 2026. **M00 is verified at `92a1bd0`. M01 is verified on CachyOS Linux and approved by the owner, including both Obsidian themes. M02–M15 are not started.**
+Last updated 2 December 2026. **M00 is verified at `92a1bd0`. M01 is verified on CachyOS Linux and approved by the owner, including both Obsidian themes. M02 is verified on CachyOS Linux and approved by the owner with calendar coverage through 2083-12-30 BS. Future calendar coverage and the expiry warning are tracked for production under CAL-01. M03–M15 are not started.**
+
+## M02 · Database foundation
+
+The owner approved `ccc9028` and authorized M02 only. Clean local `main`, local `origin/main` and the GitHub `refs/heads/main` all resolved to that commit before edits. M01 provides the desktop setup, local navigation policy and regression tests. It has no SQLite schema or write commands.
+
+| Subtask | State and implementation | Acceptance |
+|---|---|---|
+| M02a · Storage and schema | Verified. `src-tauri/src/db/mod.rs` and `migration.rs` manage the SQLite path, process lock, WAL connections and migrations `0001`–`0002`. SQLite 3.54.1 is bundled through rusqlite 0.43.0. | AC01. Clean startup, foreign keys, uniqueness, M02 v1 upgrade, and migration/backup failure handling. |
+| M02b · Values and writes | Verified through 2083 BS. Exact coverage through 2100 BS awaits source data. `values.rs`, `calendar.rs` and `db/write.rs` implement checked NPR/material/pair arithmetic, BS/AD, policy versions, reference counters, transactional request replay and immutable audit history. | AC02–03. Date coverage includes every supported day and Nepal midnight. Failure before commit, abrupt process exit, concurrent retries and fiscal-policy rollback pass. |
+| M02c · Recovery and IPC | Verified on Linux. `db/snapshot.rs` writes consistent local snapshots and checks staged restores. `commands.rs`, `src/native/database.ts` and the main-window capability implement typed IPC. The [database guide](DATABASE.md) describes schema, lifecycle and manual verification. | AC01–03, AC15 and AC05 regression. Live WAL snapshots, invalid and blocked restores, old-image recovery, all five native IPC commands, both themes and desktop navigation pass. |
+
+### M02 owner review follow-up · 2 December 2026
+
+The anchored offline table in `src-tauri/src/calendar/data.rs` covers **2063-01-01 through 2083-12-30 BS** (**2006-04-14 through 2027-04-13 AD**). This adds 18 historical years. The 2081–2083 mappings, stored Gregorian dates and schema version 2 carry forward. The requested 2084–2100 years remain unsupported. The calendar committee’s 2084 notice invites submissions for approval, and a future-year candidate has uncorroborated rows with 367 and 364 days. See the [sources, coverage limits and extension procedure](DATABASE.md#calendar-evidence-and-updates).
+
+| Gate | Actual result |
+|---|---|
+| Source evidence and AC02 | `python3 scripts/check-bs-calendar.py --sambat /tmp/glf-sambat-32014630-calendar.csv --go-bs /tmp/glf-m02-go-bs-v070.go` passed. It compared 21 AD anchors and 252 month lengths with the pinned sambat table, and all 252 lengths with go-bs v0.7.0. The offline mode checks the frozen overlap, continuity and year lengths. Rust checks passed across 7,670 days in both directions, all month boundaries, all five supported Gregorian leap days, default and custom fiscal starts and Nepal midnight. Range errors show both supported ranges and explain when an app update is needed. |
+| Recovery, migration and references | AC01, AC03 and AC15 passed with synthetic databases. A version 1 backup with a prior fiscal policy restores into schema 2 with its dates and references intact. The restore preserves issued counter high-water marks. An out-of-range date in a structurally valid backup is rejected before replacement. A missing legacy fiscal start blocks issuance in that period with a typed error. Pre-migration backup, aborted transactions, duplicate retries, interrupted processes and failed live replacement passed. |
+| Financial arithmetic | Existing D03 exact paisa and six-place material arithmetic passed the new integer rounding comparison, including signed ties, near ties and 64-bit overflow edges. The earlier settlement and split-payment fixtures also passed. |
+| Full automated gate | `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed on 2 December. It ran 33 Rust checks, 10 frontend tests, the offline calendar and contrast checks, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy and the Tauri release build without bundling. |
+| Native Linux and IPC | `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` and `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed. The release passed startup, instance locking, both Obsidian themes, focus, keyboard and mouse navigation, resizing and tab/theme persistence. The native development WebView exercised all five scoped IPC commands, the supported range, historical leap-day conversion, rejection of 2100 BS with range details, request replay and snapshot integrity. Each run used isolated XDG profiles and synthetic data. |
+| Reproducibility | Calendar checking, theme contrast and Linux shell and IPC regression sources are under `scripts/`. All three shell scripts passed syntax checks. `git diff --check` passed, the staging area is empty, and the workspace components and source styles match `ccc9028`. The [database checklist](DATABASE.md#manual-m02-checklist-on-linux) lists the commands and system dependencies. |
+
+The usage-limit interruption made the prior native process output unavailable. Xvfb was missing on resume. A signed Arch package supplied it in a temporary directory. The initial GPG check needed the installed ASCII-armored keyring converted to binary form; the signature then verified. The repository's native suite passed on the rerun. macOS, Windows, installer bundles and physical power-loss behavior remain untested.
+
+### Initial M02 verification evidence · 1 December 2026
+
+All database tests used synthetic SQL, temporary Rust database directories or native profiles under `/tmp`. The normal application database and WebView profile were outside the test runs.
+
+| Gate | Command and result |
+|---|---|
+| Locked install | `npm ci --offline --no-audit --no-fund --cache /tmp/glf-m01-npm` installed 241 packages from the lockfile. Cargo used its locked dependency list and local cache after the first fetch. |
+| Formatting, lint, typecheck, tests and builds | `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed. The script ran Prettier, ESLint, TypeScript, Vitest, Vite, rustfmt, Rust Clippy with `-D warnings`, Rust tests, the Tauri release build without bundling, and `git diff --check`. |
+| AC05 and typed contracts | Vitest passed 10 tests, including the 8 existing shell cases and 2 IPC wrapper and error presentation cases. The workspace, UI component and theme sources match `ccc9028`. |
+| AC01, AC02, AC03, AC15 and native policy | Rust passed 26 checks. `src-tauri/src/db/tests.rs` ran 17 database cases and a subprocess helper. `src-tauri/tests/m02_values.rs` ran five value and calendar cases. The three existing native navigation-policy tests passed. The pinned calendar matched all 36 month lengths and the Gregorian anchor in a separate source comparison. |
+| Native Linux and IPC | `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` passed. `GLF_M02_XVFB=/tmp/glf-m01-ui/usr/bin/Xvfb bash scripts/check-m02-native.sh` then passed using an isolated host X11/WebKitGTK session. The release reached Overview after its typed database health check, displayed the second-instance lock error, reopened schema 2 and passed integrity and foreign-key checks. The development WebView exercised all five allowed commands, input validation, same-request replay, conflicting request rejection, backup creation and rejection of SQL/restore commands. The snapshot verified at revision 1. |
+| Native M01 regression | `bash /tmp/glf-m01-ui/obsidian-light-native-check.sh "$PWD/src-tauri/target/release/good-luck-footwear-erp"` passed on host X11. It exercised mouse and keyboard themes, picker and tab focus, navigation, resize from 1200×800 to 480×420 and back, and restoration of theme and open tabs. |
+| Source hygiene | 57 local Markdown links and anchors, changed-file whitespace, the existing DB/backup/export ignore rules and an empty Git staging area passed review. Bash syntax checks passed for all three M02 scripts. |
+
+Initial attempts encountered restricted DNS for GitHub, a connector request-schema error, and missing uncached Cargo crates. A direct read-only remote check confirmed `ccc9028` and the dependency fetch populated the cache. Early Rust checks found SQLite parameter width and Chrono date-increment compile errors, then a Clippy slice-reference warning. Those were corrected and rerun. The first calendar source comparison incorrectly split the Rust array declaration; the corrected check passed. X11 could not bind in the restricted terminal. The host X11 rerun reached both windows, and the M02 test reader was corrected to read the startup error paragraph through AT-SPI. Both native checks then passed.
+
+The initial calendar covered BS 2081-01-01 through 2083-12-30 (AD 2024-04-13 through 2027-04-13). The owner-review follow-up above extends the historical range. Recovery is verified with SQLite data and synthetic posts. A successful restore retains reference-counter high-water marks and recovers the selected data revision. Restore UI, external-drive scheduling, photo/settings backup and exports remain in M12. M02 was exercised on CachyOS x86_64 with GTK 3.24.52 and WebKitGTK 2.54.3. macOS, Windows, installers, and physical power-loss behavior remain untested.
+
+The owner accepted the M02 checkpoint and authorized its publication to GitHub `main` as `Complete M02 SQLite infrastructure and reliability foundation`. This checkpoint contains the reviewed source, schema version 2, permission scope, lockfiles, synthetic fixtures, test scripts, calendar attribution and documentation. The [manual verification checklist](DATABASE.md#manual-m02-checklist-on-linux) reproduces the Linux checks.
 
 ## M01 · Desktop shell
 
@@ -103,7 +148,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M01 is complete. M02 awaits separate owner authorization. The release launch was verified in KDE Wayland, and the automated interaction and resize checks used isolated X11 with WebKitGTK. The [manual Linux checklist](../README.md#manual-m01-checklist) reproduces the shell walkthrough. macOS, Windows and installer packages are untested.
+M03 is the next development milestone and awaits separate owner authorization. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment. Track verified calendar extensions as source data becomes available, implement the expiry warning and verify the operator update and recovery procedure. The current calendar range carries forward for unrelated development.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

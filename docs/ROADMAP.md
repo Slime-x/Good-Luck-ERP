@@ -18,7 +18,17 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 | M11 | Reporting/dashboard: global ledgers, regional balances, filters, BS/AD, “To current”, internal/customer-safe report models, PDF/PNG A4. | AC17–18; actual exported outputs inspected; no sensitive info leaks. |
 | M12 | XLSX raw+readable exports, debounced post-commit revisions, snapshot export, locked file retry, backup scheduling/external drive and restore UI. | AC19–20; export failure independent from DB, stable snapshots, actual restore drill. |
 | M13 | Separate static viewer (local XLSX/SQLite import, validation, shared golden read projections, mobile responsive tables/cards, offline if supported). No app editing API or server. | AC21; same totals both formats, no network uploads, test mobile separately. |
-| M14 | Hardening, Linux release packaging, OS-portability checks, docs, complete regression/security and migration tests. macOS/Windows packages/tests on actual suitable runners/devices, not claimed without evidence. | AC22; reproducible install/update/restore, no data lost. |
+| M14 | Hardening, Linux release packaging, OS-portability checks, docs, complete regression/security and migration tests. macOS/Windows packages/tests on actual suitable runners/devices, not claimed without evidence. | AC22 and [CAL-01](#cal-01--production-calendar-readiness); reproducible install, update and restore with data preserved. |
 | M15 | Owner-operated pilot with dummy data, manual paper reconciliation, then controlled opening-data migration after explicit approval. | AC23; all blocking bugs fixed, verified backups, rollback/export plan and owner sign-off. |
 
 M01 is the first implementation milestone and requires separate owner authorization after M00 verification. Do not implement future phases simply because their tables might be needed. Add extension points only when justified; migrate without breaking earlier data. Every phase includes integration checks as applicable.
+
+## CAL-01 · Production calendar readiness
+
+The owner approved M02 with exact coverage through 2083-12-30 BS (2027-04-13 AD). Extend that range toward 2100 BS as authoritative data becomes available. Add only verified, contiguous years. Dates outside the supported range remain unsupported. Calendar coverage beyond M02 is a production release requirement. Unrelated development milestones can proceed under their own approvals.
+
+M14 delivers and verifies CAL-01 before production deployment. The release gate requires all of the following.
+
+- Confirm the bundled calendar covers the planned production posting dates and review the next verified extension before deploying near the current end date.
+- Implement a clear warning before coverage expires, based on the Nepal business date. Show the last supported date in BS and AD and tell the operator how to update. Test behavior before and during the warning period, at expiry and after an update.
+- Document and test the safe calendar update through a versioned release. Verify source evidence, preserve existing calendar rows and transaction dates, take a pre-update backup, and demonstrate installation and recovery on a separate test copy. [Calendar evidence and maintainer procedure](DATABASE.md#calendar-evidence-and-updates)
