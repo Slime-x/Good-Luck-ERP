@@ -3,7 +3,10 @@ use std::sync::Arc;
 use good_luck_footwear_erp::{
     Error,
     calendar::{BusinessDate, Calendar, CalendarDates, supported_dates},
-    db::{Database, DatabaseStatus, FiscalPolicy, Snapshot},
+    db::{
+        Database, DatabaseStatus, FiscalPolicy, Snapshot,
+        master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
+    },
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -122,4 +125,43 @@ pub async fn create_database_snapshot(storage: State<'_, Storage>) -> CommandRes
             .await
             .map_err(|_| Error::Storage)??,
     )
+}
+
+#[tauri::command]
+pub async fn list_master(
+    storage: State<'_, Storage>,
+    input: MasterList,
+) -> CommandResult<Vec<MasterRecord>> {
+    Ok(storage.database()?.list_master(input)?)
+}
+
+#[tauri::command]
+pub async fn get_master(storage: State<'_, Storage>, id: Uuid) -> CommandResult<MasterRecord> {
+    Ok(storage.database()?.read_master(id)?)
+}
+
+#[tauri::command]
+pub async fn write_master(
+    storage: State<'_, Storage>,
+    input: MasterWrite,
+) -> CommandResult<MasterRecord> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.write_master(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn master_history(
+    storage: State<'_, Storage>,
+    id: Uuid,
+) -> CommandResult<Vec<MasterHistory>> {
+    Ok(storage.database()?.master_history(id)?)
+}
+
+#[tauri::command]
+pub async fn get_master_photo(storage: State<'_, Storage>, id: Uuid) -> CommandResult<Photograph> {
+    Ok(storage.database()?.read_photograph(id)?)
 }

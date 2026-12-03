@@ -108,3 +108,23 @@ See [database implementation and limits](DATABASE.md).
 The owner requested reliable coverage through at least 2100 BS and excluded approximations. This review extends the contiguous range to 2063–2083 BS. The 2084–2100 portion remains pending authoritative calendar data. The conversion table uses fixed per-year Gregorian anchors so adding verified years preserves every existing mapping and posted date. A saved fiscal policy remains readable and restorable when a newly covered year lacks its recurring start day. Issuing a new reference for that fiscal year requires a valid policy. [Evidence and extension procedure](DATABASE.md#calendar-evidence-and-updates)
 
 On 2 December 2026 the owner approved M02 with the current coverage limit and authorized publication to GitHub main. The owner confirmed that later calendar mappings must come from verified sources. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) tracks calendar extension, an advance expiry warning and a safe update procedure before production deployment. Unrelated development milestones retain their own approval gates.
+
+## M03a foundation choices · 2026-12-02
+
+The owner authorized the database and service stage only after the published M02 checkpoint at `b4470dd`. D01, D06, D08 and D09 continue to govern the catalogue, supplier and customer relationships. M03b–M03d and M03e require separate authorization in sequence.
+
+- Schema 3 seeds one stable carton material for each of the two approved modes and a shared carton measurement unit. Display labels and minimum thresholds can be revised. The unit and assignments are fixed to protect future consumption. The designated customer collection location has its own foreign key, and branches can each refer to a location independently.
+- Master writes use the existing global data revision, idempotency check and append-only audit with before/after state and optimistic revision checks. Archived master identities remain available for history. Unique article/PAN keys stay reserved while the corresponding record is archived. A customer can assign a fresh active price after archiving an earlier override.
+- Product photographs use bounded, normalized PNG blobs in SQLite. This gives one consistent backup for catalogue data, historical references and photo bytes. M12 will review storage growth and the existing snapshot cap. [Database schema and lifecycle](DATABASE.md#m03a-master-data).
+
+## M03 workspace choices · 2026-12-02
+
+The owner authorized M03b–M03d in sequence. Catalogue, locations and parties use the existing M03a models and revision checks. Record tabs persist UUIDs in the workspace preferences and load their labels from the database. Drafts are kept in memory and ask for confirmation when discarded. An explicitly created inline location is a committed reusable record, so it remains available if the parent form is cancelled. The browser converts supported JPEGs to validated PNGs locally. The supplier form initially selects Business and lets the operator select Individual or Miscellaneous. The approval gate for M03e remains separate.
+
+## M03e review choices · 2026-12-02
+
+The owner authorized the independent M03 review. Backup verification now checks the relationship between current master state, audit history, duplicate keys and managed photo bytes. The database schema remains at version 3. Historical catalogue searches include archived colour names when the archived records are in view. Save uses the revision captured at the start of an edit. The [manual acceptance checklist](DATABASE.md#manual-m03-acceptance-on-linux) covers the owner review.
+
+## M03 navigation follow-up · 2026-12-02
+
+The owner approved M03 functionality and asked for browser-style workspace history before the checkpoint commit. History spans the current session and can restore a closed destination by its existing tab ID. Startup restores the existing open and active tabs. New visits after Back discard the forward branch. Native mouse buttons and Alt+arrow use the workspace reducer. A modal editor preserves its draft when those inputs arrive.

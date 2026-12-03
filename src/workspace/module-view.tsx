@@ -2,6 +2,12 @@ import { ArrowRight, ChevronRight, Layers3 } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { EmptyState } from '../components/ui/empty-state'
 import { modules, type ModuleId } from './modules'
+import { type TabId } from './record-tabs'
+import { Catalogue } from '../master/catalogue'
+import { Materials } from '../master/materials'
+import { Customers } from '../master/customers'
+import { Locations } from '../master/locations'
+import { Suppliers } from '../master/suppliers'
 
 const quickModules = [
   'inventory',
@@ -16,11 +22,26 @@ export function ModuleView({
   onBrowse,
 }: {
   active: ModuleId
-  onOpenModule: (id: ModuleId) => void
+  onOpenModule: (id: TabId) => void
   onBrowse: () => void
 }) {
   const { label, description, icon } = modules[active]
   const isOverview = active === 'overview'
+
+  const masterModules = {
+    catalogue: <Catalogue onOpen={onOpenModule} />,
+    materials: <Materials />,
+    customers: <Customers onOpen={onOpenModule} />,
+    locations: <Locations />,
+    suppliers: <Suppliers onOpen={onOpenModule} />,
+  }
+  if (Object.hasOwn(masterModules, active)) {
+    return (
+      <div className="workspace-content mx-auto max-w-[1120px]">
+        {masterModules[active as keyof typeof masterModules]}
+      </div>
+    )
+  }
 
   return (
     <div className="workspace-content mx-auto max-w-[1120px]">

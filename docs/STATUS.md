@@ -1,6 +1,103 @@
 # Persistent project status
 
-Last updated 2 December 2026. **M00 is verified at `92a1bd0`. M01 is verified on CachyOS Linux and approved by the owner, including both Obsidian themes. M02 is verified on CachyOS Linux and approved by the owner with calendar coverage through 2083-12-30 BS. Future calendar coverage and the expiry warning are tracked for production under CAL-01. M03–M15 are not started.**
+Last updated 3 December 2026. **M00 is verified at `92a1bd0`. M01 is verified on CachyOS Linux and approved by the owner, including both Obsidian themes. M02 is verified on CachyOS Linux and approved by the owner with calendar coverage through 2083-12-30 BS. Future calendar coverage and the expiry warning are tracked for production under CAL-01. The owner approved M03 functionality. The owner approved the navigation follow-up after verification on CachyOS Linux and authorized the M03 checkpoint on GitHub main. M04–M15 are pending.**
+
+## M03a · Master-data foundation
+
+The owner authorized M03a from clean, published `main` at `b4470dd`. M03a is verified. The later stage checkpoints appear below.
+
+| Scope | State and implementation |
+|---|---|
+| AC01 and AC04 · Schema | Migration `0003_master_data.sql` extends M02 audit and adds stable master IDs, typed foreign keys, uniqueness constraints, archive state and fixed boxed/loose packing. The two carton SKUs are physically distinct supply identities using the built-in carton unit. Schema version is `3`. |
+| AC03–04 · Rust services and typed IPC | `src-tauri/src/db/master/`, `commands.rs` and `src/native/master.ts` implement transactional master writes, reads, lists and audit, with shared request replay, exact values and optimistic concurrency. Covers articles, colours, costs, prices, materials/units, locations/regions, customers/branches/phones, customer prices and suppliers. |
+| AC15 · Migration and photos | The version 2 recovery fixture preserves its posted reference and audit through upgrade and restore. Managed PNG blobs share the catalogue transaction and consistent SQLite snapshot. Rejected writes and failed migrations preserve previous committed state. |
+| AC05 · Linux regressions | Release shell, scoped IPC, typed validation, keyboard and pointer navigation, startup, resizing, themes and reopen passed on isolated synthetic profiles. Master-data form flows belong to M03b–M03d, with full review in M03e. |
+
+| Verification | Actual result |
+|---|---|
+| `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` | Passed calendar and palette checks, Prettier, ESLint, TypeScript, 10 frontend tests, Vite, rustfmt, Clippy with `-D warnings`, 40 Rust tests and the native release build without bundling. |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` | Final rerun passed. Includes 7 new cases in `src-tauri/src/db/tests.rs` and `src-tauri/tests/m03_master.rs`, including a late audit failure after a photo replacement, exact costs and quantities, archive and retry, and database restore. |
+| `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked`, `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` | Passed debug build and the native test. The first native run could not bind X11 sockets in the sandbox. The host rerun passed release startup and instance locking, keyboard and mouse shell interactions, theme/tab restoration, all ten M02/M03a commands, the expected rejection paths, and SQLite integrity and foreign-key checks. |
+| Source review | `git diff --check`, native script syntax and local Markdown link checks passed. The workspace shell and theme sources match M02. All pending tracked and new source files remain uncommitted. The Git staging area is empty. |
+
+The [database guide](DATABASE.md#m03a-master-data) records the typed service and snapshot contracts. The photo write contract accepts bounded static PNGs. M03b supplies import and display, and M12 handles backup scheduling and capacity under the existing 4 GiB snapshot limit. macOS, Windows, installer packaging and physical power loss were untested. The normal ERP database was outside the test profiles.
+
+M03a closed at the owner authorization gate. The second-stage authorization is recorded below. CAL-01 remains tracked for production.
+
+## M03b–M03d · Master-data workspace
+
+The owner authorized the second stage. Work proceeds through AC04 and AC05 in this order:
+1. M03b adds materials, units and the visual catalogue in `src/master/`, using M03a UUIDs, exact decimal strings, immutable packing and local photographs. Extend existing workspace tabs for individual article records.
+2. M03c reuses the forms and selectors for locations, customers, branches, phones, customer pricing and audit history. Collection region continues to follow the shared location.
+3. M03d adds supplier profiles and verifies workspace integration, including keyboard search and tabs. Update the status and stop before M03e.
+
+### M03b · Materials and catalogue
+
+Verified on CachyOS Linux for AC04–05. `src/master/{materials,catalogue,photos,editor,ui,data}.tsx` adds material and unit management, search/sort/filter, visual article and colour records, fixed packing display, managed photographs and archive. The existing workspace now opens article detail tabs by UUID and restores them on restart. Schema remains `3`, with no migration after `0003`.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed the existing regression suite, 40 Rust tests and unbundled release build. After the additional photo frame validation, `npm run format:check && npm run lint && npm run typecheck && npm test` passed all 12 frontend tests, and `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed.
+- `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed the M01/M02 regressions, all ten M02/M03a IPC commands and the new M03b desktop workflow. Native keyboard and mouse entry created a unit, material, article and colour, changed and discarded an edit, archived a colour and reopened an article detail tab. SQLite verified the exact minimum, cost and carton capacity. An initial probe failed to read the table-cell quantity through AT-SPI after the material saved. The fixture now asserts that value from isolated SQLite.
+- PNG validation and photo storage/restore are covered by frontend and Rust/native IPC checks. The native file chooser and visual verification of uploaded PNG/JPEG remain M03e checks. macOS and Windows were untested. Changes remain uncommitted on `main`.
+
+The next authorized subtask is M03c locations, customers, branches, phones and prices.
+
+### M03c · Locations, customers and pricing
+
+Verified on CachyOS Linux for AC04–05. `src/master/{locations,customers,customer-records,history}.tsx` adds the searchable Locations and Customers directories, inline location creation, customer detail tabs, branches, textual PAN and phones, default article prices, archive and profile audit. Collection region resolves through the shared location on every read. The existing customer UUID is the shared-ledger identity for later stages. Schema remains `3`.
+
+- `npm run format:check && npm run lint && npm run typecheck && npm test` passed 14 frontend tests. Focused tests checked invalid PAN, leading zeros, selecting a new location in the same editor, and region/PAN filters. `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed.
+- `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed M01/M02, M03a IPC, M03b and M03c. The native UI created and immediately reused a location, saved and renamed a customer, displayed the profile audit, added its branch, phone and article price, and found the customer after the shared location's region changed. The isolated SQLite check confirmed one location, a linked branch, leading zeros, an exact selling price, two profile audit rows and intact foreign keys.
+- The next authorized subtask is M03d suppliers and workspace integration. macOS and Windows were untested. Changes remain uncommitted on `main`.
+
+### M03d · Suppliers and workspace integration
+
+Verified on CachyOS Linux for AC04–05. `src/master/suppliers.tsx` adds supplier profiles and searchable, sortable directories with type/status filtering. Supplier name is required. Type initially selects Business, with Individual and Miscellaneous available. PAN, phone, contact and location remain optional. Supplier detail tabs use the same profile history, reusable location picker and archive flow as the other master workspaces. The shared editor guards native window close when a draft exists. The main window has scoped Tauri listen, unlisten and destroy permissions for this flow. Master records continue to use schema `3` and M03a's typed IPC.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed 15 frontend tests, 40 Rust tests, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy with `-D warnings`, the palette and calendar checks and the unbundled release build.
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` and `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed. The Linux runner exercised the M01/M02 shell, all ten existing IPC commands and M03b–M03d. M03d opened Suppliers through Ctrl+K, created a miscellaneous supplier with its optional fields empty, added a phone, contact and shared location, reviewed history, kept an unsaved draft after a native close request, archived the supplier and restored its detail tab after restart. Isolated SQLite confirmed the archived row, retained contact details, three audit entries and intact foreign keys.
+- `git diff --check` and `bash -n` for the native runner and workspace fixture passed. Changes remain uncommitted on `main` with an empty staging area. macOS, Windows and installer bundles were untested. The native photo chooser and visual upload checks remain for M03e.
+
+The second stage is complete. M03e requires Very High reasoning and explicit owner authorization. CAL-01 remains tracked for M14.
+
+## M03e · Independent review and owner handover
+
+The owner authorized M03e only. The review starts from the uncommitted M03a–M03d checkpoint on `main`.
+
+1. Cross-check R02, R03, R08 and R09 with D01, D06, D08, D09 and AC04–05. Inspect the UI, typed IPC and Rust validation for packing, relationships, exact values, audit, archive and restart.
+2. Exercise the actual release and IPC using isolated synthetic XDG profiles. Extend the native fixture for the file chooser, image pixels, duplicate validation, both packing modes and rejected writes. Verify staged recovery against AC01, AC03 and AC15.
+3. Fix reproduced defects in `src/master/` and `src-tauri/src/db/master/`. Preserve migration compatibility, stable IDs and atomic writes. Re-run the M01/M02/M03 gates, update the manual checklist and stop for owner review.
+
+### Findings and corrections
+
+- Recovery had accepted valid-looking copies whose normalized master details, duplicate keys, audit chain or photo bytes had drifted. `db/master/{mod,rows,save,photo}.rs` now checks all four, including the migration-owned carton identities. Four regression tests reproduce the gaps and verify that rejection preserves the active database. Migration `0003_master_data.sql` remains the milestone migration and the supported schema version is `3`.
+- A refreshed record could change the revision sent by an already-open editor. `editor.tsx` now keeps the revision that populated the draft. A regression test refreshes the live record and confirms the draft gets the stale-revision response.
+- An empty selected photo could be treated as an omitted file. The editor now rejects it. The preview displays an unavailable state if image decoding fails, and the colour fallback identifies the associated colour for accessibility.
+- Archived colour names were omitted from archived catalogue searches. Archived articles now show their retained variants and can be found by those names. A catalogue regression test covers both.
+- Duplicate validation was visibly rendered but omitted from the Linux accessibility tree. Master-form, archive and inline-location errors now expose labelled alerts. The native probe reads the warning from the reviewed release.
+
+### Verification evidence
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed 18 frontend tests and 44 Rust tests, calendar and palette checks, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy with `-D warnings` and the native release build without bundling.
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` passed for the native IPC executable.
+- `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh --review-only` passed. X11 keyboard and mouse selected real synthetic PNG and JPEG files in GTK. The runner sampled their pixels on the card and detail in both Obsidian themes and after restart, verified zero as an explicit colour override, checked the loose 30-pair carton mapping, and confirmed duplicate rejection, photo removal and fallback, retained photo history and historical lookup.
+- `GLF_M02_XVFB=/tmp/glf-m02-tools/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed in a single isolated X11 session. The checked release exercised M01/M02 startup, instance locking, keyboard and pointer navigation, both themes, compact layout and restart, then all M03 workspaces. It rejected an eight-digit PAN, a duplicate PAN and a duplicate article. Temporary databases checked boxed and loose SKU mapping, exact thresholds, prices and cost overrides, the shared collection region, supplier archive and draft protection. The photo drill sampled real rendered pixels. The development WebView exercised all ten scoped database commands, the consistent SQLite snapshot, request replay and the rejection paths. SQLite integrity and foreign-key checks passed in the native fixtures. An earlier run was interrupted by SIGTERM after the supplier archive had committed. The completed rerun used one display and batched synthetic key sequences.
+- `git diff --check`, shell syntax, C fixture compilation with `-Wall -Wextra -Werror`, generated-file hygiene, the empty Git staging area, and local Markdown links and anchors passed. The new native runner creates its databases, photos and screen captures under `/tmp`. The reviewed release and working changes stay uncommitted on `main`, based on `b4470dd`.
+
+AC04–05 pass for the M03 catalogue, materials and party workflows. AC01, AC03 and AC15 cover migrations, write atomicity, audit consistency and recovery. AC02 and M01/M02 regressions passed. The archived-stock sell-through, transaction-level overrides and accounting aspects of the acceptance cases are tracked in their scheduled milestones. macOS, Windows, installer bundles, and physical power-loss behavior remain untested on this release. CAL-01 and the existing 4 GiB snapshot cap remain tracked.
+
+M03 is ready for owner review on Linux. Follow the [manual M03 acceptance checklist](DATABASE.md#manual-m03-acceptance-on-linux). A proposed checkpoint message after owner approval is `Complete M03 master data and verification`. Publication and M04 require explicit authorization.
+
+## M03 follow-up · Workspace navigation history
+
+The owner approved M03 functionality and requested browser-style navigation before committing. AC05 covers this follow-up. The existing implementation is in `src/workspace/tabs.ts`, `app.tsx` and `module-dialog.tsx`, with frontend and native regressions in `tabs.test.ts`, `app.test.tsx`, `scripts/check-m02-native.sh` and its workspace and X11 input fixtures. It uses the existing tab IDs, modal draft protection and session history. Schema version is `3` with migration `0003_master_data.sql`.
+
+- On 3 December, the previous session's temporary native evidence and Xvfb binary were unavailable. The resumed verification reused the existing code and extracted a signature-verified Arch Xvfb package into `/tmp/glf-m03-xvfb` for the private display.
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0. The run passed 22 frontend tests, 44 Rust tests, calendar and palette checks, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy and the unbundled Linux release build.
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` exited 0 for the native IPC fixture.
+- `GLF_M02_XVFB=/tmp/glf-m03-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` exited 0 on CachyOS with WebKitGTK 2.54.3. Native X11 side-button events and Alt+Left/Right followed visit order, revisited article, customer and supplier details, preserved a supplier draft, handled empty history and cleared the abandoned forward branch. The suite also verified tab reuse, Ctrl+Tab and Ctrl+Shift+Tab, the existing shell shortcuts, both Obsidian themes, restart, master-data workflows, the photo chooser and all ten scoped database IPC commands. Every profile was temporary and synthetic.
+- `git diff --check`, shell syntax, X11 fixture compilation with warnings as errors, and 61 local documentation links and anchors passed. The resumed verification reused the existing implementation. The work remains uncommitted on `main` with an empty staging area. Wayland, macOS and Windows were untested for this follow-up.
+
+From the repository root, launch with `./src-tauri/target/release/good-luck-footwear-erp`. Run `bash scripts/launch-m02-isolated.sh` to review in a temporary profile. See the [manual acceptance checklist](DATABASE.md#manual-m03-acceptance-on-linux). The owner approved this follow-up and authorized committing and publishing the checkpoint to GitHub main. The checkpoint message is `Complete M03 master data and verification`.
 
 ## M02 · Database foundation
 
@@ -148,7 +245,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M03 is the next development milestone and awaits separate owner authorization. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment. Track verified calendar extensions as source data becomes available, implement the expiry warning and verify the operator update and recovery procedure. The current calendar range carries forward for unrelated development.
+M03 has owner approval. M04 awaits separate owner authorization. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment. Track verified calendar extensions as source data becomes available, implement the expiry warning and verify the operator update and recovery procedure. The current calendar range carries forward for unrelated development.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

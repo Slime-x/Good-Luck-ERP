@@ -68,7 +68,7 @@ fn v1(dir: &Path) -> Connection {
 #[test]
 fn ac01_clean_open_foreign_keys_and_second_instance() {
     let (dir, db) = fresh();
-    assert_eq!(db.status().unwrap().schema_version, 2);
+    assert_eq!(db.status().unwrap().schema_version, 3);
     let conn = db.connection().unwrap();
     assert_eq!(scalar(&conn, "PRAGMA foreign_keys"), 1);
     assert_eq!(scalar(&conn, "PRAGMA synchronous"), 2);
@@ -76,7 +76,7 @@ fn ac01_clean_open_foreign_keys_and_second_instance() {
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
     assert_eq!(journal, "wal");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 2);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 3);
     assert!(
         conn.execute(
             "INSERT INTO audit_log (revision, action, fiscal_policy_version)
@@ -106,7 +106,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     let dir = tempdir().unwrap();
     drop(v1(dir.path()));
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 2);
+    assert_eq!(db.status().unwrap().schema_version, 3);
     assert_eq!(db.status().unwrap().data_revision, "1");
     let next = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(next.event.unwrap().reference, "D-83/0002");
@@ -122,7 +122,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     drop(old_conn);
     let recovery = db.restore_snapshot(&old).unwrap();
     assert_eq!(recovery.data_revision, "2");
-    assert_eq!(db.status().unwrap().schema_version, 2);
+    assert_eq!(db.status().unwrap().schema_version, 3);
     assert_eq!(db.status().unwrap().data_revision, "1");
 }
 
@@ -156,7 +156,7 @@ fn ac01_failed_migration_rolls_back_ddl_and_data() {
             .status()
             .unwrap()
             .schema_version,
-        2
+        3
     );
 }
 
@@ -532,7 +532,7 @@ fn ac15_snapshot_during_uncommitted_write_restores_committed_state() {
     assert_eq!(recovery.data_revision, "2");
     {
         let conn = db.connection().unwrap();
-        assert_eq!(migration::verify_image(&conn).unwrap(), 2);
+        assert_eq!(migration::verify_image(&conn).unwrap(), 3);
         assert_eq!(
             scalar(&conn, "SELECT sum(reference_number) FROM posted_events"),
             1
@@ -648,11 +648,11 @@ fn ac15_failed_live_replacement_keeps_active_image_and_recovery_copy() {
     assert!(
         names(dir.path())
             .iter()
-            .any(|name| name.starts_with("erp-v0002-r1-"))
+            .any(|name| name.starts_with("erp-v0003-r1-"))
     );
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        2
+        3
     );
 }
 
@@ -800,4 +800,85 @@ fn ac15_rejects_snapshot_with_a_valid_gregorian_date_outside_calendar_coverage()
     ));
     assert_eq!(db.status().unwrap().data_revision, "0");
     assert_eq!(names(dir.path()), [name]);
+}
+
+#[test]
+fn ac01_m03_upgrades_v2_with_existing_audit_and_recovers_v2_backup() {
+    let dir = tempdir().unwrap();
+    let mut connection = v1(dir.path());
+    migration::upgrade(
+        &mut connection,
+        &dir.path().join("backups"),
+        &MIGRATIONS[..2],
+    )
+    .unwrap();
+    assert_eq!(migration::verify_image(&connection).unwrap(), 2);
+    drop(connection);
+
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 3);
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    let legacy = names(dir.path())
+        .into_iter()
+        .find(|name| name.starts_with("erp-v0002-r1-"))
+        .unwrap();
+    let backup = open_connection(
+        &dir.path().join("backups").join(&legacy),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(migration::verify_image(&backup).unwrap(), 2);
+    assert_eq!(scalar(&backup, "SELECT count(*) FROM audit_log"), 1);
+    drop(backup);
+    let recovery = db.restore_snapshot(&legacy).unwrap();
+    assert_eq!(recovery.schema_version, 3);
+    let (variants, audit) = db.connection().unwrap().query_row(
+        "SELECT (SELECT count(*) FROM materials WHERE carton_mode IS NOT NULL), count(*) FROM audit_log WHERE master_id IS NULL",
+        [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    ).unwrap();
+    assert_eq!((variants, audit), (2, 1));
+    let next = run(&db, &request("2026-07-17", "D")).unwrap();
+    assert_eq!(next.event.unwrap().reference, "D-83/0002");
+}
+
+#[test]
+fn ac01_m03_rebuild_rolls_back_if_migration_fails_late() {
+    let dir = tempdir().unwrap();
+    let mut connection = v1(dir.path());
+    migration::upgrade(
+        &mut connection,
+        &dir.path().join("backups"),
+        &MIGRATIONS[..2],
+    )
+    .unwrap();
+    let broken_sql = concat!(
+        include_str!("../../migrations/0003_master_data.sql"),
+        " INSERT INTO missing VALUES (1);"
+    );
+    let migrations = [
+        Migration {
+            name: MIGRATIONS[0].name,
+            sql: MIGRATIONS[0].sql,
+        },
+        Migration {
+            name: MIGRATIONS[1].name,
+            sql: MIGRATIONS[1].sql,
+        },
+        Migration {
+            name: MIGRATIONS[2].name,
+            sql: broken_sql,
+        },
+    ];
+    assert!(matches!(
+        migration::upgrade(&mut connection, &dir.path().join("backups"), &migrations),
+        Err(Error::MigrationFailed(_))
+    ));
+    assert_eq!(migration::verify_image(&connection).unwrap(), 2);
+    assert_eq!(revision(&connection).unwrap(), 1);
+    assert!(
+        names(dir.path())
+            .iter()
+            .any(|name| name.starts_with("erp-v0002-r1-"))
+    );
+    assert!(connection.execute("DELETE FROM audit_log", []).is_err());
 }

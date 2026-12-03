@@ -1,3 +1,4 @@
+pub mod master;
 mod migration;
 mod snapshot;
 mod write;

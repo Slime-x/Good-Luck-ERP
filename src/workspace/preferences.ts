@@ -1,11 +1,11 @@
-import { isModuleId, type ModuleId } from './modules'
+import { isTabId, type TabId } from './record-tabs'
 
 export const themeKey = 'glf.shell.theme'
 export const workspaceKey = 'glf.shell.tabs'
 
 export interface Workspace {
-  tabs: ModuleId[]
-  active: ModuleId
+  tabs: TabId[]
+  active: TabId
 }
 
 export type Theme = 'light' | 'dark'
@@ -36,21 +36,21 @@ export function getInitialTheme(): Theme {
 
 export function getInitialWorkspace(): Workspace {
   const saved = readPreference(workspaceKey)
-  const tabs: ModuleId[] = ['overview']
+  const tabs: TabId[] = ['overview']
   if (saved) {
     try {
       const value: unknown = JSON.parse(saved)
       if (value && typeof value === 'object') {
         if ('tabs' in value && Array.isArray(value.tabs)) {
           for (const tab of value.tabs) {
-            if (isModuleId(tab) && !tabs.includes(tab)) tabs.push(tab)
+            if (isTabId(tab) && !tabs.includes(tab)) tabs.push(tab)
           }
         }
         const active = 'active' in value ? value.active : null
         return {
           tabs,
           active:
-            isModuleId(active) && tabs.includes(active) ? active : 'overview',
+            isTabId(active) && tabs.includes(active) ? active : 'overview',
         }
       }
     } catch {

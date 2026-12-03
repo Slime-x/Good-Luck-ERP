@@ -1,3 +1,5 @@
+import { checkMasterIpc } from './m03a-ipc.js'
+
 const invoke = (command, args) =>
   window.__TAURI_INTERNALS__.invoke(command, args)
 const result = document.querySelector('#result')
@@ -17,7 +19,7 @@ async function rejects(command, args, code) {
 try {
   const status = await invoke('database_status')
   check(
-    status.schemaVersion === 2 &&
+    status.schemaVersion === 3 &&
       status.dataRevision === '0' &&
       status.firstDate.bs === '2063-01-01' &&
       status.firstDate.ad === '2006-04-14' &&
@@ -86,12 +88,13 @@ try {
   const snapshot = await invoke('create_database_snapshot')
   check(
     snapshot.dataRevision === '1' &&
-      /^erp-v0002-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
+      /^erp-v0003-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
     'Unexpected snapshot metadata',
   )
   await rejects('restore_snapshot', { name: snapshot.name })
   await rejects('execute_sql', { sql: 'SELECT 1' })
-  result.textContent = 'M02 IPC passes'
+  await checkMasterIpc(invoke, check, rejects)
+  result.textContent = 'M02 and M03a IPC pass'
 } catch (error) {
-  result.textContent = `M02 IPC failed: ${error?.message ?? error}`
+  result.textContent = `M02 or M03a IPC failed: ${error?.message ?? error}`
 }

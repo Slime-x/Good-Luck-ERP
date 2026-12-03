@@ -166,6 +166,17 @@ impl Database {
         clock: impl FnOnce() -> DateTime<Utc>,
         apply: impl FnOnce(&Transaction<'_>, i64, DateTime<Utc>) -> Result<()>,
     ) -> Result<WriteReceipt> {
+        self.write_and_read(request_id, input, clock, apply, receipt)
+    }
+
+    pub(super) fn write_and_read<T>(
+        &self,
+        request_id: Uuid,
+        input: &impl Serialize,
+        clock: impl FnOnce() -> DateTime<Utc>,
+        apply: impl FnOnce(&Transaction<'_>, i64, DateTime<Utc>) -> Result<()>,
+        read_result: impl FnOnce(&Connection, i64) -> Result<T>,
+    ) -> Result<T> {
         if request_id.is_nil() {
             return Err(Error::InvalidInput("A nonzero request ID is required."));
         }
@@ -184,7 +195,7 @@ impl Database {
             if previous != fingerprint[..] {
                 return Err(Error::RequestConflict);
             }
-            return receipt(&tx, revision);
+            return read_result(&tx, revision);
         }
 
         let now = clock();
@@ -199,7 +210,7 @@ impl Database {
             "UPDATE data_state SET revision = ?1 WHERE singleton = 1",
             [next],
         )?;
-        let result = receipt(&tx, next)?;
+        let result = read_result(&tx, next)?;
         tx.commit()?;
         Ok(result)
     }

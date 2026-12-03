@@ -30,6 +30,11 @@ fn main() {
             commands::get_fiscal_policy,
             commands::set_fiscal_policy,
             commands::create_database_snapshot,
+            commands::list_master,
+            commands::get_master,
+            commands::write_master,
+            commands::master_history,
+            commands::get_master_photo,
         ])
         .setup(|app| {
             let database = app

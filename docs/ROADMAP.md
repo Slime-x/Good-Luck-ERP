@@ -23,6 +23,12 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 
 M01 is the first implementation milestone and requires separate owner authorization after M00 verification. Do not implement future phases simply because their tables might be needed. Add extension points only when justified; migrate without breaking earlier data. Every phase includes integration checks as applicable.
 
+## M03 stage gates
+
+- M03a covers migration, transactional master-data services, typed IPC and schema verification.
+- With renewed owner authorization and High reasoning, complete M03b (materials and catalogue), M03c (locations, customers and pricing) and M03d (suppliers and workspace integration) in order. Verify and document each before advancing.
+- With renewed owner authorization and Very High reasoning, M03e reviews the entire milestone and verifies the native workflows and regressions before owner review. M04 and publishing require separate approval.
+
 ## CAL-01 · Production calendar readiness
 
 The owner approved M02 with exact coverage through 2083-12-30 BS (2027-04-13 AD). Extend that range toward 2100 BS as authoritative data becomes available. Add only verified, contiguous years. Dates outside the supported range remain unsupported. Calendar coverage beyond M02 is a production release requirement. Unrelated development milestones can proceed under their own approvals.

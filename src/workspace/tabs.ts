@@ -1,34 +1,61 @@
-import { type ModuleId } from './modules'
-import { type Workspace } from './preferences'
+import { type TabId } from './record-tabs'
+import { getInitialWorkspace, type Workspace } from './preferences'
+
+type HistoryDirection = 'back' | 'forward'
 
 export type TabAction =
-  { type: 'open' | 'close'; id: ModuleId } | { type: 'cycle'; offset: -1 | 1 }
+  | { type: 'open'; id: TabId }
+  | { type: 'close'; id: TabId }
+  | { type: 'cycle'; offset: -1 | 1 }
+  | { type: 'travel'; direction: HistoryDirection }
 
-export function updateTabs(state: Workspace, action: TabAction): Workspace {
-  const { tabs, active } = state
-  if (action.type === 'open') {
-    if (active === action.id) return state
-    return {
-      tabs: tabs.includes(action.id) ? tabs : [...tabs, action.id],
-      active: action.id,
-    }
+type TabState = Workspace & Record<HistoryDirection, TabId[]>
+
+export function startTabs(): TabState {
+  return { ...getInitialWorkspace(), back: [], forward: [] }
+}
+
+function activate(state: TabState, active: TabId): TabState {
+  return {
+    ...state,
+    tabs: state.tabs.includes(active) ? state.tabs : [...state.tabs, active],
+    active,
   }
+}
+
+function visit(state: TabState, active: TabId): TabState {
+  if (active === state.active) return state
+  return {
+    ...activate(state, active),
+    back: [...state.back, state.active],
+    forward: [],
+  }
+}
+
+export function updateTabs(state: TabState, action: TabAction): TabState {
+  const { tabs, active } = state
+  if (action.type === 'open') return visit(state, action.id)
   if (action.type === 'close') {
     const index = tabs.indexOf(action.id)
     if (action.id === 'overview' || index === -1) return state
-    return {
-      tabs: tabs.filter((id) => id !== action.id),
-      active:
-        active === action.id
-          ? (tabs[index + 1] ?? tabs[index - 1] ?? 'overview')
-          : active,
-    }
+    const remaining = { ...state, tabs: tabs.filter((id) => id !== action.id) }
+    return active === action.id
+      ? visit(remaining, tabs[index + 1] ?? tabs[index - 1] ?? 'overview')
+      : remaining
   }
   if (action.type === 'cycle') {
     const index =
       (tabs.indexOf(active) + action.offset + tabs.length) % tabs.length
-    const next = tabs[index] ?? 'overview'
-    return next === active ? state : { tabs, active: next }
+    return visit(state, tabs[index] ?? 'overview')
   }
-  return state
+
+  const from = action.direction
+  const destination = state[from].at(-1)
+  if (!destination) return state
+  const to = from === 'back' ? 'forward' : 'back'
+  return {
+    ...activate(state, destination),
+    [from]: state[from].slice(0, -1),
+    [to]: [...state[to], active],
+  }
 }

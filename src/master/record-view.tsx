@@ -1,0 +1,43 @@
+import { Button } from '../components/ui/button'
+import { type RecordTab, recordTab, type TabId } from '../workspace/record-tabs'
+import { ArticleDetail } from './catalogue'
+import { useRecord } from './data'
+import { CustomerDetail } from './customers'
+import { SupplierDetail } from './suppliers'
+import { Heading, Load, Message } from './ui'
+
+export function RecordView({
+  tab,
+  onOpen,
+}: {
+  tab: RecordTab
+  onOpen: (tab: TabId) => void
+}) {
+  const { kind, recordId, module } = recordTab(tab)
+  const record = useRecord(recordId)
+  return (
+    <div className="workspace-content mx-auto max-w-[1120px]">
+      <Load queries={[record]}>
+        {() => {
+          const data = record.data
+          if (data?.kind === 'article' && kind === 'article')
+            return <ArticleDetail article={data} />
+          if (data?.kind === 'customer' && kind === 'customer')
+            return <CustomerDetail record={data} />
+          if (data?.kind === 'supplier' && kind === 'supplier')
+            return <SupplierDetail record={data} />
+          return (
+            <>
+              <Heading title="Record unavailable">
+                <Button variant="outline" onClick={() => onOpen(module)}>
+                  Back to list
+                </Button>
+              </Heading>
+              <Message>Open a record from its list.</Message>
+            </>
+          )
+        }}
+      </Load>
+    </div>
+  )
+}

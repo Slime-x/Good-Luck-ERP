@@ -11,28 +11,35 @@ import { Button } from '../components/ui/button'
 import { Keycap } from '../components/ui/keycap'
 import { ModuleDialog, ShortcutDialog } from './module-dialog'
 import { ModuleView } from './module-view'
-import { type ModuleId } from './modules'
+import { isModuleId } from './modules'
+import { recordTab, type TabId } from './record-tabs'
+import { MasterProvider } from '../master/data'
+import { RecordView } from '../master/record-view'
 import { Sidebar, ThemeButton } from './navigation'
 import {
-  getInitialWorkspace,
   themeKey,
   type Theme,
   workspaceKey,
   writePreference,
 } from './preferences'
 import { TabStrip } from './tab-strip'
-import { updateTabs } from './tabs'
+import { startTabs, updateTabs } from './tabs'
 
-function focusTab(id: ModuleId) {
+function focusTab(id: TabId) {
   document.getElementById(`tab-${id}`)?.focus({ preventScroll: true })
 }
 
 export function App({ initialTheme }: { initialTheme: Theme }) {
-  const [workspace, dispatch] = useReducer(
-    updateTabs,
-    undefined,
-    getInitialWorkspace,
+  return (
+    <MasterProvider>
+      <WorkspaceApp initialTheme={initialTheme} />
+    </MasterProvider>
   )
+}
+
+function WorkspaceApp({ initialTheme }: { initialTheme: Theme }) {
+  const [workspace, dispatch] = useReducer(updateTabs, undefined, startTabs)
+  const { tabs, active } = workspace
   const [theme, setTheme] = useState(initialTheme)
   const [dialog, setDialog] = useState<'modules' | 'shortcuts' | null>(null)
   const focusActive = useRef(false)
@@ -45,10 +52,10 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
   })
 
   useEffect(() => {
-    writePreference(workspaceKey, JSON.stringify(workspace))
-  }, [workspace])
+    writePreference(workspaceKey, JSON.stringify({ tabs, active }))
+  }, [tabs, active])
 
-  function openModule(id: ModuleId) {
+  function openModule(id: TabId) {
     if (id === workspace.active && dialog === null) {
       focusTab(id)
       return
@@ -58,7 +65,7 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
     setDialog(null)
   }
 
-  function closeModule(id: ModuleId) {
+  function closeModule(id: TabId) {
     if (id === 'overview') return
     focusActive.current = true
     dispatch({ type: 'close', id })
@@ -71,16 +78,42 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
     setTheme(next)
   }
 
-  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+  function travelHistory(direction: 'back' | 'forward') {
     if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      !event.ctrlKey ||
-      event.metaKey ||
-      event.altKey
-    ) {
+      !workspace[direction].length ||
+      dialog ||
+      document.querySelector('dialog[open]')
+    )
+      return
+    focusActive.current = true
+    dispatch({ type: 'travel', direction })
+  }
+
+  const handleSideButton = useEffectEvent((event: MouseEvent) => {
+    if (event.button !== 3 && event.button !== 4) return
+    // Handle the press once and suppress the WebView's default on release too.
+    if (event.type === 'mousedown' && !event.defaultPrevented) {
+      travelHistory(event.button === 3 ? 'back' : 'forward')
+    }
+    event.preventDefault()
+  })
+
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.metaKey) return
+    if (event.altKey) {
+      if (
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      ) {
+        event.preventDefault()
+        if (!event.repeat)
+          travelHistory(event.key === 'ArrowLeft' ? 'back' : 'forward')
+      }
       return
     }
+    if (!event.ctrlKey || (!dialog && document.querySelector('dialog[open]')))
+      return
     const key = event.key.toLowerCase()
     if (key === 'k' && !event.shiftKey) {
       event.preventDefault()
@@ -106,8 +139,15 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => handleShortcut(event)
+    const onMouse = (event: MouseEvent) => handleSideButton(event)
+    const mouseEvents = ['mousedown', 'mouseup', 'auxclick'] as const
     window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
+    for (const name of mouseEvents) window.addEventListener(name, onMouse, true)
+    return () => {
+      window.removeEventListener('keydown', listener)
+      for (const name of mouseEvents)
+        window.removeEventListener(name, onMouse, true)
+    }
   }, [])
 
   function browseModules() {
@@ -127,7 +167,11 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
         Skip to module
       </a>
       <Sidebar
-        active={workspace.active}
+        active={
+          isModuleId(workspace.active)
+            ? workspace.active
+            : recordTab(workspace.active).module
+        }
         onOpenModule={openModule}
         onShowShortcuts={showShortcuts}
       />
@@ -176,12 +220,14 @@ export function App({ initialTheme }: { initialTheme: Theme }) {
               tabIndex={0}
               hidden={id !== workspace.active}
             >
-              {id === workspace.active && (
+              {isModuleId(id) ? (
                 <ModuleView
                   active={id}
                   onOpenModule={openModule}
                   onBrowse={browseModules}
                 />
+              ) : (
+                <RecordView tab={id} onOpen={openModule} />
               )}
             </div>
           ))}

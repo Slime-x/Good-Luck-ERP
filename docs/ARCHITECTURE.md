@@ -1,6 +1,6 @@
 # ERP architecture and implementation plan
 
-M00 plan and M01–M02 implementation, 1 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+M00 plan and implementation through M03, 2 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
 
 ## One desktop app and one database
 
@@ -20,7 +20,7 @@ flowchart LR
 |---|---|
 | `src/` | Desktop shell, feature views, accessibility, form drafts, Tailwind CSS tokens, shadcn-style shared components and typed command calls. Use the bundled frontend and a local-only development entry point. |
 | `src-tauri/src/` | Typed command boundary, shared money/quantity/date types and Rust modules for catalogue/parties, stock/production, dispatch/customer accounts, wages, suppliers/materials, reporting and export. Commands call the same services exercised by domain tests. |
-| `src-tauri/migrations/` | Forward SQLite migrations, starting at M02. Use application-managed local data paths for the live database, photos and settings. Keep synthetic fixtures in the test tree, with temporary databases created by tests. |
+| `src-tauri/migrations/` | Forward SQLite migrations, starting at M02. Use the application-managed local data path for the live database, including master-data photographs, and desktop preferences. Keep synthetic fixtures in the test tree, with temporary databases created by tests. |
 | `viewer/` from M13 | Static code with bounded, versioned XLSX/SQLite import, local validation and parity tests against desktop read projections. Use synthetic fixtures for hosting tests. |
 
 ## Schema concept and invariants
@@ -77,7 +77,23 @@ In the approved boxed example, producing 210 pairs yields 10 full cartons and 10
 
 ## M02 database foundation
 
-The Tauri setup opens the managed SQLite database before starting the shell. The Rust database service owns schema migrations, writes, fiscal issuance, audit, revision and recovery. The renderer calls five scoped commands and sees an error page if startup fails. See the [schema and migration history](DATABASE.md#schema-and-migration-history), [backup and restore design](DATABASE.md#snapshot-and-restoration) and [manual verification](DATABASE.md#manual-m02-checklist-on-linux).
+The Tauri setup opens the managed SQLite database before starting the shell. The Rust database service owns schema migrations, writes, fiscal issuance, audit, revision and recovery. The renderer sees an error page if startup fails. Five scoped M02 commands serve database health, dates, fiscal settings and snapshots. See the [schema and migration history](DATABASE.md#schema-and-migration-history), [backup and restore design](DATABASE.md#snapshot-and-restoration) and [manual verification](DATABASE.md#manual-m02-checklist-on-linux).
+
+## M03a master-data foundation
+
+The Rust service shares the M02 transaction, audit, revision and request replay infrastructure. Schema 3 uses typed relational references for catalogue, supplies and parties. Revisioned master records are separate from posted events, so catalogue and profile changes consume neither fiscal references nor business dates. Stable IDs and archived records give later stock and ledger features durable foreign keys. The article's fixed carton mapping, price defaults and colour cost override are available to later posting services. Those services will preserve the values used at posting time.
+
+Managed product photographs are bounded, normalized SQLite blobs. Catalogue revisions and their photo references travel together in the same snapshot and restore. The owner staged M03a for schema and services, M03b–M03d for workspace integration and M03e for full workflow and native GUI verification. [Schema and typed IPC contract](DATABASE.md#m03a-master-data).
+
+## M03 master-data workspace
+
+The existing sidebar and module picker open Catalogue, Materials, Locations, Customers and Suppliers. Article, customer and supplier detail pages use the existing tab strip. Workspace preferences store validated record IDs alongside module IDs. Record labels resolve from SQLite after restart. Each open panel retains its in-session list controls and scroll position.
+
+The workspace reducer tracks successful page activations in session history. Alt+Left, Alt+Right and the standard mouse side buttons traverse the same history. A previously closed destination can reopen by its existing ID. A new activation after Back clears the forward branch. Modal dialogs consume history shortcuts and preserve their drafts. Open tabs and the active destination continue to persist as preferences, while each session starts with fresh visit history. [UI Events mouse button definitions](https://www.w3.org/TR/uievents/event-algo.html#calculate-mouseevent-button-attribute).
+
+The shared editor uses revision-checked writes and keeps text and image input in memory while editing. Dirty forms confirm discard inside the editor and intercept the native window close request. The local main window subscribes to close events and can close after confirmation. A successful write refreshes open master queries. Searchable selectors preserve a chosen relationship during an abandoned search and use stable IDs for saves. Inline location creation commits a reusable location explicitly before selecting it in the parent form.
+
+Catalogue files enter through the browser file picker. PNG bytes go to Rust for validation and normalization. Supported JPEG frames are dimension-checked before browser decoding and converted locally to PNG. Photo previews use revocable Blob URLs, allowed narrowly by the image policy. Exact values remain strings across forms, IPC and renderers. Region and unit labels come from their shared records. An editor keeps the revision from the record that populated its fields, so a later query refresh cannot apply an old draft to a newer revision.
 
 ## Milestone dependencies and acceptance
 

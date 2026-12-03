@@ -6,7 +6,7 @@ release="$PWD/src-tauri/target/release/good-luck-footwear-erp"
 development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
 xvfb=${GLF_M02_XVFB:-Xvfb}
 registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
-for executable in "$release" "$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon; do
+for executable in "$release" "$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon magick; do
   command -v "$executable" >/dev/null || { printf 'Missing %s\n' "$executable" >&2; exit 1; }
 done
 
@@ -23,7 +23,7 @@ cc -Wall -Wextra -Werror scripts/fixtures/window-tree.c -o "$probe/window-tree" 
 read -ra xtest_flags <<< "$(pkg-config --cflags --libs xtst x11)"
 cc -Wall -Wextra -Werror scripts/fixtures/x11-input.c -o "$probe/x11-input" "${xtest_flags[@]}"
 unset WAYLAND_DISPLAY XAUTHORITY NO_AT_BRIDGE
-export GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
+export GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 GTK_USE_PORTAL=0 GIO_USE_VFS=local
 "$xvfb" -displayfd 3 -screen 0 1400x900x24 -nolisten tcp 3>"$probe/display" >"$probe/xvfb.log" 2>&1 &
 pids+=("$!")
 for attempt in {1..50}; do
@@ -54,30 +54,13 @@ expect_window() {
   for attempt in {1..50}; do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading M02 IPC failed' <<<"$current"; then break; fi
+    if rg -q 'heading M02 or M03a IPC failed' <<<"$current"; then break; fi
     sleep .2
   done
+  magick import -window root "$probe/failure.png" 2>/dev/null || true
   printf 'Expected %s in the window tree. Observed\n%s\n' "$expected" "$current" >&2
   return 1
 }
-
-profile release
-launch "$release" release
-first_pid=$app_pid
-expect_window '^heading Overview$'
-release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'2\n0'
-launch "$release" locked
-expect_window '^heading Unable to open the ERP database$'
-expect_window 'database is in use'
-kill "$app_pid" "$first_pid"
-wait "$app_pid" "$first_pid" 2>/dev/null || true
-launch "$release" reopen
-expect_window '^heading Overview$'
-kill "$app_pid"
-wait "$app_pid" 2>/dev/null || true
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;')" = ok
-printf 'Release opened SQLite, reported the second-instance lock and reopened the same isolated database.\n'
 
 xapp="$probe/x11-input"
 read_app() { "$probe/window-tree" "$app_pid" "$@"; }
@@ -89,6 +72,38 @@ click_named() {
   test -n "$x" && test -n "$y"
   "$xapp" click "$x" "$y"
 }
+
+source scripts/fixtures/m03-workspace.sh
+source scripts/fixtures/m03-review.sh
+if [[ ${1:-} == --review-only ]]; then
+  check_m03_review
+  exit
+fi
+
+if [[ ${1:-} == --history-only ]]; then
+  check_workspace_history
+  exit
+fi
+
+check_workspace_history
+
+profile release
+launch "$release" release
+first_pid=$app_pid
+expect_window '^heading Overview$'
+release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'3\n0'
+launch "$release" locked
+expect_window '^heading Unable to open the ERP database$'
+expect_window 'database is in use'
+kill "$app_pid" "$first_pid"
+wait "$app_pid" "$first_pid" 2>/dev/null || true
+launch "$release" reopen
+expect_window '^heading Overview$'
+kill "$app_pid"
+wait "$app_pid" 2>/dev/null || true
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;')" = ok
+printf 'Release opened SQLite, reported the second-instance lock and reopened the same isolated database.\n'
 
 profile workspace
 launch "$release" workspace
@@ -103,7 +118,7 @@ expect_window 'Switch to dark theme'
 "$xapp" key Control_L k
 expect_window 'dialog Go to module'
 expect_window 'list item \[selected\] \[focused\] Overview'
-for letter in c a t a l o g u e; do "$xapp" key "$letter"; done
+type_keys c a t a l o g u e
 "$xapp" key Return
 expect_window 'page tab \[selected\] \[focused\] Catalogue'
 "$xapp" key Control_L w
@@ -117,9 +132,10 @@ printf 'Mouse and keyboard changed theme in both directions\n'
 
 click_named Catalogue
 selected Catalogue
-expect_window 'heading Available in a future milestone'
+expect_window 'button New article'
 click_named Inventory
 selected Inventory
+expect_window 'heading Available in a future milestone'
 click_named Catalogue
 selected Catalogue
 read -r tab_x tab_y <<<"$(read_app Inventory | awk '$1 > 228 && $2 < 55 { print }')"
@@ -148,7 +164,7 @@ printf 'Sidebar, tab reuse, click-to-switch, click-to-close, Ctrl+Tab, reverse c
 expect_window 'dialog Go to module'
 expect_window 'combo box Find a module'
 expect_window 'list item \[selected\] \[focused\] Overview'
-for letter in b a c k u p s; do "$xapp" key "$letter"; done
+type_keys b a c k u p s
 "$xapp" key Return
 selected 'Data & backups'
 "$xapp" key Control_L k
@@ -199,9 +215,21 @@ expect_window 'page tab Reports'
 wait "$app_pid"
 printf 'Native close/reopen restored dark theme, active tab and background tabs.\n'
 
+profile master_workspace
+launch "$release" master-workspace
+expect_window '^heading Overview$'
+"$xapp" activate
+check_catalogue_and_materials
+check_customers_and_locations
+check_suppliers_and_workspace
+"$xapp" close
+wait "$app_pid"
+
+check_m03_review
+
 mkdir "$probe/www"
 cp scripts/fixtures/m02-ipc.html "$probe/www/index.html"
-cp scripts/fixtures/m02-ipc.js "$probe/www/"
+cp scripts/fixtures/{m02-ipc,m03a-ipc}.js "$probe/www/"
 python3 -m http.server 1420 --bind 127.0.0.1 --directory "$probe/www" >"$probe/server.log" 2>&1 &
 server_pid=$!
 pids+=("$server_pid")
@@ -213,9 +241,11 @@ done
 kill -0 "$server_pid"
 profile development
 launch "$development" ipc
-expect_window '^heading M02 IPC passes$'
+expect_window '^heading M02 and M03a IPC pass$'
 backup_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/backups"
 mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite3')
 test "${#backups[@]}" -eq 1
 test "$(sqlite3 -readonly "${backups[0]}" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n1'
-printf 'All five scoped commands, validation, duplicate retry, backup integrity and rejection of unknown commands passed through the native development WebView.\n'
+ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+test "$(sqlite3 -readonly "$ipc_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state; SELECT count(*) FROM master_photos;')" = $'ok\n3\n1'
+printf 'The M02 and M03a commands, validation, request replay, master history, photograph persistence, backup integrity and rejection of unknown commands passed through the native development WebView.\n'

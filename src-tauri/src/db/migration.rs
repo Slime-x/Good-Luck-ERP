@@ -25,6 +25,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "immutable_history",
         sql: include_str!("../../migrations/0002_immutable_history.sql"),
     },
+    Migration {
+        name: "master_data",
+        sql: include_str!("../../migrations/0003_master_data.sql"),
+    },
 ];
 
 pub(super) fn version(connection: &Connection) -> Result<u32> {
@@ -116,6 +120,9 @@ fn verify_state(connection: &Connection) -> Result<()> {
     )?;
     if !valid {
         return Err(Error::InvalidSnapshot);
+    }
+    if version(connection)? >= 3 {
+        super::master::verify_state(connection)?;
     }
     let mut query = connection.prepare("SELECT start_month, start_day FROM fiscal_policies")?;
     let policies = query.query_map([], |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)))?;

@@ -2,7 +2,9 @@ import { X } from 'lucide-react'
 import { type KeyboardEvent, useLayoutEffect, useRef } from 'react'
 import { Button } from '../components/ui/button'
 import { cn } from '../components/ui/cn'
-import { modules, type ModuleId } from './modules'
+import { modules, isModuleId } from './modules'
+import { recordTab, type TabId, type RecordTab } from './record-tabs'
+import { recordLabel, useRecord } from '../master/data'
 import { type Workspace } from './preferences'
 
 export function TabStrip({
@@ -11,8 +13,8 @@ export function TabStrip({
   onClose,
 }: {
   workspace: Workspace
-  onSelect: (id: ModuleId) => void
-  onClose: (id: ModuleId) => void
+  onSelect: (id: TabId) => void
+  onClose: (id: TabId) => void
 }) {
   const list = useRef<HTMLDivElement>(null)
 
@@ -30,10 +32,10 @@ export function TabStrip({
     return () => resize.disconnect()
   }, [active])
 
-  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, id: ModuleId) {
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, id: TabId) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const index = tabs.indexOf(id)
-    let next: ModuleId | undefined
+    let next: TabId | undefined
 
     switch (event.key) {
       case 'ArrowLeft':
@@ -68,7 +70,10 @@ export function TabStrip({
       className="tab-list flex min-w-0 grow"
     >
       {tabs.map((id) => {
-        const { label, icon: Icon } = modules[id]
+        const module = isModuleId(id)
+        const { label, icon: Icon } =
+          modules[module ? id : recordTab(id).module]
+        const title = module ? label : <RecordTabLabel id={id} />
         const selected = id === active
         return (
           <div
@@ -94,23 +99,43 @@ export function TabStrip({
               onKeyDown={(event) => onTabKeyDown(event, id)}
             >
               <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
-              {label}
+              {title}
             </button>
             {id !== 'overview' && (
               <Button
                 size="icon"
                 className="mr-1.5 size-6"
-                aria-label={`Close ${label} tab`}
-                title={`Close ${label} tab`}
+                aria-label={module ? `Close ${label} tab` : undefined}
+                aria-labelledby={
+                  module ? undefined : `close-label-${id} tab-${id}`
+                }
+                title={module ? `Close ${label} tab` : 'Close record tab'}
                 tabIndex={-1}
                 onClick={() => onClose(id)}
               >
                 <X size={13} aria-hidden="true" />
+                {!module && (
+                  <span className="sr-only" id={`close-label-${id}`}>
+                    Close tab
+                  </span>
+                )}
               </Button>
             )}
           </div>
         )
       })}
     </div>
+  )
+}
+
+function RecordTabLabel({ id }: { id: RecordTab }) {
+  const { kind, recordId } = recordTab(id)
+  const record = useRecord(recordId)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.kind === kind
+        ? recordLabel(record.data)
+        : kind.charAt(0).toUpperCase() + kind.slice(1)}
+    </span>
   )
 }

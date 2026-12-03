@@ -1,0 +1,10 @@
+[[permission]]
+identifier = "allow-master-data"
+description = "Read and manage local master data and its managed photographs."
+commands.allow = [
+    "list_master",
+    "get_master",
+    "write_master",
+    "master_history",
+    "get_master_photo",
+]

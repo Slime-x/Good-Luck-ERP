@@ -144,6 +144,8 @@ const shortcuts = [
   ['Go to module', 'Ctrl+K'],
   ['Next tab', 'Ctrl+Tab'],
   ['Previous tab', 'Ctrl+Shift+Tab'],
+  ['Go back in page history', 'Alt+←'],
+  ['Go forward in page history', 'Alt+→'],
   ['Close active tab', 'Ctrl+W'],
   ['Switch theme', 'Ctrl+Shift+L'],
   ['Move between focused tabs', '← / →'],

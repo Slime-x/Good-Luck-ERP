@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { moduleGroups, modules } from './modules'
 import { getInitialTheme, themeKey, workspaceKey } from './preferences'
+
+vi.mock('../native/master', () => ({ master: { list: async () => [] } }))
 
 function renderShell(theme = getInitialTheme()) {
   return render(
@@ -23,7 +25,7 @@ function selectedTab() {
 }
 
 describe('M01 shell · AC05', () => {
-  it('opens each planned module and shows its empty state without posting controls', async () => {
+  it('opens every module and keeps upcoming modules free of posting controls', async () => {
     const user = userEvent.setup()
     renderShell('light')
     const ids = moduleGroups.flatMap(({ items }) => items)
@@ -36,7 +38,20 @@ describe('M01 shell · AC05', () => {
         screen.getByRole('heading', { name: label, level: 1 }),
       ).toBeVisible()
       expect(selectedTab().textContent).toBe(label)
-      if (id !== 'overview') {
+      const actions = {
+        catalogue: 'New article',
+        materials: 'New material',
+        customers: 'New customer',
+        locations: 'New location',
+        suppliers: 'New supplier',
+      }
+      if (id in actions) {
+        expect(
+          screen.getByRole('button', {
+            name: actions[id as keyof typeof actions],
+          }),
+        ).toBeVisible()
+      } else if (id !== 'overview') {
         expect(
           screen.getByRole('heading', {
             name: 'Available in a future milestone',
@@ -191,5 +206,77 @@ describe('M01 shell · AC05', () => {
     localStorage.setItem(workspaceKey, '{')
     renderShell('light')
     expect(screen.getAllByRole('tab')).toHaveLength(1)
+  })
+})
+
+function sideButton(button: 3 | 4) {
+  // One physical press can generate all three compatibility events.
+  expect(fireEvent.mouseDown(selectedTab(), { button })).toBe(false)
+  expect(fireEvent.mouseUp(selectedTab(), { button })).toBe(false)
+  expect(
+    fireEvent(
+      selectedTab(),
+      new MouseEvent('auxclick', { button, bubbles: true, cancelable: true }),
+    ),
+  ).toBe(false)
+}
+
+describe('Workspace history · AC05', () => {
+  it('handles one step per press, keeps history distinct from tab order and discards an abandoned forward branch', async () => {
+    const user = userEvent.setup()
+    renderShell('light')
+    sideButton(3)
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}')
+    expect(selectedTab()).toHaveTextContent('Overview')
+    for (const name of ['Inventory', 'Production', 'Overview', 'Inventory']) {
+      await user.click(sidebar().getByRole('button', { name }))
+    }
+
+    sideButton(3)
+    expect(selectedTab()).toHaveTextContent('Overview')
+    expect(selectedTab()).toHaveFocus()
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}')
+    expect(selectedTab()).toHaveTextContent('Production')
+    fireEvent.keyDown(window, { altKey: true, key: 'ArrowLeft', repeat: true })
+    expect(selectedTab()).toHaveTextContent('Production')
+    sideButton(4)
+    expect(selectedTab()).toHaveTextContent('Overview')
+
+    await user.click(sidebar().getByRole('button', { name: 'Reports' }))
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}')
+    expect(selectedTab()).toHaveTextContent('Reports')
+    expect(screen.getAllByRole('tab')).toHaveLength(4)
+    await user.keyboard('{Control>}{Tab}{/Control}')
+    expect(selectedTab()).toHaveTextContent('Overview')
+    await user.keyboard('{Control>}{Shift>}{Tab}{/Shift}{/Control}')
+    expect(selectedTab()).toHaveTextContent('Reports')
+  })
+
+  it('consumes both shortcuts while a draft is open and preserves the forward destination', async () => {
+    const user = userEvent.setup()
+    renderShell('light')
+    await user.click(sidebar().getByRole('button', { name: 'Materials' }))
+    await user.click(sidebar().getByRole('button', { name: 'Catalogue' }))
+    await user.click(sidebar().getByRole('button', { name: 'Reports' }))
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}')
+    expect(selectedTab()).toHaveTextContent('Catalogue')
+    await user.click(screen.getByRole('button', { name: 'New article' }))
+    const draft = screen.getByRole('textbox', { name: 'Article number' })
+    await user.type(draft, 'draft-901')
+
+    expect(fireEvent.mouseDown(draft, { button: 3 })).toBe(false)
+    expect(fireEvent.mouseDown(draft, { button: 4 })).toBe(false)
+    expect(fireEvent.keyDown(draft, { altKey: true, key: 'ArrowLeft' })).toBe(
+      false,
+    )
+    expect(fireEvent.keyDown(draft, { altKey: true, key: 'ArrowRight' })).toBe(
+      false,
+    )
+    expect(draft).toHaveValue('draft-901')
+    expect(selectedTab()).toHaveTextContent('Catalogue')
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    sideButton(4)
+    expect(selectedTab()).toHaveTextContent('Reports')
   })
 })

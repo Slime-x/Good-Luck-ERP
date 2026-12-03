@@ -61,3 +61,38 @@ These cases extend the existing acceptance IDs. At M00 their inputs and expected
 | AC08/AC09 · Negative stock and replenishment (M05 foundation, M06 integrated, proposed) | Start with 1 boxed carton and 3 unpacked pairs. Attempt a dispatch of 1 carton and 8 loose. Cancel once, then confirm. Produce 23 pairs and later 2 more. | Cancel changes nothing. Confirm leaves a shortage of 5 pairs and zero physically counted pairs. Production of 23 clears the shortage and leaves 18 unpacked, consuming no carton. The next 2 create one full carton and consume one matching material unit. |
 | AC13 · Replay across loose dispatch (M08, proposed) | Void the 10-pair dispatch from the four-posting case and compare the two later production rows. Simulate failure before commit on a separate attempt. | Effective stock becomes 11 cartons and 10 unpacked. The carton debit moves from the second later production row to the first, with 11 units consumed across all effective entries. Preview both deltas and preserve the original audit trail. On failure stock, material, financial and audit effects stay at their prior committed state. |
 | AC13 · Physical treatment of returns (M08, proposed) | In isolated cases return a sellable loose pair, an intact full boxed carton documented as packed, and a damaged pair. | Only the matching unpacked, packed or damaged bucket increases. No carton supply movement posts. Test the corresponding approved cost/credit rules separately. |
+
+## M03a database and IPC checkpoint
+
+| Scope | Reproducible evidence |
+|---|---|
+| AC01 | `ac01_m03_` tests upgrade a populated schema 2, verify its backup, restore it, and inject a failure after the migration rebuild. `ac01_sql_constraints_` probes foreign keys, immutable packing, exact integer sign and master/audit retention. |
+| AC03–04 | `src-tauri/tests/m03_master.rs` exercises concurrent retry, stale revisions, both carton mappings, multiple colours and overrides, fixed packing, exact decimal minimums, PAN validation and duplicates, normalized locations, branches and phones, region lookup, customer prices, optional supplier data and archive behavior. |
+| AC15 | The photo test decodes managed pixels, checks metadata removal and deduplication, rejects invalid dimensions and format, rolls a blob back on duplicate article failure, and restores photos and audit history from the selected SQLite revision. |
+| AC05 regression and native IPC | `scripts/check-m02-native.sh` runs the existing release UI checks and probes the M02 and M03a commands from a development WebView using isolated data. Master-data forms and whole-milestone review are scoped to later M03 stages. |
+
+## M03 workspace checks
+
+| Subtask | AC04–05 verification |
+|---|---|
+| M03b | In the actual release, create a measurement unit, choose it by keyboard and enter a six-place minimum. Create an article and colour override, discard an unsaved edit, archive a colour and reopen the article tab. The fixture verifies the exact SQLite values. Frontend and M03a tests cover photo byte validation and storage. |
+| M03c | Create a customer with a leading-zero PAN and create its location inline. Add a branch that reuses that location, a textual phone and an exact article price. Review edit history, change the shared region and filter the customer list by it. |
+| M03d | Open Suppliers through Ctrl+K. Create an optional-field supplier, edit contact and location, inspect history and archive it. Verify native close protection during a draft and reopen the supplier tab. |
+
+Run `bash scripts/check-m02-native.sh` after building release and debug executables, with the Linux prerequisites from the [database checklist](DATABASE.md#manual-m02-checklist-on-linux). It creates synthetic XDG profiles under `/tmp`. M03e owns the comprehensive review and native photo chooser checks.
+
+## M03e review coverage
+
+| Case | Reproduction and evidence |
+|---|---|
+| AC01 · Upgrade and constraints | `ac01_m03_` upgrades a populated M02 image or aborts the migration late. The review covers IDs, strict field checks, relationships, fixed packing and archive retention. |
+| AC02–03 · M02 regression and M03 writes | The full suite rechecks exact arithmetic, calendar and fiscal rules, concurrent retry, stale revisions and rollback after a late audit failure with a staged photo. |
+| AC04 · Master data | Rust fixtures cover both carton modes, duplicate articles and PANs, exact material quantities and customer prices, colour overrides, location reuse, branch and phone links, optional supplier information and archives. The native fixture exercises both capacities, invalid and duplicate PAN, duplicate articles, shared regions, zero colour cost, and archived-colour lookup. |
+| AC05 · Native UX | Use the full Linux runner for keyboard and mouse input, tabs, themes, resize, validation, draft protection and restart. The M03e photo drill uses the native GTK chooser, checks the pixels on article and colour records, and confirms replacement fallback and preserved history. |
+| AC15 · Backup state | The restore cases reject structurally valid snapshots with changed detail rows, an inconsistent audit chain, altered normalized keys or changed photo bytes. They verify that the live copy survives rejection and that good snapshots retain photos and audit. |
+
+Use the [M03 owner checklist](DATABASE.md#manual-m03-acceptance-on-linux) for manual acceptance. The [status record](STATUS.md#m03e--independent-review-and-owner-handover) records actual command results.
+
+## M03 workspace navigation follow-up
+
+AC05 covers ordered visits across modules and record tabs. `src/workspace/tabs.test.ts` and `app.test.tsx` exercise back and forward, duplicate-event suppression, empty history, closed detail restoration, branching, focus, Ctrl+Tab and modal draft protection. `bash scripts/check-m02-native.sh --history-only` uses X11 side-button events and Alt+arrow in the release. The full runner also revisits article, customer and supplier details and verifies draft protection.

@@ -5,6 +5,7 @@ import {
   Factory,
   HandCoins,
   LayoutDashboard,
+  MapPin,
   Package,
   PackageOpen,
   RotateCcw,
@@ -58,6 +59,11 @@ export const modules = {
     icon: UsersRound,
     description: 'Customer details, branches and ledgers',
   },
+  locations: {
+    label: 'Locations',
+    icon: MapPin,
+    description: 'Reusable places and collection regions',
+  },
   payments: {
     label: 'Payments',
     icon: HandCoins,
@@ -105,7 +111,7 @@ export const moduleGroups: { label: string; items: ModuleId[] }[] = [
   },
   {
     label: 'Business',
-    items: ['customers', 'payments', 'suppliers', 'materials'],
+    items: ['customers', 'locations', 'payments', 'suppliers', 'materials'],
   },
   { label: 'Administration', items: ['reports', 'data', 'settings'] },
 ]
