@@ -1,3 +1,4 @@
+import { AccountHistory } from '../opening/accounts'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { type TabId } from '../workspace/record-tabs'
@@ -244,6 +245,11 @@ export function CustomerDetail({ record }: { record: Customer }) {
                     ]
                   : []
               }
+            />
+            <AccountHistory
+              key={record.id}
+              party={record}
+              locations={locations.data ?? []}
             />
             {action === 'edit' && (
               <CustomerEditor

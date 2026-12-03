@@ -31,6 +31,7 @@
           "permissions": [
             "allow-database-foundation",
             "allow-master-data",
+            "allow-opening-inventory",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "core:window:allow-destroy"

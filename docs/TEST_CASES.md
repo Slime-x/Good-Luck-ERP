@@ -55,7 +55,7 @@ These cases extend the existing acceptance IDs. At M00 their inputs and expected
 | Acceptance case | Inputs | Expected result |
 |---|---|---|
 | AC07/AC09 · Loose dispatch clears carryover (M05 foundation, M06 integrated) | Start at zero finished stock. Produce 210 boxed pairs of one colour, dispatch 10 unpacked, then produce 10 twice. | After each posting, full cartons and unpacked pairs are `(10, 10)`, `(10, 0)`, `(10, 10)`, `(11, 0)`. Boxed-carton SKU usage deltas are `10, 0, 0, 1`. Net finished stock ends at 220 pairs. Other colours, the loose-carton SKU and individual shoe boxes are unaffected. |
-| AC06/AC08 · Physical opening and count correction (M04, proposed) | Enter 100 sellable boxed-mode pairs as 4 full cartons and 20 unpacked, plus 2 damaged. Count again and record 4 full cartons, 18 unpacked and 2 damaged with a reason. | Opening is 100 sellable, then the correction reduces it by 2. Damaged remains 2, and no cartons are consumed. A pairs-only input needs the physical split before posting. |
+| AC06/AC08 · Physical opening and count correction (M04) | Enter 100 sellable boxed-mode pairs as 4 full cartons and 20 unpacked, plus 2 damaged. Count again and record 4 full cartons, 18 unpacked and 2 damaged with a reason. | Opening is 100 sellable, then the correction reduces it by 2. Damaged remains 2, and no cartons are consumed. A pairs-only input needs the physical split before posting. |
 | AC07/AC16 · Carton shortage (M05) | Exactly one full carton can be packed from finished production and the matching big-carton SKU is at zero. Cancel the shortage warning, then retry and confirm. | On cancel, neither production nor any stock posts. On confirm, one packed carton posts and the material count becomes −1. A configured low-stock alert stays visible. |
 | AC09 · Mixed dispatch and packing mismatch (M06, proposed) | Start with 3 full boxed cartons and 6 unpacked. Ship 1 full carton plus 11 loose pairs. In a separate fixture, request 1 full carton when 30 unpacked pairs and zero cartons are on hand. | First shipment leaves 1 full carton and 15 unpacked pairs. No additional carton is used and no used carton is credited to supplies. In the other fixture, show the packing mismatch and allow the operator to correct the count or change the quantities before posting. |
 | AC08/AC09 · Negative stock and replenishment (M05 foundation, M06 integrated, proposed) | Start with 1 boxed carton and 3 unpacked pairs. Attempt a dispatch of 1 carton and 8 loose. Cancel once, then confirm. Produce 23 pairs and later 2 more. | Cancel changes nothing. Confirm leaves a shortage of 5 pairs and zero physically counted pairs. Production of 23 clears the shortage and leaves 18 unpacked, consuming no carton. The next 2 create one full carton and consume one matching material unit. |
@@ -96,3 +96,31 @@ Use the [M03 owner checklist](DATABASE.md#manual-m03-acceptance-on-linux) for ma
 ## M03 workspace navigation follow-up
 
 AC05 covers ordered visits across modules and record tabs. `src/workspace/tabs.test.ts` and `app.test.tsx` exercise back and forward, duplicate-event suppression, empty history, closed detail restoration, branching, focus, Ctrl+Tab and modal draft protection. `bash scripts/check-m02-native.sh --history-only` uses X11 side-button events and Alt+arrow in the release. The full runner also revisits article, customer and supplier details and verifies draft protection.
+
+## M04a executable foundation checks
+
+| Scope | Evidence |
+|---|---|
+| AC01, AC15 · Upgrade and recovery | `ac01_ac15_m04_` upgrades a populated schema 3 with an M03 article, photograph, audit and issued reference, and restores the generated schema 3 image. `ac01_m04_` injects a late migration failure and verifies recovery of schema 3. |
+| AC03, AC06 · Opening entries and exact stock | `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m04_opening_inventory` checks concurrent replay, duplicate lines and batches, atomic rollback, party and stock relationships, nullable cost, physical carton counts, damaged stock isolation, exact materials, stale revision rejection, audited corrections and backdated reconciliation. |
+| AC15 · Schema 4 snapshot | The same integration suite posts a count after creating a snapshot and restores the saved stock, reference and request replay. A structurally valid snapshot with a missing line fails verification and preserves the active database. |
+| Native IPC and AC05 regression | The full Linux runner exercises M04a opening, count and correction calls and the existing M01–M03 release workflows. M04 operator forms and end-to-end walkthroughs are verified at the corresponding later stages. |
+
+## M04b–M04d workspace checks
+
+| Scope | Evidence |
+|---|---|
+| M04b · AC05 and AC06 | `src/opening/accounts.test.tsx` checks keyboard selection, opening preview and backdate confirmation, unknown and zero cost, a linked audited correction, supplier payable and request replay after a failed attempt. |
+| M04c · AC03 and AC06 | `src/opening/stock.test.tsx` checks both carton modes in one batch, 210 sellable boxed pairs, damaged pairs, material precision and threshold, and duplicate selection before review. |
+| M04d · AC03 and AC06 | The stock tests check dated previous balances, signed changes, revision submission, independent minimum warnings and invalid negative actual counts. The Rust cases verify reconciliation of originally posted and effective adjustments. |
+| Linux release | `scripts/fixtures/m04-workspace.sh` exercises account and stock workflows with native input and verifies the posted SQLite values in the isolated profile. [Manual acceptance checklist](DATABASE.md#manual-m04-workspace-checklist-on-linux). |
+
+## M04e reconciliation and review checks
+
+| Case | Reproduction and expected outcome |
+|---|---|
+| AC01, AC04 and AC15 · Published upgrade | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac01_ac15_m04_`. A populated schema 3 image backs up and upgrades to schema 4 with its master records, PNG, audit and reference intact. Restoring the original image upgrades it in staging. |
+| AC03, AC06 and AC15 · Mixed recovery | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m04_opening_inventory`. The mixed opening and restore test reconciles one NPR 20,005.01 opening due across two branches and one NPR 500.25 payable. The restored boxed, loose and material balances are 208 sellable and 3 damaged pairs, 90 sellable and 1 damaged pair, and 0.934567 rolls. Both carton supplies remain at 50 and 27. The opening and count references are preserved, and a reference issued after the saved snapshot is skipped after restore. |
+| AC15 · Logical integrity | Alter a count baseline or reattribute a customer opening in a synthetic image with valid SQLite structure and foreign keys. The restore rejects either image and preserves the active database. The missing-line and failed migration cases continue to pass. |
+| AC02, AC05 and AC06 · Operator review | `src/opening/posting.test.tsx` covers date conversion during calendar switching and native-independent unload protection for previews prepared from defaults. The account tests distinguish customers with the same name by PAN. The stock tests cover the effect of an opening correction on a same-day count. |
+| AC05 and AC06 · Linux release | The M04e section of `scripts/fixtures/m04-workspace.sh` rejects an invalid date and duplicate opening, protects a preview prepared from defaults during native close and navigation, verifies the 30-pair mode, corrects the boxed opening, switches themes and reopens the isolated profile. The SQL reconciliation verifies that the count still contains 8 unpacked pairs and that its posted and effective deltas are −2 and −3. |

@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { errorMessage, useDataRefresh, useQuery } from '../master/data'
+import { DraftDialog, FormError, requestId, value } from '../master/editor'
+import { Field, Select, Text } from '../master/ui'
+import { database } from '../native/database'
+import {
+  openingInventory,
+  type OpeningInventoryWrite,
+  type Posting,
+} from '../native/opening-inventory'
+
+export const whole = '[0-9]+'
+
+export function exact(text: string, places: number, label: string) {
+  if (
+    !(
+      places ? new RegExp(`^[0-9]+([.][0-9]{1,${places}})?$`) : /^[0-9]+$/
+    ).test(text)
+  )
+    throw new Error(`Enter a valid ${label}.`)
+  const [units, fraction = ''] = text.split('.')
+  const scaled = BigInt(units + fraction.padEnd(places, '0'))
+  if (scaled > 9223372036854775807n)
+    throw new Error(`The ${label} is too large.`)
+  return scaled
+}
+
+export function npr(text: string) {
+  const [units, fraction = ''] = text.split('.')
+  return `NPR ${BigInt(units!).toLocaleString('en-IN')}.${fraction.padEnd(2, '0')}`
+}
+
+const nepalDate = () =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Kathmandu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+
+function BusinessDate({ initialDate }: { initialDate?: string }) {
+  const [calendar, setCalendar] = useState<'bs' | 'ad'>('bs')
+  const [typed, setTyped] = useState<string>()
+  const [switching, setSwitching] = useState(false)
+  const [error, setError] = useState('')
+  const [base] = useState(() => initialDate ?? nepalDate())
+  const { data } = useQuery(
+    useCallback(() => database.convertDate('ad', base), [base]),
+  )
+  async function switchCalendar(next: 'bs' | 'ad') {
+    setError('')
+    if (!typed) {
+      setCalendar(next)
+      return
+    }
+    setSwitching(true)
+    try {
+      const converted = await database.convertDate(calendar, typed)
+      setTyped(converted[next])
+      setCalendar(next)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSwitching(false)
+    }
+  }
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Calendar">
+        <Select
+          value={calendar}
+          disabled={switching}
+          onChange={(event) =>
+            void switchCalendar(event.target.value === 'ad' ? 'ad' : 'bs')
+          }
+        >
+          <option value="bs">BS (Bikram Sambat)</option>
+          <option value="ad">AD (Gregorian)</option>
+        </Select>
+      </Field>
+      <input type="hidden" name="calendar" value={calendar} />
+      <Field label="Business date">
+        <Text
+          name="businessDate"
+          placeholder="YYYY-MM-DD"
+          required
+          readOnly={switching}
+          pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
+          value={typed ?? data?.[calendar] ?? (calendar === 'ad' ? base : '')}
+          onChange={(event) => {
+            setError('')
+            setTyped(event.target.value)
+          }}
+        />
+      </Field>
+      {error && (
+        <div className="sm:col-span-2">
+          <FormError message={error} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function PostingEditor({
+  title,
+  fields,
+  initialDate,
+  prepare,
+  onDismiss,
+  onPosted,
+}: {
+  title: string
+  fields: ReactNode
+  initialDate?: string
+  prepare: (
+    form: FormData,
+    date: string,
+  ) =>
+    | { change: OpeningInventoryWrite['change']; summary: ReactNode }
+    | Promise<{ change: OpeningInventoryWrite['change']; summary: ReactNode }>
+  onDismiss: () => void
+  onPosted: (posting: Posting) => void
+}) {
+  const [review, setReview] = useState<{
+    request: OpeningInventoryWrite
+    summary: ReactNode
+    bs: string
+  }>()
+  const [confirmed, setConfirmed] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const refresh = useDataRefresh()
+  useEffect(() => {
+    if (review) heading.current?.focus()
+  }, [review])
+  const backdated = review?.request.allowBackdate === true
+  return (
+    <DraftDialog
+      title={title}
+      fields={
+        <>
+          <BusinessDate initialDate={initialDate} />
+          {fields}
+        </>
+      }
+      review={
+        review && (
+          <div className="grid gap-3">
+            <h3 ref={heading} tabIndex={-1} className="font-semibold">
+              Review before posting
+            </h3>
+            <p className="text-sm">
+              {review.bs} BS · {review.request.businessDate} AD
+            </p>
+            {review.summary}
+            {backdated && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  className="mt-0.5"
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                />
+                I confirm this backdated entry.
+              </label>
+            )}
+          </div>
+        )
+      }
+      onEdit={() => {
+        setReview(undefined)
+        setConfirmed(false)
+      }}
+      onDismiss={onDismiss}
+      submitLabel={review ? 'Confirm and post' : 'Review entry'}
+      onSubmit={async (form) => {
+        if (review) {
+          if (backdated && !confirmed)
+            throw new Error(
+              'Confirm the backdated business date to post this entry.',
+            )
+          const posted = await openingInventory.write(review.request)
+          onDismiss()
+          refresh()
+          onPosted(posted)
+          return
+        }
+        const { ad, bs } = await database.convertDate(
+          value(form, 'calendar') === 'ad' ? 'ad' : 'bs',
+          value(form, 'businessDate'),
+        )
+        const today = nepalDate()
+        if (ad > today)
+          throw new Error('The business date is in the future in Nepal.')
+        const { change, summary } = await prepare(form, ad)
+        setReview({
+          request: {
+            requestId: requestId(),
+            businessDate: ad,
+            allowBackdate: ad < today,
+            change,
+          },
+          bs,
+          summary,
+        })
+      }}
+    />
+  )
+}

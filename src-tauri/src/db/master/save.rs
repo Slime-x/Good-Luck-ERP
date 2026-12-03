@@ -52,6 +52,18 @@ pub(super) fn data(
                 ));
             }
             let unchanged = matches!(previous, Some(MasterData::Material { unit_id: old, .. }) if old == unit_id);
+            if previous.is_some()
+                && !unchanged
+                && db.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM inventory_movements WHERE target_id = ?1)",
+                    [&id_text],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(Error::InvalidInput(
+                    "The unit is fixed after this material has an inventory movement.",
+                ));
+            }
             check_link(db, *unit_id, MasterKind::Unit, unchanged)?;
             db.execute(
                 "INSERT INTO materials (id, name, unit_id, minimum_stock_millionths, carton_mode)

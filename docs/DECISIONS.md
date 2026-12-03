@@ -7,6 +7,14 @@ Confirmed requirements are in [REQUIREMENTS.md](REQUIREMENTS.md). The [owner-app
 - Exact integer paisa and bounded scaled material quantities; define rounding (nearest paisa with deterministic tie rule, cumulative rounding to avoid split-payment drift), overflow, nonnegative unit prices/quantities. Negative finished and material stock require explicit confirmation under R04 and D09. Transaction event IDs, foreign keys, indexes, schema migrations, audit history. Append-only audit; posted edit revision, delete void, reversal linked opposite effects; don't physically destroy posted history. Consistent snapshots, staged migration/restore, automated tests. Separate customer-safe print models. Packaging per OS. No real data in code repository.
 - Dispatch-time estimated cost snapshot (including colour overrides, editable) preserves old sales. This is standard/estimated costing, not actual FIFO/weighted-average inventory valuation. Negative stock allowed; keep optional opening/production cost history for future features. Do not call margin actual net profit.
 
+## M04 owner protocol · 2026-12-03
+
+The owner authorized M04a from published M03. The protocol confirms physical packed, unpacked and damaged counts. Unpacked pairs stay unpacked at any quantity. Opening stock and physical counts use no additional cartons, and neither affects production or purchases. The count service stores the actual nonnegative quantities and the signed difference with a mandatory reason. Confirmed negative book stock from operational shortages remains part of its approved future workflows. [Packing and count rules](ARCHITECTURE.md#packing-and-stock-rules).
+
+R06 and R10 establish opening customer dues, with an optional historical cost, and R08 and R10 establish opening supplier dues. D09 approves supplier advances for the later payment workflow. Opening advances depend on owner-confirmed migration treatment for existing prepaid balances, including whether to enter them and how to handle a party with both a due and an advance. The schema distinguishes due and advance and the M04a posting contract accepts opening dues. [Opening account schema](DATABASE.md#m04a-opening-accounts-and-inventory).
+
+After the M04e report, the owner approved M04 for continued development and publication subject to the full technical verification gate. Final owner-operated acceptance is deferred to the M15 pilot when the ERP workflows are interconnected. Automated, native GUI, database integrity and regression testing remain required. [M04 publication record](STATUS.md#m04-publication-and-owner-approval).
+
 ## Original proposed business defaults
 
 This table and the M00 preflight below preserve the proposals as presented. Use the [owner-approved decisions](#owner-approval-and-corrections--2026-12-01) for current rules and unresolved details.

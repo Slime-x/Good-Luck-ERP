@@ -29,6 +29,12 @@ M01 is the first implementation milestone and requires separate owner authorizat
 - With renewed owner authorization and High reasoning, complete M03b (materials and catalogue), M03c (locations, customers and pricing) and M03d (suppliers and workspace integration) in order. Verify and document each before advancing.
 - With renewed owner authorization and Very High reasoning, M03e reviews the entire milestone and verifies the native workflows and regressions before owner review. M04 and publishing require separate approval.
 
+## M04 stage gates
+
+- M04a covers schema 4, Rust services, typed IPC and foundation verification for opening accounts and stock.
+- With renewed owner authorization and High reasoning, complete and verify M04b opening accounts, M04c opening inventory and M04d stock corrections in sequence. Record each checkpoint in status.
+- M04e reviews the milestone and runs the complete technical verification before publication. The owner approved continued development and publication once those gates pass. Final owner-operated acceptance is deferred to the integrated M15 pilot. M05 requires separate authorization. [M04 publication record](STATUS.md#m04-publication-and-owner-approval).
+
 ## CAL-01 · Production calendar readiness
 
 The owner approved M02 with exact coverage through 2083-12-30 BS (2027-04-13 AD). Extend that range toward 2100 BS as authoritative data becomes available. Add only verified, contiguous years. Dates outside the supported range remain unsupported. Calendar coverage beyond M02 is a production release requirement. Unrelated development milestones can proceed under their own approvals.

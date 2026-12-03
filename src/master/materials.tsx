@@ -1,3 +1,4 @@
+import { StockWorkspace } from '../opening/stock'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { type RecordOf, useList } from './data'
@@ -99,16 +100,35 @@ export function Materials() {
   const filter = useListFilters()
   const [selection, setSelection] = useState<Selection>()
   const close = () => setSelection(undefined)
+  const [stock, setStock] = useState(false)
+
+  if (stock) {
+    return (
+      <>
+        <Heading title="Materials">
+          <Button variant="outline" onClick={() => setStock(false)}>
+            Material catalogue
+          </Button>
+        </Heading>
+        <StockWorkspace kind="material" />
+      </>
+    )
+  }
 
   return (
     <>
       <Heading title="Materials">
-        <Button
-          variant="primary"
-          onClick={() => setSelection({ type: 'material' })}
-        >
-          New material
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setStock(true)}>
+            Stock levels
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => setSelection({ type: 'material' })}
+          >
+            New material
+          </Button>
+        </div>
       </Heading>
       <div className={filters}>
         <Field label="Search materials">

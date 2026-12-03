@@ -1,6 +1,97 @@
 # Persistent project status
 
-Last updated 3 December 2026. **M00 is verified at `92a1bd0`. M01 is verified on CachyOS Linux and approved by the owner, including both Obsidian themes. M02 is verified on CachyOS Linux and approved by the owner with calendar coverage through 2083-12-30 BS. Future calendar coverage and the expiry warning are tracked for production under CAL-01. The owner approved M03 functionality. The owner approved the navigation follow-up after verification on CachyOS Linux and authorized the M03 checkpoint on GitHub main. M04–M15 are pending.**
+Last updated 3 December 2026. **M00–M03 are verified and owner-approved. M04 passed the technical gates on CachyOS Linux and is approved for continued development. Final owner-operated acceptance is deferred to M15. M05 awaits separate authorization.**
+
+## M04a · Opening balances and inventory foundation
+
+The owner authorized M04a only. GitHub `main`, local `main` and `origin/main` matched at `c7cb1d2` before implementation. The working tree was clean.
+
+| Scope | Implementation and acceptance evidence |
+|---|---|
+| AC01, AC15 · Schema and recovery | Migration `0004_opening_inventory.sql` advances the database to schema 4. The populated schema 3 upgrade and restore tests retain the M03 photo, packing configuration, master audit and posted reference. A late failure rolls back the migration. Schema 4 restore verifies that each audited opening batch has all of its lines. |
+| AC03, AC06 · Opening accounts and stock | `src-tauri/src/db/opening_inventory/` posts atomic batches and append-only corrections with exact paisa, pairs and millionths. Tests cover duplicate imports, concurrent retries, stale revisions, relationship constraints, zero versus unknown cost, and one shared customer opening. The inventory projection reconciles packed, unpacked and damaged stock, using both carton SKUs and preserving material units. Opening stock and count adjustments create no carton usage. |
+| Typed IPC | `src-tauri/src/commands.rs`, `src-tauri/permissions/opening-inventory.toml`, `src-tauri/tauri.conf.json` and `src/native/opening-inventory.ts` expose opening writes, account history and stock to the local main window. The native fixture is `scripts/fixtures/m04a-ipc.js`. |
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0 with 22 frontend and 52 Rust tests. Calendar and palette checks, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy with `-D warnings` and the unbundled Linux release build passed.
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` exited 0 for the development WebView fixture.
+- `GLF_M02_XVFB=/tmp/glf-m03-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` exited 0 on the host. On the actual Linux release it verified both Obsidian themes, keyboard and mouse navigation including side buttons, draft protection, restart, master-data workspaces and native PNG and JPEG selection. In the development WebView it exercised all thirteen commands, including opening replay and duplicate rejection, current packed and damaged stock, signed count adjustment, and correction of unknown historical cost to known zero. SQLite confirmed the expected opening and stock records, snapshot integrity and foreign keys. The first native run in the sandbox exited before opening a window because Xvfb could not bind its local sockets.
+- `bash -n scripts/check-m02-native.sh`, `git diff --check`, new-file whitespace checks and 71 local documentation links and anchors passed. The staging area is empty.
+
+All tests used isolated synthetic data. macOS, Windows and installer bundles were untested. Opening advance posting awaits owner confirmation of how legacy advances should be migrated. Operator workflows and their acceptance tests belong to M04b–M04d. M04e owns the comprehensive owner handover. Changes are uncommitted on `main` at `c7cb1d2`. [Opening decisions](DECISIONS.md#m04-owner-protocol--2026-12-03) · [Schema and reproduction commands](DATABASE.md#m04a-opening-accounts-and-inventory).
+
+M04a stopped at the authorization gate recorded in the next section. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains tracked for M14.
+
+## M04b–M04d · Authorized execution plan
+
+The owner authorized the three workspace stages in order. Each uses M04a schema 4, Rust services and typed IPC. AC06 covers the operations and AC03–05 cover writes, master links and workspace regressions.
+
+1. M04b adds opening account entry, preview and audited history to Data & backups and both party details. Reuse the existing picker and draft-protected dialogs. Preserve the party UUID and collection location. Verify before M04c.
+2. M04c adds batch opening stock and reconciliation in Inventory and Materials. Keep physical cartons, unpacked pairs and damaged pairs separate and use exact units. Verify before M04d.
+3. M04d adds dated physical counts with revision checks, reasons and signed adjustment history. Verify and stop for M04e authorization.
+
+### M04b · Opening accounts verified
+
+AC06 opening receivables and payables are available from Data & backups and the customer and supplier detail pages. `src/opening/{accounts,posting}.tsx`, `src/master/editor.tsx` and `src/workspace/module-view.tsx` reuse the master picker, draft protection and M04a posting and history IPC. A preview shows the business date, amount, collection location and nullable historical customer cost. Corrections retain their source reference and reason. Opening advances await the separate migration decision already recorded. Schema remains 4.
+
+- `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` passed. The 25 frontend cases include keyboard party selection, backdate confirmation, unknown and zero cost, preserved correction identity, supplier posting and retry with the same request ID. The shell test now treats Data & backups as an active module.
+- `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` passed all 52 Rust tests, including opening-account, rollback and restore cases against real temporary SQLite databases.
+- `git diff --check` passed. The scoped frontend workflow checks used jsdom. The final Linux run below verified both party workflows. macOS and Windows were untested.
+
+Next authorized subtask is M04c opening inventory.
+
+### M04c · Opening stock verified
+
+Inventory and Materials → Stock levels use `src/opening/{stock,stock-fields}.tsx` for searchable master selection, current stock, and multi-line opening batches. The review lists each line and reconciles both carton modes, sellable and damaged pairs, or material totals by unit. The Rust batch protects against duplicates and partial writes. The frontend catches repeated selections and existing openings before offering confirmation. No migration after schema 4.
+
+- `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` passed. The 27 frontend cases include a 10-carton boxed entry plus 10 unpacked pairs, a loose-mode line with 30 unpacked pairs that stays unpacked, separated damaged stock, fractional material stock, and duplicate prevention.
+- `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` passed all 52 Rust tests, including stock arithmetic, separate carton SKUs, material precision, batch rollback and actual restore. `git diff --check` passed.
+- Scoped frontend workflow verification used jsdom. The final Linux run below verified opening posts for finished and material stock. macOS and Windows were untested.
+
+Next authorized subtask is M04d physical count adjustments and movement history.
+
+### M04d · Physical counts and movement history verified
+
+`src/opening/stock-adjustment.tsx` adds dated finished and material counts and audited opening stock corrections. The count preview reads the balance through the business date and shows prior, actual and signed adjustment quantities. The write uses that preview's stock revision. Separate minimum-stock warnings accompany the count review. Movement history shows source references, reasons and effective and originally posted adjustments. Actual counts use nonnegative physical quantities under the existing M04 rules. Schema remains 4.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0 with 30 frontend and 52 Rust tests, calendar and palette checks, formatting, lint, type checks, frontend build, rustfmt, Clippy and the unbundled Linux release build. The five stock frontend cases cover opening batches, material precision, count previews and correction history alongside the existing regressions.
+- The first Linux runner attempts exposed an obsolete Inventory placeholder assertion and a profile layout that pushed the existing audit control below the viewport. Inventory now checks its stock heading in the fixture, Production supplies the placeholder assertion, and the opening section follows the existing profile audit. The seeded native smoke run passed customer dues and cost correction, supplier payable, finished opening and count, and exact material opening and count. Its SQLite verification confirmed no carton movements.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` passed for the development IPC fixture.
+- `GLF_M02_XVFB=/tmp/glf-m03-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` exited 0 on the final release. It verified the M01–M03 shell, master data and photo regressions, keyboard and mouse navigation, both Obsidian themes, draft protection, and restart. The new M04 fixture exercised the customer opening and correction, supplier opening, a boxed opening and count, and a six-place material opening and count. SQLite verified the exact postings, signed deltas and zero carton movements. The development WebView passed the M02–M04a IPC suite.
+- `bash -n scripts/check-m02-native.sh`, `bash -n scripts/fixtures/m04-workspace.sh`, `git diff --check`, new-file whitespace checks and 74 local documentation links and anchors passed. All changes are uncommitted on `main` at `c7cb1d2`. The staging area is empty.
+
+The final run used isolated synthetic databases. macOS, Windows and installer bundles were untested. Legacy advance posting awaits the separate opening advance decision. M04e is the next task and requires explicit owner authorization and Very High reasoning. [Manual Linux workflow checklist](DATABASE.md#manual-m04-workspace-checklist-on-linux).
+
+## M04e · Independent review and verification
+
+The owner authorized M04e only. GitHub `main` matched the published M03 checkpoint `c7cb1d2`. Reviewed AC06 against the approved opening, account, packing, date and archive rules, with AC01–05 and AC15 for migration, arithmetic, atomicity, master-data relationships, native interaction and recovery.
+
+### Findings and corrections
+
+- Recovery accepted structurally valid images with a reattributed customer opening or a false count baseline. `src-tauri/src/db/opening_inventory/{accounts,stock,mod}.rs` now checks source relationships, verifies the location against the profile audit at posting and replays the recorded stock baselines. New integration tests reproduce both defects and verify rejection leaves the active image intact. Migration `0004_opening_inventory.sql` remains the only M04 migration.
+- Calendar switching cleared an entered date. A preview prepared from defaults also lacked window-close protection. `src/opening/posting.tsx` now converts the typed date through Rust and `src/master/editor.tsx` protects an unposted preview. The frontend tests reproduce both defects and the native fixture verifies draft protection with a real window close.
+- Customer selection and preview show PAN to distinguish identical business names. Stock correction preview now warns when a later count on the same business date will remain in effect. The account and stock tests exercise both cases.
+
+### Reconciliation and verification
+
+| Scope | Actual result |
+|---|---|
+| Financial and stock reconciliation after restore | One customer due of NPR 20,005.01 across two branches, attributed once to its recorded collection location, and one supplier payable of NPR 500.25. The corrected customer cost remained unknown, and the historical NPR 18,000.02 cost remained in audit. The boxed variant finished with 208 sellable and 3 damaged pairs, and the loose variant with 90 sellable and 1 damaged pair. The material finished at 0.934567 rolls. Boxed and loose carton supplies stayed at 50 and 27. The fixture contained one opening source and two count sources at the restored revision. |
+| Migration and recovery | Upgraded and restored a populated schema 3 image with its photograph, master audit and posted reference. A forced late migration failure preserved schema 3. The mixed schema 4 restore preserved the photo, opening and count audit, reference and request replay through restart. The next count skipped the reference issued after the restored snapshot. Duplicate and partially failed postings were rejected atomically. |
+| `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` | Exited 0 with 32 frontend and 55 Rust tests. Calendar, palette, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy and the unbundled release build passed. The final `npm run format:check && npm run typecheck && npm run lint && npm test` rerun passed after adding the same-name selector assertion. |
+| `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` and `GLF_M02_XVFB=/tmp/glf-m03-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` | Both exited 0. The native Linux release passed the M01–M03 regressions, both Obsidian themes, keyboard and mouse-side navigation, draft protection, opening and count posts, date and duplicate validation, opening correction and restart. SQLite reconciled 208 boxed sellable pairs and 2 damaged, 90 loose sellable pairs and 1 damaged, the corrected boxed movement's −2 posted and −3 effective adjustments, and zero carton movements. The M02–M04a IPC suite passed. Early fixture runs exposed an off-screen confirmation button and an ambiguous SQL assertion. The rerun used keyboard confirmation and a qualified query. |
+
+`bash -n` passed for the runner and M04 fixture. The M04e review checked `git diff --check`, untracked source whitespace, 83 local links and anchors and an empty staging area. The database, WAL, logs and build products are ignored. The full M04 diff from `c7cb1d2` includes 25 tracked files and 17 new source, migration, or test files.
+
+Verification used isolated synthetic data on CachyOS Linux. macOS, Windows, installer bundles and physical power-loss behavior were untested. Opening advances await a migration decision. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains a production prerequisite. The checklist is available for reproducing the M04 workflows and for the integrated acceptance at M15. [Manual acceptance checklist](DATABASE.md#manual-m04-workspace-checklist-on-linux).
+
+### M04 publication and owner approval
+
+The owner approved M04 for continued development, subject to successful technical verification, and authorized the checkpoint `Complete M04 opening balances and inventory foundation` on GitHub `main`. Final owner-operated acceptance is deferred to the integrated M15 pilot. Automated, native GUI, database integrity and regression gates still apply. M05 requires separate authorization.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` and `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true cargo build --manifest-path src-tauri/Cargo.toml --locked` exited 0 on the publication candidate. The automated suite passed all 32 frontend and 55 Rust tests, including migration, restore, reconciliation, invalid input and rollback, plus formatting, lint, type checks, Clippy and the unbundled Linux release build.
+- `GLF_M02_XVFB=/tmp/glf-m03-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` exited 0 against the rebuilt release with isolated synthetic profiles. It passed the full M01–M04 native regressions, opening and correction workflows, restart, SQLite integrity and foreign-key checks, and IPC.
+- The publication diff was reviewed against `c7cb1d2`. The published migration files 0001–0003 match M03. M04 adds migration 0004 and three local-only IPC commands. Source fingerprints matched the tested tree and documentation links and whitespace checks passed.
 
 ## M03a · Master-data foundation
 
@@ -245,7 +336,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M03 has owner approval. M04 awaits separate owner authorization. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment. Track verified calendar extensions as source data becomes available, implement the expiry warning and verify the operator update and recovery procedure. The current calendar range carries forward for unrelated development.
+M04 is verified on CachyOS Linux and approved for continued development. The next implementation task is M05 after separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

@@ -54,7 +54,7 @@ expect_window() {
   for attempt in {1..50}; do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading M02 or M03a IPC failed' <<<"$current"; then break; fi
+    if rg -q 'heading Database IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -75,6 +75,7 @@ click_named() {
 
 source scripts/fixtures/m03-workspace.sh
 source scripts/fixtures/m03-review.sh
+source scripts/fixtures/m04-workspace.sh
 if [[ ${1:-} == --review-only ]]; then
   check_m03_review
   exit
@@ -92,7 +93,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'3\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'4\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'
@@ -135,7 +136,7 @@ selected Catalogue
 expect_window 'button New article'
 click_named Inventory
 selected Inventory
-expect_window 'heading Available in a future milestone'
+expect_window 'heading Finished stock'
 click_named Catalogue
 selected Catalogue
 read -r tab_x tab_y <<<"$(read_app Inventory | awk '$1 > 228 && $2 < 55 { print }')"
@@ -180,6 +181,7 @@ click_named 'Inventory Finished stock and stock movements'
 selected Inventory
 click_named 'Production'
 selected Production
+expect_window 'heading Available in a future milestone'
 click_named 'Reports'
 selected Reports
 "$xapp" resize 480 420
@@ -222,6 +224,8 @@ expect_window '^heading Overview$'
 check_catalogue_and_materials
 check_customers_and_locations
 check_suppliers_and_workspace
+check_opening_workflows
+check_m04_review
 "$xapp" close
 wait "$app_pid"
 
@@ -229,7 +233,7 @@ check_m03_review
 
 mkdir "$probe/www"
 cp scripts/fixtures/m02-ipc.html "$probe/www/index.html"
-cp scripts/fixtures/{m02-ipc,m03a-ipc}.js "$probe/www/"
+cp scripts/fixtures/{m02-ipc,m03a-ipc,m04a-ipc}.js "$probe/www/"
 python3 -m http.server 1420 --bind 127.0.0.1 --directory "$probe/www" >"$probe/server.log" 2>&1 &
 server_pid=$!
 pids+=("$server_pid")
@@ -241,11 +245,11 @@ done
 kill -0 "$server_pid"
 profile development
 launch "$development" ipc
-expect_window '^heading M02 and M03a IPC pass$'
+expect_window '^heading Database IPC checks passed$'
 backup_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/backups"
 mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite3')
 test "${#backups[@]}" -eq 1
 test "$(sqlite3 -readonly "${backups[0]}" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n1'
 ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$ipc_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state; SELECT count(*) FROM master_photos;')" = $'ok\n3\n1'
-printf 'The M02 and M03a commands, validation, request replay, master history, photograph persistence, backup integrity and rejection of unknown commands passed through the native development WebView.\n'
+test "$(sqlite3 -readonly "$ipc_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state; SELECT count(*) FROM master_photos; SELECT count(*) FROM opening_accounts; SELECT count(*) FROM inventory_movements;')" = $'ok\n11\n1\n3\n2'
+printf 'M02, M03a and M04a IPC passed in the native development WebView. SQLite verified the isolated master, opening and inventory records.\n'

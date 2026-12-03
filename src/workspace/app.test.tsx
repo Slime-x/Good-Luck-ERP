@@ -51,6 +51,14 @@ describe('M01 shell · AC05', () => {
             name: actions[id as keyof typeof actions],
           }),
         ).toBeVisible()
+      } else if (id === 'inventory') {
+        expect(
+          screen.getByRole('heading', { name: 'Finished stock' }),
+        ).toBeVisible()
+      } else if (id === 'data') {
+        expect(
+          screen.getByRole('heading', { name: 'Opening accounts' }),
+        ).toBeVisible()
       } else if (id !== 'overview') {
         expect(
           screen.getByRole('heading', {

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-opening-inventory"
+description = "Read and post local opening balances and physical inventory counts."
+commands.allow = ["write_opening_inventory", "opening_account_history", "inventory_stock"]

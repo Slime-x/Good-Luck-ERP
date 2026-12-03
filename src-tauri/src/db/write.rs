@@ -289,18 +289,23 @@ fn insert_event(
     }
 }
 
-fn correction_target(
-    tx: &Transaction<'_>,
-    id: Uuid,
-    expected: i64,
-    reason: &str,
-) -> Result<String> {
+pub(super) fn correction_reason(reason: &str) -> Result<&str> {
     let reason = reason.trim();
     if !(1..=500).contains(&reason.chars().count()) || reason.contains('\0') {
         return Err(Error::InvalidInput(
             "Enter a reason of 1 to 500 characters.",
         ));
     }
+    Ok(reason)
+}
+
+fn correction_target(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    expected: i64,
+    reason: &str,
+) -> Result<String> {
+    correction_reason(reason)?;
     let row = tx
         .query_row(
             "SELECT p.prefix, a.action, a.revision,

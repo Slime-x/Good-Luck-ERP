@@ -35,6 +35,9 @@ fn main() {
             commands::write_master,
             commands::master_history,
             commands::get_master_photo,
+            commands::write_opening_inventory,
+            commands::opening_account_history,
+            commands::inventory_stock,
         ])
         .setup(|app| {
             let database = app

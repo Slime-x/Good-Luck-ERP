@@ -1,3 +1,4 @@
+import { AccountHistory } from '../opening/accounts'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { type SupplierType } from '../native/master'
@@ -285,6 +286,11 @@ export function SupplierDetail({ record }: { record: Supplier }) {
                     ]
                   : []
               }
+            />
+            <AccountHistory
+              key={record.id}
+              party={record}
+              locations={locations.data ?? []}
             />
             {action === 'edit' && (
               <SupplierEditor

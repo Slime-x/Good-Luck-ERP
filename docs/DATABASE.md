@@ -1,6 +1,6 @@
 # ERP database foundation
 
-[Architecture](ARCHITECTURE.md) · [Owner decisions](DECISIONS.md#m02-foundation-choices--2026-12-01) · [M03a verification](STATUS.md#m03a--master-data-foundation)
+[Architecture](ARCHITECTURE.md) · [Owner decisions](DECISIONS.md) · [M04a verification](STATUS.md#m04a--opening-balances-and-inventory-foundation)
 
 ## Managed storage
 
@@ -15,8 +15,9 @@ Rust configures each connection with foreign keys, recursive triggers, a five-se
 | `0001_foundation.sql` | Creates the migration ledger, revision singleton, committed request records, initial fiscal policy, reference counters, posted event identities and audit. Uses strict typing, check constraints, foreign keys and unique IDs and references. |
 | `0002_immutable_history.sql` | Adds date and event-history indexes. Database triggers enforce append-only requests, posted identities, audit and fiscal policy versions. Reference counters can only advance. |
 | `0003_master_data.sql` | Adds master entities, normalized detail tables, two fixed carton SKUs and managed photographs. Extends the audit table for master writes and reinstates its immutability triggers after copying existing audit rows. |
+| `0004_opening_inventory.sql` | Adds opening accounts, opening and count stock movements, and the line manifest for each posting. The existing event, audit, revision and request tables own the posting identity and history. |
 
-The SQLite application ID is `0x474C4645` and the current `PRAGMA user_version` is **3**. Startup compares known schema objects and migration entries with the built-in migrations. An unrelated, altered or newer schema is rejected. A recognized old schema passes integrity, foreign-key and foundation consistency checks, then gets a verified pre-migration backup. All pending migrations run in a single immediate transaction. DDL, data changes and version markers roll back together on error. A clean database applies migrations 1–3 atomically and starts at revision `0`. Extend the schema by appending migrations. Keep released migration files available and immutable.
+The SQLite application ID is `0x474C4645` and the current `PRAGMA user_version` is **4**. Startup compares known schema objects and migration entries with the built-in migrations. An unrelated, altered or newer schema is rejected. A recognized old schema passes integrity, foreign-key and foundation consistency checks, then gets a verified pre-migration backup. All pending migrations run in a single immediate transaction. DDL, data changes and version markers roll back together on error. A clean database applies migrations 1–4 atomically and starts at revision `0`. Extend the schema by appending migrations. Keep released migration files available and immutable.
 
 ## Dates, fiscal policies and exact values
 
@@ -81,24 +82,44 @@ Names used as duplicate keys for locations, articles, units and colours are trim
 
 ## Snapshot and restoration
 
-- A snapshot uses SQLite's online Backup API against a committed view. Rust verifies the copy, converts it to a stand-alone SQLite file, syncs it and publishes a new file such as `erp-v0003-r7-<uuid>.sqlite3` without overwriting an existing file. The file declares its exact schema and data revision. The same path writes pre-migration and pre-restore recovery copies. [SQLite Online Backup API](https://www.sqlite.org/backup.html)
+- A snapshot uses SQLite's online Backup API against a committed view. Rust verifies the copy, converts it to a stand-alone SQLite file, syncs it and publishes a new file such as `erp-v0004-r7-<uuid>.sqlite3` without overwriting an existing file. The file declares its exact schema and data revision. The same path writes pre-migration and pre-restore recovery copies. [SQLite Online Backup API](https://www.sqlite.org/backup.html)
 - `Database::restore_snapshot` accepts a canonical filename in the app's own backup directory. It limits input to 4 GiB and checks the stand-alone SQLite header. It copies the input into private staging, verifies the known schema, application ID, migration ledger, file metadata, `integrity_check`, `foreign_key_check` and foundation state. A recognized old image upgrades in staging.
 - The writer remains locked during restore. Before replacement, the active database is snapshotted for recovery, and the verified staging image carries forward the highest issued reference numbers from the active image. This avoids reissuing a previously posted reference after restoring older records. SQLite replaces the destination in one transaction. Errors or interrupted replacement leave the prior active data available. Successful restore recovers the saved records and revision. Newer requests exist only in the pre-restore recovery copy, and a future export workflow must refresh outputs after restore.
 - M02 recovery is an internal Rust service and an executable synthetic restore drill. The backup and recovery workspace remains an empty state. Restore UI, external-drive scheduling, settings backup and export integration are M12 work. Schema 3 SQLite snapshots already include managed product photos and their history.
 
 Schema 3 backup verification also checks the master detail rows against their latest typed audit records, validates the before/after history and the normalized duplicate keys, and checks the SHA-256 digest of every managed photograph. The migration-owned carton unit and both carton SKU identities are required. Logical corruption can fail these checks even when SQLite reports a structurally valid file.
 
+Schema 4 verifies the line count and source of each opening, correction and count. Recovery checks each customer opening's collection location against the master audit at the posting revision and checks that a correction preserves its original event and location. It also replays each item's stock history in commit order and checks the recorded baseline of each count against the business-date projection that existed when it was posted. This preserves the distinction between posted and effective adjustments when an earlier opening is later corrected. These checks complement SQLite integrity and foreign-key checks. Upgrading a populated schema 3 writes the verified schema 3 image to the existing backup directory before applying `0004`. Restoring that image upgrades it in staging and preserves issued reference counters.
+
+## M04a opening accounts and inventory
+
+| Table | Invariants |
+|---|---|
+| `opening_inventory_writes` | One immutable line manifest per opening or count audit revision. An opening batch can contain up to 1,000 customer, supplier and stock lines in one transaction. |
+| `opening_accounts` | One original per customer UUID or supplier UUID. A customer opening records the designated collection location at posting. Corrections preserve that location and the stable source. Amounts are integer paisa. Historical customer cost is a nullable total in paisa. The schema distinguishes due and advance, and posting currently accepts approved opening dues. |
+| `inventory_movements` | One original opening per registered article-colour or material UUID, with append-only opening replacements and physical counts. A finished movement preserves the article, fixed capacity and matching carton material UUID. A material movement references the exact unit identity. A count records the observed quantities, the prior quantities used to compute the signed adjustment, and a reason. |
+
+The service uses the existing fiscal event references with `OPEN` for opening batches and `COUNT` for count adjustments. An opening correction appends one replacement line to the original event and preserves its reference. The latest revision of that line is effective. An optimistic check on the event revision guards the edit, including edits to a different line in the same batch. Counts have their own source events and check the target's latest stock revision. Dates are validated by the existing Nepal business-date rules. The posting timestamp and UUID reside in the existing write and event records.
+
+Packed finished stock is stored as whole pairs in multiples of the snapshotted carton capacity. Unpacked and damaged pairs are separately supplied counts. Packed cartons equal packed pairs divided by capacity. Sellable pairs are packed plus unpacked pairs, and damaged pairs remain a separate quantity. Historical finished cost is optional per-pair NPR. Null preserves an unknown estimate and zero represents a known estimate. Material counts use exact millionths. Changing a material's unit identity after a movement is rejected because its quantities were measured in that unit. Unit label edits remain valid.
+
+The stock projection orders the effective opening and counts by business date and immutable source sequence. A later physical count remains the recorded actual quantity when an earlier opening or count changes. Each history row returns the posted delta and, for effective rows, the reconciled delta against the preceding effective stock. A through-date query includes the entire selected business day. For a fresh count, preview that date's quantity and submit its `stockRevision` with the new physical quantities. First openings use active masters. Counts, corrections and historical reads can use archived masters.
+
+An opening or count affects only its registered stock identity. A finished stock write creates no carton supply movement. Opening dues preserve legacy obligations without creating cash, operational purchases or sales. All original lines, corrections, request fingerprints, source references and counts travel together in a SQLite snapshot.
+
 ## Typed IPC
 
-`src/native/database.ts` wraps `database_status`, `convert_date`, `get_fiscal_policy`, `set_fiscal_policy` and `create_database_snapshot`. The capability applies only to the local main window. Commands use Serde structs and return safe errors with `code` and `message`. Large counters are strings. No renderer command accepts SQL, file paths, posting requests or restore requests. `src/native/master.ts` wraps `list_master`, `get_master`, `write_master`, `master_history` and `get_master_photo` under the main window's separate master-data permission. List accepts a known kind, an optional parent filter for child records and an archive flag. Writes accept one tagged create, update or archive operation. Returned money is an exact NPR string, material thresholds are exact six-place strings, and revision strings remain lossless in JavaScript. The release CSP allows bundled assets and the local IPC endpoint. The successful startup health check leaves the M01 shell surface intact.
+`src/native/database.ts` wraps `database_status`, `convert_date`, `get_fiscal_policy`, `set_fiscal_policy` and `create_database_snapshot`. The capability applies only to the local main window. Commands use Serde structs and return safe errors with `code` and `message`. Large counters are strings. `src/native/master.ts` wraps `list_master`, `get_master`, `write_master`, `master_history` and `get_master_photo` under the main window's separate master-data permission. List accepts a known kind, an optional parent filter for child records and an archive flag. Writes accept one tagged create, update or archive operation. Returned money is an exact NPR string, material thresholds are exact six-place strings, and revision strings remain lossless in JavaScript. The release CSP allows bundled assets and the local IPC endpoint. The successful startup health check leaves the M01 shell surface intact.
+
+`src/native/opening-inventory.ts` adds `write_opening_inventory`, `opening_account_history` and `inventory_stock` under the local main window's opening-inventory permission. The write accepts a typed `open`, `correctOpening` or `count` operation. Exact NPR, pair, carton, material and revision values travel as strings. The stock response includes the fixed packing or material unit, quantity, revision, movements and current threshold for materials. SQL, filesystem paths and snapshot restoration are outside the IPC contract.
 
 ## Manual M02 checklist on Linux
 
 1. Run `CARGO_BUILD_JOBS=2 bash scripts/check-m02.sh` from the repository root after `npm ci`. It runs the offline calendar and palette checks, formatting, lint, types, unit and integration tests, and frontend and native builds. Use `CARGO_NET_OFFLINE=true` once Cargo dependencies are cached.
 2. Run `bash scripts/launch-m02-isolated.sh`. It creates and prints a fresh profile under `/tmp`. Confirm the Overview opens, use the mouse and Ctrl+K to open modules, cycle tabs from the keyboard, switch both Obsidian themes and resize. Close the window, press Enter in the terminal and confirm the same profile restores the theme and tabs.
-3. In the printed profile, verify `data/com.goodluckfootwear.erp/database/erp.sqlite3` exists. With the release closed, run `sqlite3 -readonly` on that isolated file with `PRAGMA user_version; PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;`. Expect schema `3`, integrity `ok`, no foreign-key rows and revision `0`.
+3. In the printed profile, verify `data/com.goodluckfootwear.erp/database/erp.sqlite3` exists. With the release closed, run `sqlite3 -readonly` on that isolated file with `PRAGMA user_version; PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;`. Expect schema `4`, integrity `ok`, no foreign-key rows and revision `0`.
 4. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked ac15_ -- --nocapture` to exercise a live snapshot, old recovery copy upgrade, restores and failed replacement using isolated databases. Run `ac01_`, `ac02_` or `ac03_` in place of `ac15_` for migration, exact values/calendar/references or write-atomicity checks.
-5. For native IPC verification, build the debug executable with `cargo build --manifest-path src-tauri/Cargo.toml --locked`. Run `bash scripts/check-m02-native.sh` with Xvfb, AT-SPI and its headers, X11/XTest headers, D-Bus, a C compiler, SQLite CLI, Python, ripgrep, curl and ImageMagick available. The probe uses a temporary profile and loopback port 1420. If your binaries are in another location, set `GLF_M02_XVFB` or `GLF_M02_ATSPI_REGISTRY`. The script verifies release startup, the second-instance error, both Obsidian themes, keyboard focus, mouse and keyboard navigation, resize, reopening, all ten M02 and M03 commands, the generated snapshot and the staged master-data workspace interactions. Close any Vite dev server using port 1420 before running it.
+5. For native IPC verification, build the debug executable with `cargo build --manifest-path src-tauri/Cargo.toml --locked`. Run `bash scripts/check-m02-native.sh` with Xvfb, AT-SPI and its headers, X11/XTest headers, D-Bus, a C compiler, SQLite CLI, Python, ripgrep, curl and ImageMagick available. The probe uses a temporary profile and loopback port 1420. If your binaries are in another location, set `GLF_M02_XVFB` or `GLF_M02_ATSPI_REGISTRY`. The script verifies release startup, the second-instance error, both Obsidian themes, keyboard focus, mouse and keyboard navigation, resize, reopening, the thirteen M02–M04a commands, the generated snapshot and the staged master-data workspace interactions. Close any Vite dev server using port 1420 before running it.
 
 ## Manual M03 acceptance on Linux
 
@@ -117,3 +138,27 @@ bash scripts/launch-m02-isolated.sh
 6. **Recovery.** Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m03_master` for the isolated restore and rollback cases. The managed SQLite snapshots contain the photos. Run the full native probe from the [Linux checklist](#manual-m02-checklist-on-linux) for release, IPC and photo coverage, or pass `--review-only` for the native photo and archive drill.
 
 The older 4 GiB snapshot cap still applies. CAL-01 tracks calendar coverage before production. macOS, Windows and installer bundles require platform verification.
+
+## Manual M04 workspace checklist on Linux
+
+From the repository root, build and launch with an isolated profile.
+
+```bash
+npm run tauri -- build --no-bundle
+bash scripts/launch-m02-isolated.sh
+```
+
+1. Create synthetic customer and supplier profiles. Give the customer two branches and one designated collection location. In **Data & backups**, find the customer by PAN or name and enter NPR 20,000.01 with cost blank. Verify the selected PAN, amount and collection location in the preview. Switch a typed business date between BS and AD and confirm that both represent the same day. Confirm the backdate if prompted.
+2. On the customer detail page, confirm the one opening shows **Unknown** cost. Correct it to NPR 0.00 with a reason. Confirm the reference and recorded location persist and the previous version remains visible. Post a supplier payable of NPR 500.25 from the supplier detail page.
+3. In **Inventory**, enter 10 boxed cartons, 10 unpacked sellable pairs and 2 damaged pairs for a boxed variant. Expect 200 packed pairs, 210 sellable pairs and 212 physical pairs. Add a loose-mode variant with 2 full cartons and 30 unpacked pairs. Expect 60 packed pairs and 90 sellable pairs for that variant. Confirm the totals in the preview, try a repeated opening for one variant and verify it is rejected.
+4. In **Materials → Stock levels**, post `1.234567` of a custom-unit material. Check the displayed unit and minimum. Record its actual count as `0.934567` with a reason and check the signed difference is `-0.300000`. Verify the two carton SKUs independently and confirm that the finished inventory operations leave their quantities unchanged.
+5. Record a boxed physical count on a later business date with 10 cartons, 8 unpacked pairs and 2 damaged pairs. Confirm the adjustment is `-2` unpacked pairs and sellable stock is 208 pairs. Correct the earlier opening to 11 unpacked pairs. The later actual count stays at 208 sellable pairs, while its effective change becomes `-3`. Verify the posted `-2`, the reasons, the source references and the superseded opening in history.
+6. Leave a preview unposted, try to close the native window and choose **Keep editing**. Check that the preview stays open. Confirm both Obsidian themes, keyboard tab navigation, Alt+Left/Right and mouse side buttons. Close and reopen using the isolated launcher and reopen the stock and account views to verify persistence.
+7. Run the recovery drill below to restore a separate synthetic database. It checks the published schema upgrade, the preserved M03 photograph, reconciled opening accounts and counts, audit references, replay, and rejection of structurally valid backups with logically corrupted history.
+
+```bash
+CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m04_opening_inventory
+CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac01_ac15_m04_
+```
+
+The complete release and IPC verification uses `scripts/check-m02.sh` and `scripts/check-m02-native.sh` with the Linux prerequisites above. The native runner creates isolated profiles and checks exact balances, adjustments, restart and zero carton usage.

@@ -1,6 +1,6 @@
 # ERP architecture and implementation plan
 
-M00 plan and implementation through M03, 2 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+M00 plan and implementation through M04, 3 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
 
 ## One desktop app and one database
 
@@ -43,11 +43,11 @@ The groups below describe ownership and relationships. Add tables and migrations
 
 ## Packing and stock rules
 
-The owner approved tracking packed and unpacked stock separately and removing shipped loose pairs from the production remainder. The operating details below are proposed defaults for the affected milestones. They keep physical packaging visible and make corrections replayable.
+The owner approved tracking packed and unpacked stock separately and removing shipped loose pairs from the production remainder. The opening and count rules apply to M04. The remaining operating details are proposed defaults for their respective milestones.
 
 | Event | Proposed deterministic handling |
 |---|---|
-| Opening stock and physical counts | Enter full cartons and unpacked pairs separately per article-colour, with damaged pairs separate. For a pairs-only count, ask the operator for the physical split. Reconcile all buckets to the supplied count. For count corrections, record the resulting counts or specify the adjusted bucket and reason. Opening and physical counts create no new carton consumption. |
+| Opening stock and physical counts | Enter full cartons and unpacked pairs separately per article-colour, with damaged pairs separate. Require the physical split even when unpacked pairs could fill cartons. Record the counted quantities and the signed adjustment with a reason. Opening and physical counts create no additional carton consumption. |
 | Finished production | Cover any recorded shortage with incoming pairs first. Add remaining new pairs to that variant's unpacked stock. Form as many full cartons as fit the article's fixed capacity and consume that many units of its matching big-carton SKU. Keep the remainder available for later production or dispatch. Upper production changes neither stock nor cartons. If the carton SKU would go negative, show the proposed deduction and request confirmation before committing production. |
 | Dispatch of cartons and loose pairs | Reserve the entered full cartons from packed stock first. Fulfil loose pairs from unpacked stock, then open the minimum number of existing cartons to supply any remaining loose pairs. Move the leftovers from opened cartons to unpacked stock. The dispatch neither consumes a new carton nor credits a previously consumed carton back to supplies. If there are enough pairs but insufficient full cartons in the requested form, show the split and ask the operator to correct the stock count or change the dispatch quantities. D06 permits warned sell-through of existing archived stock only. |
 | Confirmed negative finished stock | If total stock is insufficient, preview the planned movement from existing stock and the shortage. Track unfulfilled pairs as a separate shortage after confirmation. Keep physical carton and unpacked counts nonnegative. Net sellable pairs equal packed pairs plus unpacked pairs minus shortage. If a requested carton is missing, count its missing pairs as shortage and keep any remaining loose stock that was not part of the loose request. Cover shortages oldest first when finished production adds new pairs. |
@@ -94,6 +94,20 @@ The workspace reducer tracks successful page activations in session history. Alt
 The shared editor uses revision-checked writes and keeps text and image input in memory while editing. Dirty forms confirm discard inside the editor and intercept the native window close request. The local main window subscribes to close events and can close after confirmation. A successful write refreshes open master queries. Searchable selectors preserve a chosen relationship during an abandoned search and use stable IDs for saves. Inline location creation commits a reusable location explicitly before selecting it in the parent form.
 
 Catalogue files enter through the browser file picker. PNG bytes go to Rust for validation and normalization. Supported JPEG frames are dimension-checked before browser decoding and converted locally to PNG. Photo previews use revocable Blob URLs, allowed narrowly by the image policy. Exact values remain strings across forms, IPC and renderers. Region and unit labels come from their shared records. An editor keeps the revision from the record that populated its fields, so a later query refresh cannot apply an old draft to a newer revision.
+
+## M04a opening and stock foundation
+
+The opening and inventory service uses the same immediate write transaction as posted references, audit and request replay. An opening batch may include account and stock lines. Any rejected line rolls back the entire batch, including the reference counter. Corrections reference the original opening event and append a replacement for the identified master item. Inventory corrections record their own events with a reason, counted quantities and the quantities from which the original adjustment was calculated.
+
+The stock service folds effective movements by business date and immutable event sequence. Opening quantities and physical counts establish stock levels at their respective points in that order. Replaying after a backdated count or opening correction reconciles later movement deltas against the new sequence, with original posted deltas retained for audit. Future production, dispatch and returns will add their effects to this projection and link movements to their own source events in the same write transaction. M04 keeps carton consumption, sales, cash, purchases and allocation effects outside the opening or count transaction. [Schema and IPC contract](DATABASE.md#m04a-opening-accounts-and-inventory).
+
+## M04b–M04d opening and stock workspaces
+
+Data & backups uses the same opening account editor and history as the customer and supplier detail pages. Inventory and Materials → Stock levels share searchable selectors, a stock view, an opening batch editor and adjustment history. Each batch belongs to its workspace and shows all its lines and reconciled totals together. Material totals group by unit. Finished quantities use integer arithmetic and show the physical carton split, unpacked sellable pairs and damaged pairs.
+
+The transaction dialogs share the master editor's draft protection, including native window close protection. They default to BS, validate dates through the existing Rust calendar commands and show both calendars in the preview. Confirmation submits the reviewed typed payload. A retry of that preview keeps its request ID. Physical-count previews take the balance through the selected date and submit that projection's stock revision. Opening corrections use the source event's revision. Reconciliation stays in Rust. The UI shows both effective and originally posted adjustments when they differ. [Linux workflow checklist](DATABASE.md#manual-m04-workspace-checklist-on-linux).
+
+Date switching converts a typed value through Rust before changing its calendar label. Draft protection covers unposted previews prepared from default values. Customer opening selection and preview display the PAN to distinguish accounts with identical names. Backup verification reconstructs historical count baselines and matches customer collection attribution to the master audit at posting. [Schema and recovery checks](DATABASE.md#snapshot-and-restoration).
 
 ## Milestone dependencies and acceptance
 

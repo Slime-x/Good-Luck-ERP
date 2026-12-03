@@ -99,7 +99,52 @@ export function Editor({
 }) {
   const save = useSave()
   const [initial] = useState(record)
+  return (
+    <DraftDialog
+      title={title}
+      fields={fields}
+      onDismiss={onDismiss}
+      submitLabel="Save"
+      onSubmit={async (form) => {
+        const data = read(form)
+        const photo = await readPhoto?.(form)
+        const saved = await save(
+          initial
+            ? {
+                operation: 'update',
+                id: initial.id,
+                expectedRevision: initial.revision,
+                data,
+                photo,
+              }
+            : { operation: 'create', data, photo },
+        )
+        onDismiss()
+        onSaved?.(saved)
+      }}
+    />
+  )
+}
+
+export function DraftDialog({
+  title,
+  fields,
+  review,
+  onEdit,
+  onDismiss,
+  onSubmit,
+  submitLabel,
+}: {
+  title: string
+  fields: ReactNode
+  review?: ReactNode
+  onEdit?: () => void
+  onDismiss: () => void
+  onSubmit: (form: FormData) => Promise<void>
+  submitLabel: string
+}) {
   const [dirty, setDirty] = useState(false)
+  const hasDraft = dirty || !!review
   const [confirm, setConfirm] = useState<'form' | 'window'>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -109,17 +154,17 @@ export function Editor({
   const errorText = useRef<HTMLParagraphElement>(null)
 
   useEffect(() => {
-    if (isTauri() || (!dirty && !busy)) return
+    if (isTauri() || (!hasDraft && !busy)) return
     function guard(event: BeforeUnloadEvent) {
       event.preventDefault()
       event.returnValue = true
     }
     window.addEventListener('beforeunload', guard)
     return () => window.removeEventListener('beforeunload', guard)
-  }, [dirty, busy])
+  }, [hasDraft, busy])
 
   const protectWindow = useEffectEvent((event: CloseRequestedEvent) => {
-    if (saving.current || dirty) {
+    if (saving.current || hasDraft) {
       event.preventDefault()
       if (!saving.current) warn('window')
     }
@@ -160,7 +205,7 @@ export function Editor({
   function dismiss() {
     if (saving.current) return
     if (confirm) continueEditing()
-    else if (dirty) warn('form')
+    else if (hasDraft) warn('form')
     else onDismiss()
   }
 
@@ -190,21 +235,7 @@ export function Editor({
     setBusy(true)
     setError('')
     try {
-      const data = read(form)
-      const photo = await readPhoto?.(form)
-      const saved = await save(
-        initial
-          ? {
-              operation: 'update',
-              id: initial.id,
-              expectedRevision: initial.revision,
-              data,
-              photo,
-            }
-          : { operation: 'create', data, photo },
-      )
-      onDismiss()
-      onSaved?.(saved)
+      await onSubmit(form)
     } catch (error) {
       setError(errorMessage(error))
     } finally {
@@ -218,18 +249,35 @@ export function Editor({
       <form
         hidden={!!confirm}
         className="p-5"
+        noValidate={!!review}
         onSubmit={(event) => void submit(event)}
         onChange={() => setDirty(true)}
       >
         <fieldset disabled={busy} className="grid gap-4">
-          <Draft.Provider value={() => setDirty(true)}>{fields}</Draft.Provider>
+          <div hidden={!!review} className={review ? '' : 'grid gap-4'}>
+            <Draft.Provider value={() => setDirty(true)}>
+              {fields}
+            </Draft.Provider>
+          </div>
+          {review}
           {error && <FormError message={error} focus={errorText} />}
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={dismiss}>
               Cancel
             </Button>
+            {review && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setError('')
+                  onEdit?.()
+                }}
+              >
+                Edit entry
+              </Button>
+            )}
             <Button variant="primary" type="submit">
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? 'Working…' : submitLabel}
             </Button>
           </div>
         </fieldset>

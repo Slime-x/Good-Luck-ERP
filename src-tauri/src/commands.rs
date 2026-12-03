@@ -6,6 +6,9 @@ use good_luck_footwear_erp::{
     db::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
         master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
+        opening_inventory::{
+            InventoryState, OpeningAccount, OpeningInventoryWrite, Posting, StockQuery,
+        },
     },
 };
 use serde::{Deserialize, Serialize};
@@ -164,4 +167,33 @@ pub async fn master_history(
 #[tauri::command]
 pub async fn get_master_photo(storage: State<'_, Storage>, id: Uuid) -> CommandResult<Photograph> {
     Ok(storage.database()?.read_photograph(id)?)
+}
+
+#[tauri::command]
+pub async fn write_opening_inventory(
+    storage: State<'_, Storage>,
+    input: OpeningInventoryWrite,
+) -> CommandResult<Posting> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.write_opening_inventory(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn opening_account_history(
+    storage: State<'_, Storage>,
+    id: Uuid,
+) -> CommandResult<Vec<OpeningAccount>> {
+    Ok(storage.database()?.opening_account_history(id)?)
+}
+
+#[tauri::command]
+pub async fn inventory_stock(
+    storage: State<'_, Storage>,
+    input: StockQuery,
+) -> CommandResult<InventoryState> {
+    Ok(storage.database()?.inventory_stock(input)?)
 }

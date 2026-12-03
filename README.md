@@ -1,6 +1,6 @@
 # Good Luck Footwear ERP
 
-Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. M03 provides the catalogue, materials, locations, customers and suppliers.
+Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. M03 provides the catalogue, materials, locations, customers and suppliers. M04 adds opening accounts, opening inventory and audited physical counts.
 
 ## Launch on Linux
 
@@ -15,7 +15,7 @@ For live frontend editing, run `npm run tauri -- dev`. Tauri CLI 2.13.0 may try 
 
 ## Manual M01 checklist
 
-1. Open Catalogue, Inventory and Production from the sidebar. Confirm the selected page and tab agree and each page explains what is planned. Open Inventory twice and confirm it shares one tab.
+1. Open Catalogue, Inventory and Production from the sidebar. Confirm each page matches its selected tab. Open Inventory twice and confirm it shares one tab.
 2. Click a tab to switch and its close button to close. With a tab focused, test the arrow keys and Delete. Cycle with Ctrl+Tab and Ctrl+Shift+Tab, then close the active tab with Ctrl+W. Overview stays open.
 3. Press Ctrl+K, type a module name or a term such as `backups`, and press Enter. Open the picker again and press Esc to dismiss it. Use Tab to check that keyboard focus is visible.
 4. Switch themes from the top bar and with Ctrl+Shift+L. Close and reopen the same executable and confirm it restores the theme and open tabs.
@@ -26,3 +26,5 @@ See the [verification commands](docs/ARCHITECTURE.md#development-and-verificatio
 See the [M02 database guide and manual verification checklist](docs/DATABASE.md#manual-m02-checklist-on-linux). The checklist launches an isolated Linux profile.
 
 See the [M03 manual acceptance checklist](docs/DATABASE.md#manual-m03-acceptance-on-linux) for master data, photographs and recovery.
+
+Use the [M04 manual acceptance checklist](docs/DATABASE.md#manual-m04-workspace-checklist-on-linux) to review opening accounts, stock and corrections in an isolated Linux profile.

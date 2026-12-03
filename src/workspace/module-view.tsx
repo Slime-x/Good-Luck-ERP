@@ -1,3 +1,5 @@
+import { FinishedInventory } from '../opening/stock'
+import { OpeningAccounts } from '../opening/accounts'
 import { ArrowRight, ChevronRight, Layers3 } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { EmptyState } from '../components/ui/empty-state'
@@ -34,6 +36,8 @@ export function ModuleView({
     customers: <Customers onOpen={onOpenModule} />,
     locations: <Locations />,
     suppliers: <Suppliers onOpen={onOpenModule} />,
+    data: <OpeningAccounts />,
+    inventory: <FinishedInventory />,
   }
   if (Object.hasOwn(masterModules, active)) {
     return (

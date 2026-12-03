@@ -29,6 +29,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "master_data",
         sql: include_str!("../../migrations/0003_master_data.sql"),
     },
+    Migration {
+        name: "opening_inventory",
+        sql: include_str!("../../migrations/0004_opening_inventory.sql"),
+    },
 ];
 
 pub(super) fn version(connection: &Connection) -> Result<u32> {
@@ -121,8 +125,12 @@ fn verify_state(connection: &Connection) -> Result<()> {
     if !valid {
         return Err(Error::InvalidSnapshot);
     }
-    if version(connection)? >= 3 {
+    let version = version(connection)?;
+    if version >= 3 {
         super::master::verify_state(connection)?;
+    }
+    if version >= 4 {
+        super::opening_inventory::verify_state(connection)?;
     }
     let mut query = connection.prepare("SELECT start_month, start_day FROM fiscal_policies")?;
     let policies = query.query_map([], |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)))?;

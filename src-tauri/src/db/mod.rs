@@ -1,5 +1,6 @@
 pub mod master;
 mod migration;
+pub mod opening_inventory;
 mod snapshot;
 mod write;
 

@@ -14,21 +14,41 @@ import {
 } from '../native/master'
 
 export type RecordOf<K extends MasterKind> = Extract<MasterRecord, { kind: K }>
-type MasterContext = { version: number; write: typeof master.write }
-const Data = createContext<MasterContext>({ version: 0, write: master.write })
+type MasterContext = {
+  version: number
+  write: typeof master.write
+  refresh: () => void
+}
+const Data = createContext<MasterContext>({
+  version: 0,
+  write: master.write,
+  refresh: () => {},
+})
 
 export function MasterProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0)
-  const write = useCallback(async (input: MasterWrite) => {
-    const result = await master.write(input)
-    setVersion((value) => value + 1)
-    return result
-  }, [])
-  return <Data.Provider value={{ version, write }}>{children}</Data.Provider>
+  const refresh = useCallback(() => setVersion((value) => value + 1), [])
+  const write = useCallback(
+    async (input: MasterWrite) => {
+      const result = await master.write(input)
+      refresh()
+      return result
+    },
+    [refresh],
+  )
+  return (
+    <Data.Provider value={{ version, write, refresh }}>
+      {children}
+    </Data.Provider>
+  )
 }
 
 export function useMasterWrite() {
   return useContext(Data).write
+}
+
+export function useDataRefresh() {
+  return useContext(Data).refresh
 }
 
 export function useQuery<T>(load: () => Promise<T>) {
