@@ -35,6 +35,12 @@ M01 is the first implementation milestone and requires separate owner authorizat
 - With renewed owner authorization and High reasoning, complete and verify M04b opening accounts, M04c opening inventory and M04d stock corrections in sequence. Record each checkpoint in status.
 - M04e reviews the milestone and runs the complete technical verification before publication. The owner approved continued development and publication once those gates pass. Final owner-operated acceptance is deferred to the integrated M15 pilot. M05 requires separate authorization. [M04 publication record](STATUS.md#m04-publication-and-owner-approval).
 
+## M05 stage gates
+
+- M05a covers schema 5, transactional shoe and upper production, stock reconciliation, typed IPC and foundation verification.
+- With renewed owner authorization and High reasoning, verify M05b shoe production, M05c upper production and M05d inventory integration in sequence. Record each checkpoint in status and stop after M05d.
+- With renewed owner authorization and Very High reasoning, perform the M05e comprehensive review. Publication and M06 require separate owner approval.
+
 ## CAL-01 · Production calendar readiness
 
 The owner approved M02 with exact coverage through 2083-12-30 BS (2027-04-13 AD). Extend that range toward 2100 BS as authoritative data becomes available. Add only verified, contiguous years. Dates outside the supported range remain unsupported. Calendar coverage beyond M02 is a production release requirement. Unrelated development milestones can proceed under their own approvals.

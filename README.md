@@ -1,6 +1,6 @@
 # Good Luck Footwear ERP
 
-Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. M03 provides the catalogue, materials, locations, customers and suppliers. M04 adds opening accounts, opening inventory and audited physical counts.
+Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. M03 provides the catalogue, materials, locations, customers and suppliers. M04 adds opening accounts, opening inventory and audited physical counts. M05 adds shoe and upper production, carton reconciliation and article stock tabs.
 
 ## Launch on Linux
 
@@ -28,3 +28,5 @@ See the [M02 database guide and manual verification checklist](docs/DATABASE.md#
 See the [M03 manual acceptance checklist](docs/DATABASE.md#manual-m03-acceptance-on-linux) for master data, photographs and recovery.
 
 Use the [M04 manual acceptance checklist](docs/DATABASE.md#manual-m04-workspace-checklist-on-linux) to review opening accounts, stock and corrections in an isolated Linux profile.
+
+The [M05 production and inventory checklist](docs/DATABASE.md#manual-m05-workspace-checklist-on-linux) covers both departments, packing, corrections and carton shortages. [M05 technical evidence](docs/STATUS.md#m05e--comprehensive-review).

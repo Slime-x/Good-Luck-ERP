@@ -99,7 +99,7 @@ Catalogue files enter through the browser file picker. PNG bytes go to Rust for 
 
 The opening and inventory service uses the same immediate write transaction as posted references, audit and request replay. An opening batch may include account and stock lines. Any rejected line rolls back the entire batch, including the reference counter. Corrections reference the original opening event and append a replacement for the identified master item. Inventory corrections record their own events with a reason, counted quantities and the quantities from which the original adjustment was calculated.
 
-The stock service folds effective movements by business date and immutable event sequence. Opening quantities and physical counts establish stock levels at their respective points in that order. Replaying after a backdated count or opening correction reconciles later movement deltas against the new sequence, with original posted deltas retained for audit. Future production, dispatch and returns will add their effects to this projection and link movements to their own source events in the same write transaction. M04 keeps carton consumption, sales, cash, purchases and allocation effects outside the opening or count transaction. [Schema and IPC contract](DATABASE.md#m04a-opening-accounts-and-inventory).
+The stock service folds effective movements by business date and immutable event sequence. Opening quantities and physical counts set the observed stock level at their positions in that order. Replaying after a backdated count or opening correction reconciles later movement deltas against the new sequence and retains the original posted deltas for audit. [Opening schema and IPC contract](DATABASE.md#m04a-opening-accounts-and-inventory).
 
 ## M04b–M04d opening and stock workspaces
 
@@ -108,6 +108,16 @@ Data & backups uses the same opening account editor and history as the customer 
 The transaction dialogs share the master editor's draft protection, including native window close protection. They default to BS, validate dates through the existing Rust calendar commands and show both calendars in the preview. Confirmation submits the reviewed typed payload. A retry of that preview keeps its request ID. Physical-count previews take the balance through the selected date and submit that projection's stock revision. Opening corrections use the source event's revision. Reconciliation stays in Rust. The UI shows both effective and originally posted adjustments when they differ. [Linux workflow checklist](DATABASE.md#manual-m04-workspace-checklist-on-linux).
 
 Date switching converts a typed value through Rust before changing its calendar label. Draft protection covers unposted previews prepared from default values. Customer opening selection and preview display the PAN to distinguish accounts with identical names. Backup verification reconstructs historical count baselines and matches customer collection attribution to the master audit at posting. [Schema and recovery checks](DATABASE.md#snapshot-and-restoration).
+
+## M05a production service
+
+The production service uses the same event, audit and request transaction as M04. The effective shoe production revision contributes one additive finished movement per article-colour and a material movement for each carton SKU used. The shared stock projection applies those effects between physical observations. Replaying a correction derives new packing from the effective unpacked stock at each production event. The service appends changed downstream effects and preserves their original source. Preview and posting perform the same reconciliation under the database lock. Preview rolls back the staged transaction. Posting checks the reviewed data revision before committing the production, stock effects and audit together.
+
+The stock delta operation checks the physical buckets independently. The M06 dispatch service can use this same timeline to apply unpacked removals before subsequent production and validate earlier corrections against later commitments. M09 can link settlement coverage to the stable department and production event identity and use the last audit revision to detect production changes. [Production schema and IPC contract](DATABASE.md#m05a-production-and-stock-reconciliation).
+
+## M05 production and inventory workspaces
+
+Shoes and uppers use the same daily ledger, line editor, period controls and audited posting review. The department determines the Rust preview and posting effects. The Inventory catalogue reads current packed cartons by colour. Its article stock tabs combine physical balances from the existing stock projection with effective shoe production totals and history. The stock tabs reuse the M04 opening and count workflows. Successful production and count writes refresh open ledgers, catalogue cards, article stock and material views through the shared data revision notification.
 
 ## Milestone dependencies and acceptance
 

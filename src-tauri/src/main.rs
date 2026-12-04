@@ -38,6 +38,10 @@ fn main() {
             commands::write_opening_inventory,
             commands::opening_account_history,
             commands::inventory_stock,
+            commands::finished_stock_balances,
+            commands::preview_production,
+            commands::write_production,
+            commands::production_history,
         ])
         .setup(|app| {
             let database = app

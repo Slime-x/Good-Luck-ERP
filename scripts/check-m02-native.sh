@@ -76,6 +76,56 @@ click_named() {
 source scripts/fixtures/m03-workspace.sh
 source scripts/fixtures/m03-review.sh
 source scripts/fixtures/m04-workspace.sh
+source scripts/fixtures/m05-workspace.sh
+
+seed_native_ipc() {
+  if [[ -z ${server_pid:-} ]]; then
+    mkdir "$probe/www"
+    cp scripts/fixtures/m02-ipc.html "$probe/www/index.html"
+    cp scripts/fixtures/{m02-ipc,m03a-ipc,m04a-ipc,m05a-ipc}.js "$probe/www/"
+    python3 -m http.server 1420 --bind 127.0.0.1 --directory "$probe/www" >"$probe/server.log" 2>&1 &
+    server_pid=$!
+    pids+=("$server_pid")
+    for attempt in {1..30}; do
+      kill -0 "$server_pid"
+      if curl -fsS http://127.0.0.1:1420/ 2>/dev/null | rg -q 'M02 IPC check'; then break; fi
+      sleep .1
+    done
+    kill -0 "$server_pid"
+  fi
+  profile "${1:-development}"
+  launch "$development" ipc
+  expect_window '^heading Database IPC checks passed$'
+  backup_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/backups"
+  mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite3')
+  test "${#backups[@]}" -eq 1
+  test "$(sqlite3 -readonly "${backups[0]}" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n1'
+  ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+  test "$(sqlite3 -readonly "$ipc_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state; SELECT count(*) FROM master_photos; SELECT count(*) FROM opening_accounts; SELECT count(*) FROM inventory_movements; SELECT count(*) FROM production_writes; SELECT count(*) FROM production_stock_movements;')" = $'ok\n17\n1\n3\n2\n4\n10'
+  printf 'M02 through M05a IPC passed in the native development WebView. SQLite verified the isolated records and production movement revisions.\n'
+
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+}
+
+if [[ ${1:-} == --m05b-only ]]; then
+  seed_native_ipc
+  check_shoe_production
+  exit
+fi
+
+if [[ ${1:-} == --m05c-only ]]; then
+  seed_native_ipc
+  check_upper_production
+  exit
+fi
+
+if [[ ${1:-} == --m05d-only ]]; then
+  seed_native_ipc
+  check_inventory_production_integration
+  exit
+fi
+
 if [[ ${1:-} == --review-only ]]; then
   check_m03_review
   exit
@@ -93,7 +143,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'4\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'5\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'
@@ -181,9 +231,10 @@ click_named 'Inventory Finished stock and stock movements'
 selected Inventory
 click_named 'Production'
 selected Production
-expect_window 'heading Available in a future milestone'
+expect_window '^heading Shoe production$'
 click_named 'Reports'
 selected Reports
+expect_window 'heading Available in a future milestone'
 "$xapp" resize 480 420
 test "$("$xapp" size)" = 480x420
 [[ $(read_app) != *"landmark Modules"* ]]
@@ -231,25 +282,12 @@ wait "$app_pid"
 
 check_m03_review
 
-mkdir "$probe/www"
-cp scripts/fixtures/m02-ipc.html "$probe/www/index.html"
-cp scripts/fixtures/{m02-ipc,m03a-ipc,m04a-ipc}.js "$probe/www/"
-python3 -m http.server 1420 --bind 127.0.0.1 --directory "$probe/www" >"$probe/server.log" 2>&1 &
-server_pid=$!
-pids+=("$server_pid")
-for attempt in {1..30}; do
-  kill -0 "$server_pid"
-  if curl -fsS http://127.0.0.1:1420/ 2>/dev/null | rg -q 'M02 IPC check'; then break; fi
-  sleep .1
-done
-kill -0 "$server_pid"
-profile development
-launch "$development" ipc
-expect_window '^heading Database IPC checks passed$'
-backup_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/backups"
-mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name '*.sqlite3')
-test "${#backups[@]}" -eq 1
-test "$(sqlite3 -readonly "${backups[0]}" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n1'
-ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$ipc_db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state; SELECT count(*) FROM master_photos; SELECT count(*) FROM opening_accounts; SELECT count(*) FROM inventory_movements;')" = $'ok\n11\n1\n3\n2'
-printf 'M02, M03a and M04a IPC passed in the native development WebView. SQLite verified the isolated master, opening and inventory records.\n'
+seed_native_ipc
+check_inventory_production_integration
+
+if [[ ${1:-} == --m05e ]]; then
+  seed_native_ipc shoe-review
+  check_shoe_production
+  seed_native_ipc upper-review
+  check_upper_production
+fi

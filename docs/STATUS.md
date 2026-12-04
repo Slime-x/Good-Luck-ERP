@@ -1,6 +1,108 @@
 # Persistent project status
 
-Last updated 3 December 2026. **M00–M03 are verified and owner-approved. M04 passed the technical gates on CachyOS Linux and is approved for continued development. Final owner-operated acceptance is deferred to M15. M05 awaits separate authorization.**
+Last updated 4 December 2026. **M00–M04 are published. M05 is technically verified on CachyOS Linux and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+
+## M05e · Comprehensive review
+
+The owner authorized M05e only from the uncommitted M05a–M05d checkpoint on `main` at `c7b8472`.
+
+1. Review R04 and D01–D02, D06, D07 and D09 against the Rust production, stock replay, schema, typed IPC and desktop flows. Verify AC07–08 and the automatic carton case of AC16 with independently calculated synthetic quantities.
+2. Exercise AC01, AC03, AC04, AC06 and AC15 using the existing migration, request, audit, master and opening tests and a multi-step reconciliation fixture. Preserve stable identities, integer quantities and atomic effects. Correct scoped defects and add regression cases.
+3. Run M01–M05 automated checks and the isolated Tauri Linux release and IPC suites with reproducible scripts. Record the final source, migration, launch command and deferred owner acceptance. Stop for owner review.
+
+### Findings and corrections
+
+- Switching calendars during a pending custom period replaced the typed dates with the last applied range. The filter now converts the typed dates with the existing Rust calendar service. It keeps the applied range until **Apply dates** and retains an invalid date for correction. [Period filter](../src/production/period.tsx).
+- The review hid the individual quantities when the entry controls were replaced by the preview. Both departments now show the submitted article, colour and pairs in the confirmation, including the current lines before voiding. [Production editor](../src/production/editor.tsx).
+- The two frontend regression assertions failed on the previous implementation and passed with these fixes. The expanded native fixture now checks cancellation before posting, three-line shoe entry, line expansion and reopening. Its first isolated pass reached the restart assertions and then failed the X11 input helper's focus guard when closing the reopened window. The fixture now activates that window before closing.
+
+### Acceptance and reconciliation
+
+The independent fixture checks AC07–08 and the automatic carton case of AC16 against expected usage in SQLite and balances from the public stock service. The 200 boxed pairs and 300 loose pairs each used 10 units of their own carton type. A separate boxed colour carried 10 unpacked pairs after producing 210, then used one more carton when 10 pairs were added. The opening's 5 unpacked red pairs also combined with 15 new red pairs. Editing the earlier blue production to 209 left 19 unpacked blue pairs and reduced later boxed usage from 2 to 1. Voiding that edited day preserved later production and restored boxed supply to 14. Posting 300 red pairs required 15 cartons and reached −1 only after confirmation. The positive balance of 15 against a minimum of 16 produced a low-stock indicator without a shortage confirmation. Upper production and the manual count kept their separate effects. Restart retained 825 shoe pairs, and restoring the earlier snapshot recovered 747 shoe pairs, 500 upper pairs, the earlier balances, masters, openings and request receipt. [Expected quantities and reproduction](TEST_CASES.md#m05e-independent-reconciliation-and-release-checks).
+
+The AC01–06 and AC15 regressions covered schema 4 upgrade and rollback, exact dates and numbers, request conflicts and retry, immutable audit and stock history, archives, opening history, master records and photographs, and staged snapshot restoration. The approved loose-removal sequence was checked at the stock projection boundary. Its operational dispatch test remains scheduled for M06.
+
+### Final technical gate
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0 with 67 Rust tests and 39 frontend tests. Prettier, ESLint, TypeScript, rustfmt, Clippy with `-D warnings`, calendar and palette checks, Vite and the unbundled Linux release build passed.
+- After extending the positive low-stock assertion, `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline`, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check` passed. The full Rust suite still has 67 cases.
+- `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` passed for the development WebView.
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh --m05e` exited 0. The real release passed the shell regressions, keyboard and mouse navigation, side buttons, draft protection, both Obsidian themes, master and opening workflows, and SQLite integrity and foreign-key checks. The shoe profile cancelled a shortage without writing, then posted three lines, expanded the third, corrected the daily total, filtered it in BS and reopened the same profile. The upper profile posted and corrected a two-line record with unchanged stock movements. Inventory displayed the managed article photo and refreshed both finished stock and carton balances after a correction and void. Each synthetic profile also passed the typed IPC fixture.
+- `python3 scripts/check-doc-links.py` checked 103 local links and anchors across 12 documents. Shell syntax, `git diff --check` and untracked source whitespace checks passed. Released migrations 0001–0004 matched `c7b8472`.
+
+M05 adds migration `src-tauri/migrations/0005_production.sql`, the Rust production and stock services, local Tauri IPC, the React production and inventory workspaces, tests, scripts and documentation. M05e leaves schema 5 in place.
+
+From the repository root, run `./src-tauri/target/release/good-luck-footwear-erp` for the tested Linux release or `bash scripts/launch-m02-isolated.sh` for a fresh test profile. macOS, Windows and installer bundles remain untested. Personal acceptance of entry, shortages, corrections, inventory and recovery in the integrated ERP remains scheduled for the M15 pilot. [Manual M05 checklist](DATABASE.md#manual-m05-workspace-checklist-on-linux).
+
+### M05 owner approval and publication
+
+The owner approved M05 for continued development after the technical verification above and authorized publishing the checkpoint `Complete M05 production and inventory integration` to GitHub `main`. The final checkpoint includes the verified production and inventory implementation, migration 0005, and the reproducible Linux verification scripts. Personal end-to-end acceptance remains scheduled for M15. M06 awaits separate authorization.
+
+## M05b–M05d · Authorized sequence
+
+The owner authorized the three workspace stages in order from the uncommitted M05a checkpoint on `main` at `c7b8472`. Schema 5 and the existing audited write boundary govern all three stages.
+
+1. M05b uses `src/production/`, typed production IPC and the shared date and draft controls for the shoe ledger, multiline entry, filters, audited correction and separate shortage confirmation. Verify AC03, AC05, AC07 and the carton case of AC16.
+2. M05c exposes upper production through the same workflow. Check department isolation against the ledger, finished stock and carton balances under AC07.
+3. M05d extends Inventory, its article tabs and the existing Materials stock view with reconciled balances and history under AC05 and AC08. Verify refresh after posting, correction and void. Stop for separate M05e authorization.
+
+### M05b · Shoe production verified
+
+`src/production/` adds the shoe ledger, searchable article and colour inputs, optional manual totals, expandable daily lines, date filters, edits, voids and revision history. The shared dated review uses the Rust preview and separate shortage and backdate confirmations. The ledger defaults to BS, with AD available. Presets run through today's Nepal date. Weeks start on Sunday. Month and year start in the selected calendar. The migration remains 0005.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed 35 frontend tests, 65 Rust tests, formatting, lint, types, Clippy, calendar and theme checks, and the Linux release build. The workspace test now checks Production as an active module.
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh --m05b-only` passed. The isolated release posted 20 pairs with explicit carton confirmation, edited the same reference to 10 pairs, displayed the audit and filtered the period total to 10. SQLite integrity and foreign keys passed. Initial probe failures involved WebKitGTK's accessibility output and off-screen dialog controls. The final probe follows keyboard focus and checks ledger totals.
+
+Next authorized task is M05c. The work remains uncommitted on `main` at `c7b8472`.
+
+### M05c · Upper production verified
+
+The Production department switch reuses the daily ledger, date filters, searchable multiline editor and correction audit. The upper form uses the upper service contract. Its review has no carton movements or shortage confirmation. Schema remains 5.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed 36 frontend tests, 65 Rust tests, formatting, lint, types, Clippy, calendar and theme checks, and the Linux release build.
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh --m05c-only` passed. Native input posted two upper lines totalling 40 pairs and corrected the same record to 45. The upper period reached 55 pairs and the shoe period remained at 210. The stock movement count remained 10. SQLite integrity and foreign keys passed.
+
+Next authorized task is M05d. M05e requires separate authorization.
+
+### M05d · Inventory integration verified
+
+`src/inventory/` adds the packed-carton catalogue and per-article stock tabs. Detail shows separate packed, unpacked, sellable and damaged quantities, production totals by colour and period history. The existing opening and count tools supply the movement and correction history. Materials shows a carton deficit separately from the recommended minimum. The read-only `finished_stock_balances` command uses the existing stock projection. Schema remains 5.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed 66 Rust tests and 37 frontend tests, formatting, lint, types, Clippy, calendar and theme checks, and the Linux release build. After adding explicit date preset coverage, `npm run format:check && npm run lint && npm run typecheck && npm test` passed all 38 frontend tests.
+- `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` passed for the native development WebView.
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh --m05d-only` passed. The release opened the catalogue and article detail. After a production correction, the existing detail tab showed 9 packed cartons and 190 produced pairs, and the open Materials view showed −9 cartons. Voiding the corrected source left 0 packed cartons, 10 produced pairs and a zero carton balance. The void remained accessible from its audit. SQLite integrity and foreign keys passed.
+
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` passed the full Linux suite. The initial run found an obsolete native assertion that expected Production to be a placeholder. The final run verified the active Production module, the Reports placeholder, both Obsidian themes, keyboard and mouse navigation, draft protection, M03 master workflows, M04 opening and counts through the article tabs, the M02–M05a IPC fixture, and M05d refresh on edit and void.
+- Shell syntax, `git diff --check`, untracked source whitespace and 76 documentation links and anchors passed. Released migrations 0001–0004 still match `c7b8472`. The staged diff is empty.
+
+The release tests used isolated synthetic data on CachyOS Linux. macOS, Windows and installer bundles remain untested. Changes remain uncommitted on `main` at `c7b8472`. Run `bash scripts/launch-m02-isolated.sh` to open the release with a fresh test profile.
+
+M05b–M05d are complete. Change reasoning effort to Very High and authorize M05e.
+
+## M05a · Production services and inventory integration
+
+The owner authorized M05a only. GitHub `main`, the local tracking branch and the clean starting tree matched the published M04 checkpoint `c7b8472`.
+
+1. Use the M02 event/audit transaction, M03 article and carton relationships and M04 stock counts. Add migration 0005, a daily production service and a shared stock replay for AC07–08 and the carton-shortage case in AC16. Preserve physical packing, exact quantities, source identities and historical revisions.
+2. Expose typed preview, posting and date-range queries through the local Tauri capability. Verify stale previews, shortage confirmation, atomic rollback and idempotency under AC03. Keep the existing workspace and count tools operational.
+3. Verify migration/rollback and snapshot restoration under AC01 and AC15, then run the existing M01–M04 automated and isolated native regressions. Record results here and stop for the owner's reasoning change and authorization for M05b–M05d.
+
+| Scope | Implementation |
+|---|---|
+| AC01 and AC15 · Schema and recovery | `src-tauri/migrations/0005_production.sql` advances SQLite to version 5. The populated version 4 upgrade and forced late failure preserve opening history, foreign keys and request replay. Snapshot verification replays production effects and rejects a structurally valid image with an altered carton deduction. |
+| AC03, AC07–08 and AC16 · Production and reconciliation | `src-tauri/src/db/production/` validates daily shoe and upper records, revisions and date-range totals. `src-tauri/src/db/opening_inventory/stock/production.rs` reconciles production against the existing stock timeline and persists changed movements with their audit causes. Tests cover exact totals, both carton SKUs, unpacked carryover, separate damaged stock, opening and count interaction, stale previews, shortage confirmation, duplicate prevention, corrections, voids and upper isolation. |
+| Typed IPC and existing stock views | `src-tauri/src/commands.rs`, `src-tauri/permissions/production.toml` and `src/native/production.ts` expose preview, posting and history to the local main window. `src/opening/` displays production movements and preserves signed material balances in stock summaries and count previews. Only actual openings can be selected for opening correction. |
+
+The initial native run was blocked by sandbox socket binding. The host run passed existing release regressions and production IPC, then exposed an opening-correction filter that classified production as an opening. The UI predicate and regression test now distinguish production from openings. The native probe reads table cells and stock values through AT-SPI so it can verify the rendered history and negative balance.
+
+- `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0 on the rebuilt source. Calendar and palette verification, Prettier, ESLint, TypeScript, Vite, rustfmt, Clippy with `-D warnings`, 33 frontend tests, 65 Rust tests and the unbundled Linux release build passed. The initial migration runs exposed stale schema-version assertions and test expectations that omitted the six-place material format. The updated assertions exercise the same migration and exact-value checks under schema 5.
+- `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 for the native development WebView probe.
+- `GLF_M02_XVFB=/tmp/glf-m05-xvfb/usr/bin/Xvfb bash scripts/check-m02-native.sh` exited 0 on the host using a signature-verified temporary Xvfb binary. The native regressions passed on the actual release, including both Obsidian themes, keyboard and mouse navigation, side buttons, draft protection, restart, master data and opening/count workflows. The development WebView passed all production IPC checks. SQLite verified the synthetic production ledger and its ten production movement rows with integrity `ok` and no foreign-key violations. The Linux release reopened the fixture, showed 10 packed cartons and 10 unpacked pairs after the correction, and displayed a carton balance of −10 with a separate minimum-stock warning.
+- `bash -n scripts/check-m02-native.sh`, `git diff --check`, new-file whitespace checks and verification of 76 local documentation links and anchors passed. Released migrations 0001–0004 matched `c7b8472`. The staging area is empty.
+
+All technical checks used isolated synthetic data. macOS, Windows and installer bundles remain untested. M05b–M05d own the production entry screens and expanded inventory workflows. The cross-module dispatch sequence remains an M06 integration case. The M05a changes are uncommitted on `main` at `c7b8472`. Use `bash scripts/launch-m02-isolated.sh` to open and reopen the tested release in a fresh profile. [Production contract](DATABASE.md#m05a-production-and-stock-reconciliation) · [Reproducible checks](TEST_CASES.md#m05a-executable-service-checks).
+
+M05a is complete. Change reasoning effort to High and authorize M05b–M05d.
 
 ## M04a · Opening balances and inventory foundation
 
@@ -336,7 +438,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M04 is verified on CachyOS Linux and approved for continued development. The next implementation task is M05 after separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) is open for M14 and applies before production deployment.
+M05 is technically verified and approved for publication. The next implementation task is M06 after separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

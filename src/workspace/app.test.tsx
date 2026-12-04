@@ -44,6 +44,7 @@ describe('M01 shell · AC05', () => {
         customers: 'New customer',
         locations: 'New location',
         suppliers: 'New supplier',
+        production: 'Record shoe production',
       }
       if (id in actions) {
         expect(

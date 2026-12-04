@@ -7,7 +7,11 @@ use good_luck_footwear_erp::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
         master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
         opening_inventory::{
-            InventoryState, OpeningAccount, OpeningInventoryWrite, Posting, StockQuery,
+            FinishedBalance, InventoryState, OpeningAccount, OpeningInventoryWrite, Posting,
+            StockQuery,
+        },
+        production::{
+            ProductionDraft, ProductionHistory, ProductionPreview, ProductionQuery, ProductionWrite,
         },
     },
 };
@@ -196,4 +200,51 @@ pub async fn inventory_stock(
     input: StockQuery,
 ) -> CommandResult<InventoryState> {
     Ok(storage.database()?.inventory_stock(input)?)
+}
+
+#[tauri::command]
+pub async fn finished_stock_balances(
+    storage: State<'_, Storage>,
+    colour_ids: Vec<Uuid>,
+) -> CommandResult<Vec<FinishedBalance>> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.finished_stock_balances(&colour_ids))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn preview_production(
+    storage: State<'_, Storage>,
+    input: ProductionDraft,
+) -> CommandResult<ProductionPreview> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.preview_production(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn write_production(
+    storage: State<'_, Storage>,
+    input: ProductionWrite,
+) -> CommandResult<Posting> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.write_production(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn production_history(
+    storage: State<'_, Storage>,
+    input: ProductionQuery,
+) -> CommandResult<ProductionHistory> {
+    Ok(storage.database()?.production_history(input)?)
 }

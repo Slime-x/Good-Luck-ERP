@@ -31,6 +31,11 @@ m04_open_module() {
   type_keys "$@" Return
 }
 
+open_stock_article() {
+  click_named "Open stock for article $1"
+  expect_window "^heading Article $1 stock$"
+}
+
 check_opening_workflows() {
   "$xapp" resize 1360 860
   m04_open_module d a t a
@@ -92,6 +97,9 @@ check_opening_workflows() {
   m04_replace 'Unpacked sellable pairs' 1 0
   m04_replace 'Damaged pairs' 2
   m04_preview_and_post
+  open_stock_article 901
+  click_named Colour
+  type_keys w h i t e Return
   expect_window 'Record physical count'
   click_named 'Record physical count'
   expect_window 'dialog Record physical count'
@@ -155,8 +163,7 @@ check_m04_review() {
 
   m04_open_module i n v e n t o r y
   selected Inventory
-  click_named Article
-  type_keys 9 0 2 Return
+  open_stock_article 902
   click_named Colour
   type_keys b l a c k Return
   expect_window 'Record physical count'
@@ -191,8 +198,9 @@ check_m04_review() {
   expect_window 'already has an opening entry'
   discard_review_form
 
-  click_named Article
-  type_keys 9 0 1 Return
+  m04_open_module i n v e n t o r y
+  selected Inventory
+  open_stock_article 901
   click_named Colour
   type_keys w h i t e Return
   expect_window 'Correct opening stock'
@@ -214,11 +222,9 @@ check_m04_review() {
   "$xapp" close
   wait "$app_pid"
   launch "$release" m04-reopen
-  expect_window '^heading Inventory$'
+  expect_window '^heading Article 901 stock$'
   "$xapp" activate
   expect_window 'Switch to light theme'
-  click_named Article
-  type_keys 9 0 1 Return
   click_named Colour
   type_keys w h i t e Return
   expect_window 'Correct opening stock'

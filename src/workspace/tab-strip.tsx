@@ -131,6 +131,12 @@ export function TabStrip({
 function RecordTabLabel({ id }: { id: RecordTab }) {
   const { kind, recordId } = recordTab(id)
   const record = useRecord(recordId)
+  if (kind === 'stock' && record.data?.kind === 'article')
+    return (
+      <span className="max-w-36 truncate">
+        {recordLabel(record.data)} stock
+      </span>
+    )
   return (
     <span className="max-w-36 truncate">
       {record.data?.kind === kind

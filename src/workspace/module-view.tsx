@@ -1,4 +1,5 @@
-import { FinishedInventory } from '../opening/stock'
+import { ProductionWorkspace } from '../production/ledger'
+import { InventoryCatalogue } from '../inventory/catalogue'
 import { OpeningAccounts } from '../opening/accounts'
 import { ArrowRight, ChevronRight, Layers3 } from 'lucide-react'
 import { Button } from '../components/ui/button'
@@ -37,7 +38,8 @@ export function ModuleView({
     locations: <Locations />,
     suppliers: <Suppliers onOpen={onOpenModule} />,
     data: <OpeningAccounts />,
-    inventory: <FinishedInventory />,
+    inventory: <InventoryCatalogue onOpen={onOpenModule} />,
+    production: <ProductionWorkspace />,
   }
   if (Object.hasOwn(masterModules, active)) {
     return (

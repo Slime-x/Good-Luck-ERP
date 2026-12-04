@@ -15,6 +15,16 @@ R06 and R10 establish opening customer dues, with an optional historical cost, a
 
 After the M04e report, the owner approved M04 for continued development and publication subject to the full technical verification gate. Final owner-operated acceptance is deferred to the M15 pilot when the ERP workflows are interconnected. Automated, native GUI, database integrity and regression testing remain required. [M04 publication record](STATUS.md#m04-publication-and-owner-approval).
 
+## M05 owner protocol · 2026-12-04
+
+The owner authorized M05a from published M04. D01–D02 continue to govern physical packing by article and colour. D06 permits historical corrections while keeping new production on active variants. D09 requires explicit confirmation of negative carton stock and keeps the recommended minimum independent. The staged protocol requires a stop after M05a and explicit authorization for M05b–M05d after a change to High reasoning. M05e requires a separate authorization after returning to Very High reasoning. Final owner-operated acceptance remains scheduled for M15.
+
+The service binds the posting review to the data revision and records shortage confirmation with the production audit. An opening establishes stock before its operational movements. A backdated physical count that would create or worsen a downstream carton shortage returns a reconciliation error. The count can be posted once the affected production or carton history is reconciled. [Production reconciliation and IPC](DATABASE.md#m05a-production-and-stock-reconciliation).
+
+The owner subsequently authorized M05b–M05d in order. The production period presets run through the current Nepal business date. The week starts on Sunday. Month and year use the selected BS or AD calendar. Production uses the existing audit and stock rules. Wage settlement remains scheduled for M09.
+
+The owner authorized M05e for technical verification and scoped fixes. Personal end-to-end acceptance remains deferred to M15. The owner subsequently approved M05 for continued development and authorized publication of the verified checkpoint to GitHub `main`. M06 awaits separate authorization.
+
 ## Original proposed business defaults
 
 This table and the M00 preflight below preserve the proposals as presented. Use the [owner-approved decisions](#owner-approval-and-corrections--2026-12-01) for current rules and unresolved details.

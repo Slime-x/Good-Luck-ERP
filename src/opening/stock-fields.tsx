@@ -52,18 +52,21 @@ export function StockPicker({
   kind,
   choices,
   selection,
+  fixedArticle,
   onSelect,
 }: {
   kind: StockKind
   choices: StockChoices
   selection?: StockSelection
+  fixedArticle?: RecordOf<'article'>
   onSelect: (selection: StockSelection | undefined) => void
 }) {
   const [pickedArticleId, setArticleId] = useState(
     selection?.kind === 'finished' ? selection.article.id : '',
   )
   const articleId =
-    selection?.kind === 'finished' ? selection.article.id : pickedArticleId
+    fixedArticle?.id ??
+    (selection?.kind === 'finished' ? selection.article.id : pickedArticleId)
   const article = choices.articles.find((row) => row.id === articleId)
   const option = (id: string, label: string, archived: boolean) => ({
     id,
@@ -71,20 +74,22 @@ export function StockPicker({
   })
   return kind === 'finished' ? (
     <div className="grid gap-3 sm:grid-cols-2">
-      <Picker
-        label="Article"
-        name="article"
-        value={articleId}
-        options={choices.articles.map((row) =>
-          option(row.id, `Article ${row.articleNumber}`, row.archived),
-        )}
-        onSelect={(id) => {
-          if (id !== articleId) {
-            setArticleId(id)
-            onSelect(undefined)
-          }
-        }}
-      />
+      {!fixedArticle && (
+        <Picker
+          label="Article"
+          name="article"
+          value={articleId}
+          options={choices.articles.map((row) =>
+            option(row.id, `Article ${row.articleNumber}`, row.archived),
+          )}
+          onSelect={(id) => {
+            if (id !== articleId) {
+              setArticleId(id)
+              onSelect(undefined)
+            }
+          }}
+        />
+      )}
       <Picker
         key={articleId}
         label="Colour"

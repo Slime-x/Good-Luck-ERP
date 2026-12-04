@@ -138,6 +138,27 @@ impl Database {
         self.write_event_with_clock(request, Utc::now, apply_effects)
     }
 
+    pub(super) fn preview_event<P, T>(
+        &self,
+        request: &EventRequest<P>,
+        preview: impl FnOnce(&Transaction<'_>, &WriteReceipt) -> Result<T>,
+    ) -> Result<T> {
+        let mut conn = self.connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = Utc::now();
+        request.business_date.validate_posting(now, true)?;
+        let next = revision(&tx)?.checked_add(1).ok_or(Error::Overflow)?;
+        tx.execute(
+            "INSERT INTO write_requests (revision, request_id, fingerprint, posted_at_utc)
+             VALUES (?1, ?2, zeroblob(32), ?3)",
+            params![next, Uuid::new_v4().to_string(), now.to_rfc3339()],
+        )?;
+        append_event(&tx, next, request)?;
+        let result = preview(&tx, &receipt(&tx, next)?)?;
+        tx.rollback()?;
+        Ok(result)
+    }
+
     pub(super) fn write_event_with_clock<P: Serialize>(
         &self,
         request: &EventRequest<P>,

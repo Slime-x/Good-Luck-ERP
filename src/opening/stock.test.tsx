@@ -440,3 +440,46 @@ it('shows original and reconciled adjustments and corrects the opening at its ow
     line: { count: { unpackedPairs: '21' }, historicalCostPerPair: null },
   })
 })
+
+it('shows negative carton balances and keeps production out of opening corrections', async () => {
+  const user = userEvent.setup()
+  fixtures()
+  const deduction = { kind: 'material', quantity: '-1.000000' } as const
+  vi.mocked(openingInventory.stock).mockResolvedValue({
+    ...materialStock,
+    stockRevision: '2',
+    quantity: deduction,
+    history: [
+      {
+        kind: 'production',
+        counted: null,
+        postedDelta: deduction,
+        effectiveDelta: deduction,
+        historicalCostPerPair: null,
+        source: {
+          posting: {
+            eventId: 'production',
+            reference: 'SHOE-83/0001',
+            revision: '2',
+          },
+          eventRevision: '2',
+          businessDate: '2026-07-17',
+          postedAtUtc: '2026-07-17T08:15:00Z',
+          reason: null,
+        },
+      },
+    ],
+  })
+  render(<StockWorkspace kind="material" />)
+  await screen.findByRole('combobox', { name: 'Material' })
+  await choose(user, document.body, 'Material', 'tape')
+  expect(await screen.findByText('Shoe production')).toBeVisible()
+  expect(screen.getByText('-1.000000 roll', { selector: 'dd' })).toBeVisible()
+  expect(screen.getByText('Below recommended minimum')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Correct opening stock' }),
+  ).toBeNull()
+  expect(
+    screen.getByRole('button', { name: 'Record physical count' }),
+  ).toBeEnabled()
+})

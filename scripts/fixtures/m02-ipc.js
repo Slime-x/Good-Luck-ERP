@@ -1,5 +1,6 @@
 import { checkMasterIpc } from './m03a-ipc.js'
 import { checkOpeningInventoryIpc } from './m04a-ipc.js'
+import { checkProductionIpc } from './m05a-ipc.js'
 
 const invoke = (command, args) =>
   window.__TAURI_INTERNALS__.invoke(command, args)
@@ -20,7 +21,7 @@ async function rejects(command, args, code) {
 try {
   const status = await invoke('database_status')
   check(
-    status.schemaVersion === 4 &&
+    status.schemaVersion === 5 &&
       status.dataRevision === '0' &&
       status.firstDate.bs === '2063-01-01' &&
       status.firstDate.ad === '2006-04-14' &&
@@ -89,13 +90,14 @@ try {
   const snapshot = await invoke('create_database_snapshot')
   check(
     snapshot.dataRevision === '1' &&
-      /^erp-v0004-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
+      /^erp-v0005-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
     'Unexpected snapshot metadata',
   )
   await rejects('restore_snapshot', { name: snapshot.name })
   await rejects('execute_sql', { sql: 'SELECT 1' })
   await checkMasterIpc(invoke, check, rejects)
   await checkOpeningInventoryIpc(invoke, check, rejects)
+  await checkProductionIpc(invoke, check, rejects)
   result.textContent = 'Database IPC checks passed'
 } catch (error) {
   result.textContent = `Database IPC check failed: ${error?.message ?? error}`

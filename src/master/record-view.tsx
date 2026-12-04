@@ -1,3 +1,4 @@
+import { ArticleInventory } from '../inventory/article'
 import { Button } from '../components/ui/button'
 import { type RecordTab, recordTab, type TabId } from '../workspace/record-tabs'
 import { ArticleDetail } from './catalogue'
@@ -20,6 +21,8 @@ export function RecordView({
       <Load queries={[record]}>
         {() => {
           const data = record.data
+          if (data?.kind === 'article' && kind === 'stock')
+            return <ArticleInventory article={data} />
           if (data?.kind === 'article' && kind === 'article')
             return <ArticleDetail article={data} />
           if (data?.kind === 'customer' && kind === 'customer')

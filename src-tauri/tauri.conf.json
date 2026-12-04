@@ -32,6 +32,7 @@
             "allow-database-foundation",
             "allow-master-data",
             "allow-opening-inventory",
+            "allow-production",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "core:window:allow-destroy"

@@ -1,17 +1,9 @@
 import { MovementHistory, StockAdjustment } from './stock-adjustment'
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
-import { useList, useQuery } from '../master/data'
+import { useList, useQuery, type RecordOf } from '../master/data'
 import { requestId, useDraftChange } from '../master/editor'
-import {
-  Details,
-  Heading,
-  Load,
-  Message,
-  Section,
-  Table,
-  panel,
-} from '../master/ui'
+import { Details, Load, Message, Section, Table, panel } from '../master/ui'
 import {
   openingInventory,
   type InventoryState,
@@ -32,18 +24,15 @@ import {
   type StockSelection,
 } from './stock-fields'
 
-export function FinishedInventory() {
-  return (
-    <>
-      <Heading title="Inventory" />
-      <StockWorkspace kind="finished" />
-    </>
-  )
-}
-
-export function StockWorkspace({ kind }: { kind: StockKind }) {
+export function StockWorkspace({
+  kind,
+  article,
+}: {
+  kind: StockKind
+  article?: RecordOf<'article'>
+}) {
   const articles = useList('article')
-  const colours = useList('colour')
+  const colours = useList('colour', article?.id)
   const materials = useList('material')
   const units = useList('unit')
   const [selection, setSelection] = useState<StockSelection>()
@@ -51,17 +40,25 @@ export function StockWorkspace({ kind }: { kind: StockKind }) {
   const [notice, setNotice] = useState('')
   return (
     <Section
-      title={kind === 'finished' ? 'Finished stock' : 'Material stock'}
+      title={
+        article
+          ? 'Stock counts and movements'
+          : kind === 'finished'
+            ? 'Finished stock'
+            : 'Material stock'
+      }
       action={
-        <Button
-          variant="primary"
-          onClick={() => {
-            setNotice('')
-            setOpening(true)
-          }}
-        >
-          Enter opening stock
-        </Button>
+        !article?.archived && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              setNotice('')
+              setOpening(true)
+            }}
+          >
+            Enter opening stock
+          </Button>
+        )
       }
     >
       {notice && (
@@ -74,7 +71,7 @@ export function StockWorkspace({ kind }: { kind: StockKind }) {
       >
         {() => {
           const choices = {
-            articles: articles.data ?? [],
+            articles: article ? [article] : (articles.data ?? []),
             colours: colours.data ?? [],
             materials: materials.data ?? [],
             units: units.data ?? [],
@@ -90,15 +87,22 @@ export function StockWorkspace({ kind }: { kind: StockKind }) {
               <StockPicker
                 kind={kind}
                 choices={choices}
+                fixedArticle={article}
                 selection={selection}
                 onSelect={setSelection}
               />
               {selection ? (
-                <StockDetail key={stockId(selection)} selection={selection} />
+                <StockDetail
+                  key={stockId(selection)}
+                  selection={selection}
+                  showSummary={!article}
+                />
               ) : (
                 <Message>
                   {kind === 'finished'
-                    ? 'Select an article and colour to view stock.'
+                    ? article
+                      ? 'Select a colour to review its movements or record a count.'
+                      : 'Select an article and colour to view stock.'
                     : 'Select a material to view its stock and minimum.'}
                 </Message>
               )}
@@ -122,7 +126,13 @@ export function StockWorkspace({ kind }: { kind: StockKind }) {
   )
 }
 
-function StockDetail({ selection }: { selection: StockSelection }) {
+function StockDetail({
+  selection,
+  showSummary,
+}: {
+  selection: StockSelection
+  showSummary: boolean
+}) {
   const query = useQuery(
     useCallback(
       () => openingInventory.stock({ target: stockTarget(selection) }),
@@ -140,11 +150,15 @@ function StockDetail({ selection }: { selection: StockSelection }) {
         const state = query.data
         if (!state) return null
         const prior = state.history.find(
-          (row) => row.kind !== 'count' && row.effectiveDelta !== null,
+          (row) =>
+            (row.kind === 'opening' || row.kind === 'openingCorrection') &&
+            row.effectiveDelta !== null,
         )
         return (
           <div className="space-y-4">
-            <StockSummary state={state} selection={selection} />
+            {showSummary && (
+              <StockSummary state={state} selection={selection} />
+            )}
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
@@ -204,13 +218,22 @@ function StockSummary({
     quantity.kind === 'material' &&
     selection.kind === 'material'
   ) {
-    const low =
-      exact(quantity.quantity, 6, 'stock') <
-      exact(item.minimumStock, 6, 'minimum stock')
+    const balance = exact(quantity.quantity, 6, 'stock', true)
+    const low = balance < exact(item.minimumStock, 6, 'minimum stock')
     return (
       <Details
         entries={[
           ['Current stock', `${quantity.quantity} ${selection.unitName}`],
+          ...(balance < 0n
+            ? [
+                [
+                  selection.material.cartonMode
+                    ? 'Carton shortage'
+                    : 'Stock shortage',
+                  `${materialText(-balance)} ${selection.unitName}`,
+                ] as [string, string],
+              ]
+            : []),
           ['Recommended minimum', `${item.minimumStock} ${selection.unitName}`],
           [
             'Stock level',
@@ -316,7 +339,7 @@ function BatchFields({
   )
 }
 
-function OpeningStockEditor({
+export function OpeningStockEditor({
   kind,
   choices,
   initial,

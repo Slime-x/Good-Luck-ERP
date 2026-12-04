@@ -1,3 +1,9 @@
+export const syntheticArticlePhoto = {
+  operation: 'replace',
+  pngBase64:
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJRU5ErkJggg==',
+}
+
 export async function checkMasterIpc(invoke, check, rejects) {
   const materials = await invoke('list_master', { input: { kind: 'material' } })
   const cartons = new Map(materials.map((row) => [row.cartonMode, row.id]))
@@ -6,11 +12,6 @@ export async function checkMasterIpc(invoke, check, rejects) {
     'Cartons must be distinct',
   )
 
-  const photo = {
-    operation: 'replace',
-    pngBase64:
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJRU5ErkJggg==',
-  }
   const data = {
     kind: 'article',
     articleNumber: 'Synthetic A01',
@@ -20,7 +21,7 @@ export async function checkMasterIpc(invoke, check, rejects) {
   }
   const input = {
     requestId: '797203eb-653e-4fac-984a-b7733ab1be44',
-    change: { operation: 'create', data, photo },
+    change: { operation: 'create', data, photo: syntheticArticlePhoto },
   }
   const record = await invoke('write_master', { input })
   check(

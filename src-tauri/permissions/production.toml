@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-production"
+description = "Preview, post and read local shoe and upper production."
+commands.allow = ["preview_production", "write_production", "production_history"]

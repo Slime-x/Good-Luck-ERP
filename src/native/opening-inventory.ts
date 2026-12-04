@@ -53,7 +53,7 @@ export type OpeningInventoryWrite = {
 
 export type Posting = { eventId: string; reference: string; revision: string }
 
-type Source = {
+export type Source = {
   posting: Posting
   eventRevision: string
   businessDate: string
@@ -72,7 +72,7 @@ export type OpeningAccount = {
   source: Source
 }
 
-type StockQuantity =
+export type StockQuantity =
   | {
       kind: 'finished'
       packedPairs: string
@@ -81,29 +81,40 @@ type StockQuantity =
     }
   | { kind: 'material'; quantity: string }
 
+export type StockItem =
+  | {
+      kind: 'finished'
+      articleId: string
+      colourId: string
+      packing: { pairsPerCarton: number; cartonMaterialId: string }
+    }
+  | {
+      kind: 'material'
+      materialId: string
+      unitId: string
+      minimumStock: string
+    }
+
+export type FinishedBalance = {
+  colourId: string
+  packedCartons: string
+  unpackedPairs: string
+  sellablePairs: string
+  damagedPairs: string
+}
+
 export type InventoryState = {
-  item:
-    | {
-        kind: 'finished'
-        articleId: string
-        colourId: string
-        packing: { pairsPerCarton: number; cartonMaterialId: string }
-      }
-    | {
-        kind: 'material'
-        materialId: string
-        unitId: string
-        minimumStock: string
-      }
+  item: StockItem
   stockRevision: string
   quantity: StockQuantity
   sellablePairs: string | null
   packedCartons: string | null
   history: {
-    kind: 'opening' | 'openingCorrection' | 'count'
-    counted: StockQuantity
+    kind: 'opening' | 'openingCorrection' | 'count' | 'production'
+    counted: StockQuantity | null
     postedDelta: StockQuantity
     effectiveDelta: StockQuantity | null
+    reconciliationRevision?: string | null
     historicalCostPerPair: string | null
     source: Source
   }[]
@@ -116,4 +127,6 @@ export const openingInventory = {
     invoke<OpeningAccount[]>('opening_account_history', { id }),
   stock: (input: { target: InventoryTarget; throughDate?: string }) =>
     invoke<InventoryState>('inventory_stock', { input }),
+  finishedBalances: (colourIds: string[]) =>
+    invoke<FinishedBalance[]>('finished_stock_balances', { colourIds }),
 }

@@ -12,6 +12,12 @@ use crate::{
     values::{MaterialQuantity, Money, Pairs},
 };
 
+mod production;
+pub use production::{CartonShortage, ProductionImpact};
+pub(in crate::db) use production::{
+    reconcile_observation, reconcile_production, verify_reconciliations,
+};
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
@@ -102,11 +108,38 @@ pub struct InventoryState {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FinishedBalance {
+    pub colour_id: Uuid,
+    pub packed_cartons: Pairs,
+    pub unpacked_pairs: Pairs,
+    pub sellable_pairs: Pairs,
+    pub damaged_pairs: Pairs,
+}
+
+pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<FinishedBalance> {
+    let (StockItem::Finished { packing, .. }, _) =
+        (InventoryTarget::Finished { colour_id }).resolve(db)?
+    else {
+        return Err(Error::Storage);
+    };
+    let balance = balance_at(db, colour_id, i64::MAX, "9999-12-31")?;
+    Ok(FinishedBalance {
+        colour_id,
+        packed_cartons: Pairs::from_pairs(balance.packed / i64::from(packing.pairs_per_carton)),
+        unpacked_pairs: Pairs::from_pairs(balance.unpacked),
+        sellable_pairs: balance.sellable()?,
+        damaged_pairs: Pairs::from_pairs(balance.damaged),
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InventoryMovement {
     pub kind: MovementKind,
-    pub counted: StockQuantity,
+    pub counted: Option<StockQuantity>,
     pub posted_delta: StockQuantity,
     pub effective_delta: Option<StockQuantity>,
+    pub reconciliation_revision: Option<String>,
     pub historical_cost_per_pair: Option<Money>,
     pub source: Source,
 }
@@ -117,6 +150,7 @@ pub enum MovementKind {
     Opening,
     OpeningCorrection,
     Count,
+    Production,
 }
 
 impl MovementKind {
@@ -125,6 +159,7 @@ impl MovementKind {
             Self::Opening => "opening",
             Self::OpeningCorrection => "openingCorrection",
             Self::Count => "count",
+            Self::Production => "production",
         }
     }
 }
@@ -138,6 +173,35 @@ struct Quantity {
 }
 
 impl Quantity {
+    fn add(self, delta: Self) -> Result<Self> {
+        let next = Self {
+            packed: self
+                .packed
+                .checked_add(delta.packed)
+                .ok_or(Error::Overflow)?,
+            unpacked: self
+                .unpacked
+                .checked_add(delta.unpacked)
+                .ok_or(Error::Overflow)?,
+            damaged: self
+                .damaged
+                .checked_add(delta.damaged)
+                .ok_or(Error::Overflow)?,
+            material: self
+                .material
+                .checked_add(delta.material)
+                .ok_or(Error::Overflow)?,
+        };
+        if next.packed < 0 || next.unpacked < 0 || next.damaged < 0 {
+            return Err(Error::StockReconciliation(
+                "Review the dependent stock movements. Physical stock cannot be negative.",
+            ));
+        }
+        next.sellable()?
+            .checked_add(Pairs::from_pairs(next.damaged))?;
+        Ok(next)
+    }
+
     fn subtract(self, prior: Self) -> Result<Self> {
         Ok(Self {
             packed: self
@@ -185,7 +249,7 @@ impl InventoryTarget {
         }
     }
 
-    fn resolve(self, db: &Connection) -> Result<(StockItem, bool)> {
+    pub(in crate::db) fn resolve(self, db: &Connection) -> Result<(StockItem, bool)> {
         let item = match self {
             Self::Finished { colour_id } => db.query_row(
                 "SELECT a.id, a.pairs_per_carton, a.carton_material_id, colour.archived OR article.archived
@@ -280,6 +344,7 @@ impl StockCount {
 struct StoredMovement {
     kind: MovementKind,
     effective: bool,
+    sequence: i64,
     counted: Quantity,
     previous: Quantity,
     cost: Option<Money>,
@@ -378,19 +443,12 @@ pub(super) fn save_count(
     if stock_revision(db, target.id())? != expected {
         return Err(Error::StaleRevision);
     }
-    let date = date.to_string();
-    let mut projection = Projection::default();
-    for row in stored(db, target.id())? {
-        if row.effective && row.source.business_date <= date {
-            projection.apply(row.counted)?;
-        }
-    }
     let movement = MovementInput {
         revision,
         kind: MovementKind::Count,
         original: None,
         counted: count.validate(&item)?,
-        previous: projection.quantity,
+        previous: balance_at(db, target.id(), revision - 1, &date.to_string())?,
         cost: None,
         reason: Some(reason.to_owned()),
     };
@@ -405,14 +463,29 @@ struct Projection {
 impl Projection {
     // A physical count anchors this point in the stock history. The effective delta is
     // recomputed if an earlier opening or count is reconciled. The posted delta is retained.
-    fn apply(&mut self, counted: Quantity) -> Result<Quantity> {
+    fn observe(&mut self, counted: Quantity) -> Result<Quantity> {
         let delta = counted.subtract(self.quantity)?;
         self.quantity = counted;
         Ok(delta)
     }
+
+    fn apply(&mut self, delta: Quantity) -> Result<()> {
+        self.quantity = self.quantity.add(delta)?;
+        Ok(())
+    }
 }
 
 fn stock_revision(db: &Connection, id: Uuid) -> Result<i64> {
+    if crate::db::migration::version(db)? >= 5 {
+        return Ok(db.query_row(
+            "SELECT max(
+                coalesce((SELECT max(revision) FROM inventory_movements WHERE target_id = ?1), 0),
+                coalesce((SELECT max(revision) FROM production_stock_movements WHERE target_id = ?1), 0)
+             )",
+            [id.to_string()],
+            |row| row.get(0),
+        )?);
+    }
     Ok(db.query_row(
         "SELECT coalesce(max(revision), 0) FROM inventory_movements WHERE target_id = ?1",
         [id.to_string()],
@@ -429,25 +502,25 @@ fn quantity(row: &Row<'_>, offset: usize) -> rusqlite::Result<Quantity> {
     })
 }
 
-fn stored(db: &Connection, target: Uuid) -> Result<Vec<StoredMovement>> {
+fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovement>> {
     let mut query = db.prepare(
         "SELECT m.kind, m.kind = 'count' OR NOT EXISTS (
             SELECT 1 FROM inventory_movements AS newer
             WHERE newer.target_id = m.target_id AND newer.kind = 'openingCorrection'
-                AND newer.revision > m.revision
+                AND newer.revision > m.revision AND newer.revision <= ?2
          ),
          m.packed_pairs, m.unpacked_pairs, m.damaged_pairs, m.material_millionths,
          m.previous_packed_pairs, m.previous_unpacked_pairs, m.previous_damaged_pairs,
          m.previous_material_millionths, m.historical_cost_per_pair_paisa,
          e.event_id, e.reference, m.revision,
          (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id),
-         a.business_date, w.posted_at_utc, coalesce(a.reason, m.reason)
+         a.business_date, w.posted_at_utc, coalesce(a.reason, m.reason), e.sequence
          FROM inventory_movements AS m JOIN audit_log AS a USING (revision)
          JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
-         WHERE m.target_id = ?1 ORDER BY a.business_date, e.sequence, m.revision",
+         WHERE m.target_id = ?1 AND m.revision <= ?2",
     )?;
     Ok(query
-        .query_map([target.to_string()], |row| {
+        .query_map(params![target.to_string(), as_of], |row| {
             let kind = match row.get_ref(0)?.as_str()? {
                 "opening" => MovementKind::Opening,
                 "openingCorrection" => MovementKind::OpeningCorrection,
@@ -457,6 +530,7 @@ fn stored(db: &Connection, target: Uuid) -> Result<Vec<StoredMovement>> {
             Ok(StoredMovement {
                 kind,
                 effective: row.get(1)?,
+                sequence: row.get(18)?,
                 counted: quantity(row, 2)?,
                 previous: quantity(row, 6)?,
                 cost: row.get::<_, Option<i64>>(10)?.map(Money::from_paisa),
@@ -464,6 +538,71 @@ fn stored(db: &Connection, target: Uuid) -> Result<Vec<StoredMovement>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+enum TimelineMovement {
+    Observed(StoredMovement),
+    Produced(production::StoredEffect),
+}
+
+impl TimelineMovement {
+    fn order(&self) -> (&str, i64, &str) {
+        let (source, sequence) = match self {
+            Self::Observed(row) => (&row.source, row.sequence),
+            Self::Produced(row) => (&row.source, row.sequence),
+        };
+        (&source.business_date, sequence, &source.posting.revision)
+    }
+
+    fn apply(&self, projection: &mut Projection) -> Result<Option<Quantity>> {
+        match self {
+            Self::Observed(row) if row.effective => Ok(Some(projection.observe(row.counted)?)),
+            Self::Produced(row) => row
+                .effective
+                .map(|delta| {
+                    projection.apply(delta)?;
+                    Ok(delta)
+                })
+                .transpose(),
+            Self::Observed(_) => Ok(None),
+        }
+    }
+}
+
+fn timeline(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<TimelineMovement>> {
+    let mut rows: Vec<_> = stored(db, target, as_of)?
+        .into_iter()
+        .map(TimelineMovement::Observed)
+        .collect();
+    if crate::db::migration::version(db)? >= 5 {
+        rows.extend(
+            production::stored(db, target, as_of)?
+                .into_iter()
+                .map(TimelineMovement::Produced),
+        );
+    }
+    rows.sort_by(|a, b| {
+        let (date_a, sequence_a, revision_a) = a.order();
+        let (date_b, sequence_b, revision_b) = b.order();
+        (date_a, sequence_a, revision_a.len(), revision_a).cmp(&(
+            date_b,
+            sequence_b,
+            revision_b.len(),
+            revision_b,
+        ))
+    });
+    Ok(rows)
+}
+
+fn balance_at(db: &Connection, target: Uuid, as_of: i64, date: &str) -> Result<Quantity> {
+    let mut projection = Projection::default();
+    for row in timeline(db, target, as_of)? {
+        if row.order().0 > date {
+            break;
+        }
+        row.apply(&mut projection)?;
+    }
+    Ok(projection.quantity)
 }
 
 pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState> {
@@ -477,25 +616,35 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
         .map(|date| date.to_string());
     let mut projection = Projection::default();
     let mut history = Vec::new();
-    for row in stored(db, target.id())? {
+    for row in timeline(db, target.id(), i64::MAX)? {
         if through_date
             .as_ref()
-            .is_some_and(|date| row.source.business_date > *date)
+            .is_some_and(|date| row.order().0 > date.as_str())
         {
-            continue;
+            break;
         }
-        let effective_delta = if row.effective {
-            Some(projection.apply(row.counted)?.for_item(&item))
-        } else {
-            None
-        };
-        history.push(InventoryMovement {
-            kind: row.kind,
-            counted: row.counted.for_item(&item),
-            posted_delta: row.counted.subtract(row.previous)?.for_item(&item),
-            effective_delta,
-            historical_cost_per_pair: row.cost,
-            source: row.source,
+        let effective_delta = row
+            .apply(&mut projection)?
+            .map(|delta| delta.for_item(&item));
+        history.push(match row {
+            TimelineMovement::Observed(row) => InventoryMovement {
+                kind: row.kind,
+                counted: Some(row.counted.for_item(&item)),
+                posted_delta: row.counted.subtract(row.previous)?.for_item(&item),
+                effective_delta,
+                reconciliation_revision: None,
+                historical_cost_per_pair: row.cost,
+                source: row.source,
+            },
+            TimelineMovement::Produced(row) => InventoryMovement {
+                kind: MovementKind::Production,
+                counted: None,
+                posted_delta: row.posted.for_item(&item),
+                effective_delta,
+                reconciliation_revision: row.reconciliation_revision,
+                historical_cost_per_pair: None,
+                source: row.source,
+            },
         });
     }
     let quantity = projection.quantity;
@@ -563,7 +712,7 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
                         SELECT 1 FROM inventory_movements AS original JOIN audit_log AS source USING (revision)
                         WHERE original.revision = m.original_revision AND original.target_id = m.target_id
                           AND original.kind = 'opening' AND source.event_id = e.event_id
-                    )))
+                    ))), m.revision
          FROM inventory_movements AS m JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          ORDER BY m.target_id, m.revision",
@@ -572,6 +721,7 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
     let mut target = String::new();
     let mut counts = BTreeMap::new();
     let mut opening = None;
+    let has_production = crate::db::migration::version(db)? >= 5;
     // Replay each item's writes in commit order. Within that view, each new count reads
     // the most recent observation by business date and immutable sequence.
     while let Some(row) = rows.next()? {
@@ -590,12 +740,16 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
             if opening.as_ref().is_some_and(|(date, _)| date >= &key) {
                 return Err(Error::InvalidSnapshot);
             }
-            let previous = counts
-                .range(..key.clone())
-                .next_back()
-                .map(|(_, value)| *value)
-                .or_else(|| opening.as_ref().map(|(_, value)| *value))
-                .unwrap_or_default();
+            let previous = if has_production {
+                balance_at(db, uuid_column(row, 0)?, row.get::<_, i64>(13)? - 1, &key.0)?
+            } else {
+                counts
+                    .range(..key.clone())
+                    .next_back()
+                    .map(|(_, value)| *value)
+                    .or_else(|| opening.as_ref().map(|(_, value)| *value))
+                    .unwrap_or_default()
+            };
             if previous != quantity(row, 8)? {
                 return Err(Error::InvalidSnapshot);
             }

@@ -1,6 +1,7 @@
 pub mod master;
 mod migration;
 pub mod opening_inventory;
+pub mod production;
 mod snapshot;
 mod write;
 
@@ -97,6 +98,14 @@ fn revision(connection: &Connection) -> Result<i64> {
         [],
         |row| row.get(0),
     )?)
+}
+
+fn parse_revision(value: &str) -> Result<i64> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0 && n.to_string() == value)
+        .ok_or(Error::InvalidInput("Use a valid data revision."))
 }
 
 fn ensure_directory(path: &Path) -> Result<()> {

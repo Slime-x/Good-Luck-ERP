@@ -11,18 +11,25 @@ import {
 
 export const whole = '[0-9]+'
 
-export function exact(text: string, places: number, label: string) {
+export function exact(
+  text: string,
+  places: number,
+  label: string,
+  allowNegative = false,
+) {
+  const negative = allowNegative && text.startsWith('-')
+  const magnitude = negative ? text.slice(1) : text
   if (
     !(
       places ? new RegExp(`^[0-9]+([.][0-9]{1,${places}})?$`) : /^[0-9]+$/
-    ).test(text)
+    ).test(magnitude)
   )
     throw new Error(`Enter a valid ${label}.`)
-  const [units, fraction = ''] = text.split('.')
+  const [units, fraction = ''] = magnitude.split('.')
   const scaled = BigInt(units + fraction.padEnd(places, '0'))
-  if (scaled > 9223372036854775807n)
+  if (scaled > (negative ? 9223372036854775808n : 9223372036854775807n))
     throw new Error(`The ${label} is too large.`)
-  return scaled
+  return negative ? -scaled : scaled
 }
 
 export function npr(text: string) {
@@ -30,7 +37,7 @@ export function npr(text: string) {
   return `NPR ${BigInt(units!).toLocaleString('en-IN')}.${fraction.padEnd(2, '0')}`
 }
 
-const nepalDate = () =>
+export const nepalDate = () =>
   new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Kathmandu',
     year: 'numeric',
@@ -38,7 +45,13 @@ const nepalDate = () =>
     day: '2-digit',
   }).format(new Date())
 
-function BusinessDate({ initialDate }: { initialDate?: string }) {
+function BusinessDate({
+  initialDate,
+  fixed,
+}: {
+  initialDate?: string
+  fixed?: boolean
+}) {
   const [calendar, setCalendar] = useState<'bs' | 'ad'>('bs')
   const [typed, setTyped] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -84,7 +97,7 @@ function BusinessDate({ initialDate }: { initialDate?: string }) {
           name="businessDate"
           placeholder="YYYY-MM-DD"
           required
-          readOnly={switching}
+          readOnly={switching || fixed}
           pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
           value={typed ?? data?.[calendar] ?? (calendar === 'ad' ? base : '')}
           onChange={(event) => {
@@ -122,24 +135,74 @@ export function PostingEditor({
   onDismiss: () => void
   onPosted: (posting: Posting) => void
 }) {
-  const [review, setReview] = useState<{
-    request: OpeningInventoryWrite
-    summary: ReactNode
-    bs: string
-  }>()
+  return (
+    <DatedPostingEditor
+      title={title}
+      fields={fields}
+      initialDate={initialDate}
+      onDismiss={onDismiss}
+      onPosted={onPosted}
+      prepare={async (form, businessDate, allowBackdate) => {
+        const { change, summary } = await prepare(form, businessDate)
+        const request = {
+          requestId: requestId(),
+          businessDate,
+          allowBackdate,
+          change,
+        }
+        return { summary, commit: () => openingInventory.write(request) }
+      }}
+    />
+  )
+}
+
+type PostingReview = {
+  summary: ReactNode
+  confirmation?: string
+  commit: (confirmed: boolean) => Promise<Posting>
+}
+
+export function DatedPostingEditor({
+  title,
+  fields,
+  initialDate,
+  fixedDate,
+  prepare,
+  onDismiss,
+  onPosted,
+}: {
+  title: string
+  fields: ReactNode
+  initialDate?: string
+  fixedDate?: boolean
+  prepare: (
+    form: FormData,
+    date: string,
+    backdated: boolean,
+  ) => Promise<PostingReview>
+  onDismiss: () => void
+  onPosted: (posting: Posting) => void
+}) {
+  const [review, setReview] = useState<
+    PostingReview & {
+      ad: string
+      bs: string
+      backdated: boolean
+    }
+  >()
   const [confirmed, setConfirmed] = useState(false)
+  const [additional, setAdditional] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const refresh = useDataRefresh()
   useEffect(() => {
     if (review) heading.current?.focus()
   }, [review])
-  const backdated = review?.request.allowBackdate === true
   return (
     <DraftDialog
       title={title}
       fields={
         <>
-          <BusinessDate initialDate={initialDate} />
+          <BusinessDate initialDate={initialDate} fixed={fixedDate} />
           {fields}
         </>
       }
@@ -150,10 +213,10 @@ export function PostingEditor({
               Review before posting
             </h3>
             <p className="text-sm">
-              {review.bs} BS · {review.request.businessDate} AD
+              {review.bs} BS · {review.ad} AD
             </p>
             {review.summary}
-            {backdated && (
+            {review.backdated && (
               <label className="flex items-start gap-2 text-sm">
                 <input
                   className="mt-0.5"
@@ -164,22 +227,36 @@ export function PostingEditor({
                 I confirm this backdated entry.
               </label>
             )}
+            {review.confirmation && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  className="mt-0.5"
+                  type="checkbox"
+                  checked={additional}
+                  onChange={(event) => setAdditional(event.target.checked)}
+                />
+                {review.confirmation}
+              </label>
+            )}
           </div>
         )
       }
       onEdit={() => {
         setReview(undefined)
         setConfirmed(false)
+        setAdditional(false)
       }}
       onDismiss={onDismiss}
       submitLabel={review ? 'Confirm and post' : 'Review entry'}
       onSubmit={async (form) => {
         if (review) {
-          if (backdated && !confirmed)
+          if (review.backdated && !confirmed)
             throw new Error(
               'Confirm the backdated business date to post this entry.',
             )
-          const posted = await openingInventory.write(review.request)
+          if (review.confirmation && !additional)
+            throw new Error('Confirm the stock shortage to post this entry.')
+          const posted = await review.commit(additional)
           onDismiss()
           refresh()
           onPosted(posted)
@@ -192,16 +269,12 @@ export function PostingEditor({
         const today = nepalDate()
         if (ad > today)
           throw new Error('The business date is in the future in Nepal.')
-        const { change, summary } = await prepare(form, ad)
+        const backdated = ad < today
         setReview({
-          request: {
-            requestId: requestId(),
-            businessDate: ad,
-            allowBackdate: ad < today,
-            change,
-          },
+          ...(await prepare(form, ad, backdated)),
+          ad,
           bs,
-          summary,
+          backdated,
         })
       }}
     />

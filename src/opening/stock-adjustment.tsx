@@ -109,7 +109,7 @@ function StockComparison({
   ) {
     const delta =
       exact(after.quantity, 6, 'actual quantity') -
-      exact(before.quantity, 6, 'previous quantity')
+      exact(before.quantity, 6, 'previous quantity', true)
     rows = [
       [
         `Quantity (${selection.unitName})`,
@@ -155,7 +155,7 @@ export function StockAdjustment({
   onDismiss: () => void
   onPosted: (reference: string) => void
 }) {
-  const initial = asCount(state, prior?.counted)
+  const initial = asCount(state, prior?.counted ?? undefined)
   return (
     <PostingEditor
       title={prior ? 'Correct opening stock' : 'Record physical count'}
@@ -185,7 +185,7 @@ export function StockAdjustment({
         const atDate = prior
           ? state
           : await openingInventory.stock({ target, throughDate: date })
-        const before = asCount(atDate, prior?.counted)
+        const before = asCount(atDate, prior?.counted ?? undefined)
         const cost = prior ? readCost(form, 'actual') : null
         const change = prior
           ? {
@@ -263,6 +263,7 @@ const movementNames = {
   opening: 'Opening stock',
   openingCorrection: 'Opening correction',
   count: 'Physical count',
+  production: 'Shoe production',
 }
 
 function describe(
@@ -323,7 +324,8 @@ export function MovementHistory({
                       Superseded
                     </span>
                   )}
-                  {movement.kind !== 'count' &&
+                  {(movement.kind === 'opening' ||
+                    movement.kind === 'openingCorrection') &&
                     selection.kind === 'finished' && (
                       <span className="block text-xs text-muted-foreground">
                         {cost === null
@@ -332,7 +334,11 @@ export function MovementHistory({
                       </span>
                     )}
                 </td>
-                <td>{describe(selection, movement.counted)}</td>
+                <td>
+                  {movement.counted
+                    ? describe(selection, movement.counted)
+                    : '—'}
+                </td>
                 <td>
                   {projected ?? posted}
                   {projected && projected !== posted && (

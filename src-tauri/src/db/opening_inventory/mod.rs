@@ -1,15 +1,17 @@
 mod accounts;
-mod stock;
+pub(super) mod stock;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Database, EventAction, EventRequest, ReferencePrefix, write::correction_reason};
+use super::{
+    Database, EventAction, EventRequest, ReferencePrefix, parse_revision, write::correction_reason,
+};
 use crate::{Error, Result, values::Money};
 
 pub use accounts::OpeningAccount;
-pub use stock::{InventoryState, InventoryTarget, StockCount, StockQuery};
+pub use stock::{FinishedBalance, InventoryState, InventoryTarget, StockCount, StockQuery};
 
 const OPENING: &str = "OPEN";
 const COUNT: &str = "COUNT";
@@ -160,7 +162,15 @@ impl Database {
                     reason.trim(),
                     count,
                 ),
+            }?;
+            if tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM inventory_movements WHERE revision = ?1)",
+                [revision],
+                |row| row.get::<_, bool>(0),
+            )? {
+                stock::reconcile_observation(tx, revision)?;
             }
+            Ok(())
         })?;
         let event = receipt.event.ok_or(Error::Storage)?;
         Ok(Posting {
@@ -178,6 +188,14 @@ impl Database {
     pub fn inventory_stock(&self, input: StockQuery) -> Result<InventoryState> {
         let db = self.connection()?;
         stock::read(&db, input)
+    }
+
+    pub fn finished_stock_balances(&self, colour_ids: &[Uuid]) -> Result<Vec<FinishedBalance>> {
+        let db = self.connection()?;
+        colour_ids
+            .iter()
+            .map(|&colour_id| stock::finished_balance(&db, colour_id))
+            .collect()
     }
 }
 
@@ -220,14 +238,6 @@ fn save_opening(
     }
 }
 
-fn parse_revision(value: &str) -> Result<i64> {
-    value
-        .parse::<i64>()
-        .ok()
-        .filter(|n| *n >= 0 && n.to_string() == value)
-        .ok_or(Error::InvalidInput("Use a valid data revision."))
-}
-
 fn opening_revision(
     original: Option<(i64, Uuid)>,
     correction: Option<Uuid>,
@@ -248,7 +258,7 @@ fn read_original(db: &Connection, sql: &str, id: Uuid) -> Result<Option<(i64, Uu
         .optional()?)
 }
 
-fn uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Uuid> {
+pub(super) fn uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Uuid> {
     let raw = row.get_ref(index)?.as_str()?;
     Uuid::parse_str(raw).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -267,7 +277,7 @@ fn optional_uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<
 }
 
 // Queries supplying source information share this field order.
-fn source(row: &Row<'_>, offset: usize) -> rusqlite::Result<Source> {
+pub(super) fn source(row: &Row<'_>, offset: usize) -> rusqlite::Result<Source> {
     Ok(Source {
         posting: Posting {
             event_id: uuid_column(row, offset)?,

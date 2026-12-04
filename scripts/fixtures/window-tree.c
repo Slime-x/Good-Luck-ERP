@@ -16,7 +16,8 @@ static void print_geometry(AtspiAccessible *node) {
 
 static int reads_text(AtspiRole role) {
     return role == ATSPI_ROLE_PARAGRAPH || role == ATSPI_ROLE_ALERT
-        || role == ATSPI_ROLE_STATIC || role == ATSPI_ROLE_TEXT;
+        || role == ATSPI_ROLE_STATIC || role == ATSPI_ROLE_TEXT
+        || role == ATSPI_ROLE_TABLE_CELL || role == ATSPI_ROLE_DESCRIPTION_VALUE;
 }
 
 static void print_tree(AtspiAccessible *node, int depth, const char *label, const char *filter_role) {

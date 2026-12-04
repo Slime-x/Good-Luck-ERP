@@ -2,6 +2,7 @@ import { isModuleId, type ModuleId } from './modules'
 
 export const recordModules = {
   article: 'catalogue',
+  stock: 'inventory',
   customer: 'customers',
   supplier: 'suppliers',
 } as const
@@ -19,7 +20,7 @@ export function isTabId(value: unknown): value is TabId {
   return (
     isModuleId(value) ||
     (typeof value === 'string' &&
-      /^(article|customer|supplier):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      /^(article|stock|customer|supplier):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
         value,
       ))
   )

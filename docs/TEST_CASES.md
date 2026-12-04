@@ -119,8 +119,47 @@ AC05 covers ordered visits across modules and record tabs. `src/workspace/tabs.t
 
 | Case | Reproduction and expected outcome |
 |---|---|
-| AC01, AC04 and AC15 · Published upgrade | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac01_ac15_m04_`. A populated schema 3 image backs up and upgrades to schema 4 with its master records, PNG, audit and reference intact. Restoring the original image upgrades it in staging. |
+| AC01, AC04 and AC15 · Published upgrade | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac01_ac15_m04_`. A populated schema 3 image backs up and upgrades through the current schema with its master records, PNG, audit and reference intact. Restoring the original image upgrades it in staging. |
 | AC03, AC06 and AC15 · Mixed recovery | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m04_opening_inventory`. The mixed opening and restore test reconciles one NPR 20,005.01 opening due across two branches and one NPR 500.25 payable. The restored boxed, loose and material balances are 208 sellable and 3 damaged pairs, 90 sellable and 1 damaged pair, and 0.934567 rolls. Both carton supplies remain at 50 and 27. The opening and count references are preserved, and a reference issued after the saved snapshot is skipped after restore. |
 | AC15 · Logical integrity | Alter a count baseline or reattribute a customer opening in a synthetic image with valid SQLite structure and foreign keys. The restore rejects either image and preserves the active database. The missing-line and failed migration cases continue to pass. |
 | AC02, AC05 and AC06 · Operator review | `src/opening/posting.test.tsx` covers date conversion during calendar switching and native-independent unload protection for previews prepared from defaults. The account tests distinguish customers with the same name by PAN. The stock tests cover the effect of an opening correction on a same-day count. |
 | AC05 and AC06 · Linux release | The M04e section of `scripts/fixtures/m04-workspace.sh` rejects an invalid date and duplicate opening, protects a preview prepared from defaults during native close and navigation, verifies the 30-pair mode, corrects the boxed opening, switches themes and reopens the isolated profile. The SQL reconciliation verifies that the count still contains 8 unpacked pairs and that its posted and effective deltas are −2 and −3. |
+
+## M05a executable service checks
+
+| Case | Reproduction and expected outcome |
+|---|---|
+| AC01 and AC15 · Upgrade and rollback | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac01_ac15_m05_`. A populated schema 4 with an opening replacement survives a forced late migration failure. Migration and restore preserve the opening movement history and the committed request receipt. |
+| AC07–08 · Production and inventory | Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m05_production`. The synthetic cases cover both carton capacities and SKUs, multiple articles and colours, duplicate lines, 1,100 entered lines, exact totals, carryover, opening stock, physical counts, upper isolation, corrections and voids with later restatements. The independent carryover case applies an unpacked removal to the stock projection under `ac07_unpacked_pairs_removed_from_stock_cannot_pack_later`. Integrated dispatch remains an M06 acceptance case. |
+| AC03 and AC16 · Atomicity and shortages | The same integration suite checks rollback, concurrent request replay, single daily records, stale previews, archive validation and separate carton shortage confirmation. It verifies that a count can record a physical quantity after a confirmed deficit and that a backdate cannot introduce an unconfirmed downstream shortage. |
+| AC05 and AC15 · Native IPC and release reopening | Run the full [Linux native suite](DATABASE.md#manual-m02-checklist-on-linux). `m05a-ipc.js` checks the three typed production calls in WebKitGTK. The release reopens the isolated fixture and shows shoe production movements and the negative carton balance in the existing inventory and material views. |
+
+## M05b shoe workspace checks
+
+- `npm test -- src/production/ledger.test.tsx` checks autocomplete, exact manual-total reconciliation, separate carton and backdate confirmations, expanded lines and custom inclusive date filters.
+- `bash scripts/check-m02-native.sh --m05b-only` seeds the isolated M05a IPC fixture and uses the Linux release to post shoe production, protect the draft during mouse-side navigation, confirm a shortage, edit the entry, inspect its audit, and filter totals by BS dates. The fixture checks the original and edited totals and the shortage approval directly in SQLite.
+
+## M05c and M05d workspace checks
+
+- `bash scripts/check-m02-native.sh --m05c-only` posts and corrects a multiline upper record, switches back to Shoes and independently checks the ledger totals and unchanged inventory movement count in SQLite.
+- `npm test -- src/inventory/catalogue.test.tsx` checks that the catalogue displays physical packed cartons, opens an article stock tab from the workspace and limits detail production totals to the selected article. `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline ac08_finished_catalogue_balances` checks catalogue projection equality through a production void.
+- `bash scripts/check-m02-native.sh --m05d-only` opens the production fixture through Inventory and confirms that stock, production totals and carton scarcity refresh in existing tabs after a correction and void. The full Linux runner also exercises the M04 opening and physical count interactions through article detail tabs.
+
+## M05e independent reconciliation and release checks
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m05_production ac07_ac08_ac16_independent_m05_reconciliation` for the independent synthetic fixture. The test compares public inventory balances with hand-calculated quantities and reads the posted carton movements directly from the temporary SQLite file.
+
+| Scenario | Expected result |
+|---|---|
+| Opening | 25 boxed cartons and 17 loose cartons in material stock. The red variant starts with 2 packed cartons, 5 unpacked pairs and 3 damaged pairs. Opening consumes zero cartons. |
+| 200 boxed pairs in two lines and 300 loose pairs | White has 10 packed cartons and loose cream has 10 packed cartons. The matching SKUs each supply 10 units. Material balances are 15 boxed and 7 loose cartons. The boxed minimum of 16 triggers a low-stock indicator while posting requires no shortage confirmation. |
+| 210 boxed blue pairs, 7 white pairs and 5 loose cream pairs | Blue has 10 packed cartons and 10 unpacked pairs. White carries 7 unpacked pairs and cream carries 5. The material balances are 5 boxed and 7 loose cartons. An exact replay of the request adds no effects. |
+| 10 more blue pairs and 15 red pairs | Blue reaches 11 packed cartons. Red's 5 eligible opening pairs combine with 15 new pairs and form one more carton. Both deductions leave 3 boxed and 7 loose cartons. Upper production of 500 pairs leaves those balances and the 747-pair shoe total intact. |
+| Edit the 210-pair blue line to 209 | The later blue line leaves 19 unpacked pairs. The later boxed deduction changes from 2 cartons to 1, and boxed supply rises to 4. Moving the edit onto another occupied shoe production date fails atomically. |
+| Void the edited day | Blue retains the later 10 pairs unpacked, and the shoe ledger totals 525 pairs. Boxed supply returns to 14. The original, edited and void revisions remain accessible. |
+| Post 300 red pairs with 14 cartons available | Cancellation leaves all balances and the revision intact. Confirmation uses 15 cartons and leaves a deficit of 1. A later count separates 361 sellable pairs from 4 damaged pairs while the 825-pair production total stays intact. |
+| Restart and restore | Restart retains 825 shoe pairs. Restoring the saved image recovers 747 shoe and 500 upper pairs, the earlier stock, the masters and opening history, and the original request receipt. New references skip numbers issued after the selected snapshot. |
+
+`src/production/ledger.test.tsx` checks that the review presents the submitted article, colour and quantities even for upper production. `src/production/period.test.tsx` verifies that switching calendars converts pending custom dates without changing the applied filter. An invalid date leaves the typed input available for correction.
+
+Run `bash scripts/check-m02-native.sh --m05e` after building release and debug executables. The runner performs the full release regression and IPC suite and then opens separate synthetic profiles for the shoe and upper workflows. The shoe check exercises three-line keyboard entry, expansion, cancelling and confirming a shortage, an audited correction, BS filtering and reopen. The inventory check verifies the managed article photo and refresh after editing and voiding. `python3 scripts/check-doc-links.py` checks the handbook's local links and anchors.
