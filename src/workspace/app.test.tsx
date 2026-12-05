@@ -7,6 +7,7 @@ import { moduleGroups, modules } from './modules'
 import { getInitialTheme, themeKey, workspaceKey } from './preferences'
 
 vi.mock('../native/master', () => ({ master: { list: async () => [] } }))
+vi.mock('../native/dispatch', () => ({ dispatch: { history: async () => [] } }))
 
 function renderShell(theme = getInitialTheme()) {
   return render(
@@ -45,6 +46,7 @@ describe('M01 shell · AC05', () => {
         locations: 'New location',
         suppliers: 'New supplier',
         production: 'Record shoe production',
+        dispatches: 'New dispatch',
       }
       if (id in actions) {
         expect(

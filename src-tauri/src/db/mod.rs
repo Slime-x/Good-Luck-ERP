@@ -1,3 +1,4 @@
+pub mod dispatch;
 pub mod master;
 mod migration;
 pub mod opening_inventory;

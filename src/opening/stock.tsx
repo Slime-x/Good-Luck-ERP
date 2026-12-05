@@ -256,10 +256,15 @@ function StockSummary({
           ['Unpacked sellable pairs', quantity.unpackedPairs],
           ['Total sellable pairs', state.sellablePairs],
           ['Damaged pairs', quantity.damagedPairs],
+          ...(quantity.shortagePairs
+            ? [['Shortage pairs', quantity.shortagePairs] as [string, string]]
+            : []),
           [
             'Total physical pairs',
             (
-              BigInt(state.sellablePairs ?? '0') + BigInt(quantity.damagedPairs)
+              BigInt(quantity.packedPairs) +
+              BigInt(quantity.unpackedPairs) +
+              BigInt(quantity.damagedPairs)
             ).toString(),
           ],
         ]}

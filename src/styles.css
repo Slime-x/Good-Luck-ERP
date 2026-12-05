@@ -187,6 +187,10 @@
   margin: min(12vh, 80px) auto auto;
 }
 
+.shell-dialog.dispatch-dialog {
+  width: min(880px, calc(100vw - 32px));
+}
+
 .shell-dialog::backdrop {
   background: var(--dialog-backdrop);
 }

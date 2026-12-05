@@ -4,7 +4,9 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{InventoryTarget, Projection, Quantity, StockItem, StockQuantity, source, uuid_column};
+use super::{
+    InventoryTarget, Projection, Quantity, StockItem, StockQuantity, dispatch, source, uuid_column,
+};
 use crate::{
     Error, Result,
     db::{migration, opening_inventory::Source},
@@ -76,6 +78,7 @@ enum Step {
         source: ProductionSource,
         lines: Vec<Line>,
     },
+    Dispatch(dispatch::StoredDispatch),
 }
 
 type MovementKey = (i64, Uuid);
@@ -152,11 +155,15 @@ impl Replay {
 
 fn pack(stock: &mut Projection, produced: i64, capacity: i64) -> Result<(Quantity, i64)> {
     let previous = stock.quantity.unpacked;
-    let ready = previous.checked_add(produced).ok_or(Error::Overflow)?;
+    let repaid = produced.min(stock.quantity.shortage);
+    let ready = previous
+        .checked_add(produced - repaid)
+        .ok_or(Error::Overflow)?;
     let cartons = ready / capacity;
     let delta = Quantity {
         packed: ready - ready % capacity,
         unpacked: ready % capacity - previous,
+        shortage: -repaid,
         ..Quantity::default()
     };
     stock.apply(delta)?;
@@ -204,6 +211,15 @@ fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
         };
         lines.push(line);
     }
+    if migration::version(db)? >= 6 {
+        for row in dispatch::stored(db, None, as_of)? {
+            targets.insert(row.target);
+            steps
+                .entry((row.source.business_date.clone(), row.sequence))
+                .or_default()
+                .push(Step::Dispatch(row));
+        }
+    }
     for target in targets {
         for anchor in super::stored(db, target, as_of)?
             .into_iter()
@@ -236,6 +252,9 @@ fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
                 result.stock.entry(target).or_default().observe(quantity)?;
             }
             Step::Produce { source, lines } => result.produce(source, lines)?,
+            Step::Dispatch(row) => {
+                row.apply(result.stock.entry(row.target).or_default())?;
+            }
         }
     }
     Ok(result)
@@ -374,20 +393,31 @@ impl Reconciliation {
     }
 
     fn record(&self, db: &Connection, revision: i64) -> Result<()> {
+        // Schema 5 writes are used to build migration fixtures.
+        let has_dispatch = migration::version(db)? >= 6;
         let mut insert = db.prepare(
-            "INSERT INTO production_stock_movements
-             (revision, production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            if has_dispatch {
+                "INSERT INTO production_stock_movements
+                 (revision, production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths, shortage_pairs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+            } else {
+                "INSERT INTO production_stock_movements
+                 (revision, production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+            },
         )?;
         for (&(source, target), delta) in &self.changes {
-            insert.execute(params![
+            let target = target.to_string();
+            let values = params![
                 revision,
                 source,
-                target.to_string(),
+                target,
                 delta.packed,
                 delta.unpacked,
-                delta.material
-            ])?;
+                delta.material,
+                delta.shortage
+            ];
+            insert.execute(if has_dispatch { values } else { &values[..6] })?;
         }
         Ok(())
     }
@@ -410,18 +440,27 @@ pub(in crate::db) fn reconcile_production(
 }
 
 pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Result<()> {
-    if migration::version(db)? < 5 {
+    let version = migration::version(db)?;
+    if version < 5 {
         return Ok(());
     }
+    let dispatches = if version >= 6 {
+        "OR EXISTS (SELECT 1 FROM dispatch_stock_movements WHERE colour_id = m.target_id)"
+    } else {
+        ""
+    };
     let affects_production: bool = db.query_row(
-        "SELECT EXISTS (
+        &format!(
+            "SELECT EXISTS (
             SELECT 1 FROM inventory_movements AS m WHERE m.revision = ?1 AND (
                 EXISTS (SELECT 1 FROM production_lines WHERE colour_id = m.target_id)
+                {dispatches}
                 OR EXISTS (
                     SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL
                 ) AND EXISTS (SELECT 1 FROM production_writes WHERE department = 'shoe')
             )
-         )",
+         )"
+        ),
         [revision],
         |row| row.get(0),
     )?;
@@ -446,12 +485,17 @@ pub(super) struct StoredEffect {
 }
 
 pub(super) fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredEffect>> {
-    let mut statement = db.prepare(
+    let shortages = if migration::version(db)? >= 6 {
+        "initial.shortage_pairs, effective.shortage_pairs"
+    } else {
+        "0, 0"
+    };
+    let mut statement = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.revision, latest.revision,
                 a.business_date, w.posted_at_utc, a.reason, e.sequence,
                 initial.packed_pairs, initial.unpacked_pairs, initial.material_millionths,
                 effective.packed_pairs, effective.unpacked_pairs, effective.material_millionths,
-                effective.revision, latest.revision = a.revision, initial.revision = a.revision
+                effective.revision, latest.revision = a.revision, initial.revision = a.revision, {shortages}
          FROM production_stock_movements AS initial
          JOIN audit_log AS a ON a.revision = initial.production_revision
          JOIN write_requests AS w ON w.revision = a.revision
@@ -469,14 +513,15 @@ pub(super) fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<St
             SELECT min(revision) FROM production_stock_movements
             WHERE production_revision = initial.production_revision AND target_id = ?1
          ) AND initial.revision <= ?2",
-    )?;
+    ))?;
     Ok(statement
         .query_map(params![target.to_string(), as_of], |row| {
-            let effect = |offset| {
+            let effect = |offset, shortage| {
                 Ok::<_, rusqlite::Error>(Quantity {
                     packed: row.get(offset)?,
                     unpacked: row.get(offset + 1)?,
                     material: row.get(offset + 2)?,
+                    shortage: row.get(shortage)?,
                     ..Quantity::default()
                 })
             };
@@ -486,11 +531,14 @@ pub(super) fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<St
                 source: source(row, 0)?,
                 sequence: row.get(7)?,
                 posted: if row.get(16)? {
-                    effect(8)?
+                    effect(8, 17)?
                 } else {
                     Quantity::default()
                 },
-                effective: row.get::<_, bool>(15)?.then(|| effect(11)).transpose()?,
+                effective: row
+                    .get::<_, bool>(15)?
+                    .then(|| effect(11, 18))
+                    .transpose()?,
                 reconciliation_revision: (latest != initial_source).then(|| latest.to_string()),
             })
         })?
@@ -498,7 +546,15 @@ pub(super) fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<St
 }
 
 pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
-    let mut writes = db.prepare(
+    let (dispatch_writes, shortage) = if migration::version(db)? >= 6 {
+        ("UNION SELECT revision FROM dispatches
+          UNION SELECT m.revision FROM inventory_movements AS m WHERE EXISTS (
+              SELECT 1 FROM dispatch_stock_movements WHERE colour_id = m.target_id AND revision < m.revision
+          )", "shortage_pairs")
+    } else {
+        ("", "0")
+    };
+    let mut writes = db.prepare(&format!(
         "SELECT revision FROM production_writes WHERE department = 'shoe'
          UNION SELECT m.revision FROM inventory_movements AS m WHERE m.revision > (
             SELECT coalesce(min(revision), 9223372036854775807) FROM production_writes WHERE department = 'shoe'
@@ -507,12 +563,13 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
             OR EXISTS (SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL)
          )
          UNION SELECT revision FROM production_stock_movements
+         {dispatch_writes}
          ORDER BY revision"
-    )?;
-    let mut stored = db.prepare(
-        "SELECT production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths
+    ))?;
+    let mut stored = db.prepare(&format!(
+        "SELECT production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths, {shortage}
          FROM production_stock_movements WHERE revision = ?1",
-    )?;
+    ))?;
     let mut previous = Replay::default();
     for revision in writes.query_map([], |row| row.get(0))? {
         let revision = revision?;
@@ -528,6 +585,7 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
                         packed: row.get(2)?,
                         unpacked: row.get(3)?,
                         material: row.get(4)?,
+                        shortage: row.get(5)?,
                         ..Quantity::default()
                     },
                 ))

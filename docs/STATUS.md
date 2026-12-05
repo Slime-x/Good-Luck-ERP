@@ -1,6 +1,103 @@
 # Persistent project status
 
-Last updated 4 December 2026. **M00–M04 are published. M05 is technically verified on CachyOS Linux and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+Last updated 5 December 2026. **M00–M05 are published. M06 is technically verified and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+
+## M06 · Owner approval
+
+On 5 December 2026 the owner approved M06 for continued development and authorized publication to GitHub `main` as `Complete M06 dispatch and receivables integration`. The publication review confirmed the M06 acceptance evidence below, including the three financial reconciliations, the 10, 0, 0, 1 carton sequence, migration, rollback and restore, and isolated Linux release and IPC verification. Personal end-to-end acceptance remains deferred to M15. M07 awaits separate authorization.
+
+## M06e · Comprehensive review
+
+The owner authorized M06e only from the uncommitted M06a–M06d implementation on `main` at `4753743`. Schema 6 is the starting point.
+
+1. Review AC09–10 and D01–D04, D06–D08 against dispatch entry, historical line snapshots, credit obligations and the canonical stock replay. Keep working M06a–M06d paths and add regressions for any defects found.
+2. Independently reconcile the three 100-pair pricing cases and D02's four postings. Exercise AC01–04, AC06–10, AC12 and AC15 with isolated database, audit, rollback, migration, snapshot and restore fixtures.
+3. Build the Linux release and debug IPC executable, run the automated suite and isolated native M01–M06 regressions, and document evidence, remaining limits and a proposed checkpoint commit. Stop after M06e.
+
+### Review findings and corrections
+
+- A draft kept the previous variant's overrides after the article or colour changed. Selling price overrides now follow the chosen customer and variant. Estimated cost overrides follow the variant. The stock review names both the article and colour so warnings are attributable when colour names repeat. The frontend regression reproduces the carried-over override and asserts the article on the reviewed stock row.
+- The snapshot verifier accepted a structurally valid dispatch with the wrong default pricing source when the two potential sources had the same amount. Restore now verifies eligible parties and checks archived status, default price and cost provenance and default amounts against the master audit at the dispatch revision. Regression fixtures also verify rejection of an incorrect stock movement and a missing obligation, and prove the live profile survives each rejected restore.
+
+### Reconciliation
+
+Each 100-pair fixture opened at 200 sellable pairs and Rs. 50,000 due. The sale left 100 sellable pairs, recorded Rs. 75,000 estimated dispatch cost, preserved damaged stock, and created zero cash events and zero new carton usage. The Rs. 950 catalogue price reconciled to Rs. 95,000 revenue, Rs. 20,000 margin and Rs. 145,000 outstanding. The Rs. 900 negotiated default reconciled to Rs. 90,000, Rs. 15,000 and Rs. 140,000. The Rs. 700 one-time override reconciled to Rs. 70,000, an estimated loss of Rs. 5,000 and Rs. 120,000 outstanding. Catalogue price and cost changes, negotiated-price replacement, restart and actual snapshot restore preserved the original records.
+
+The D02 sequence reconciled to **10, 0, 0, 1** new cartons and a final physical balance of 11 full cartons and zero unpacked pairs. Mixed dispatch preserved the remaining loose pairs, and the missing-carton shortage case retained 2 unrequested loose pairs while carrying a 20-pair shortage. The next 20 produced pairs cleared the shortage without consuming a carton. [Acceptance fixtures and reproduction](TEST_CASES.md#m06e-reconciliation-and-release-checks).
+
+### Verification
+
+- `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0. All 78 Rust and 42 frontend tests passed, including 10 dispatch integration tests. Formatting, lint, type checking, Clippy, calendar and palette checks, Vite and the unbundled Linux release build passed.
+- `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06e-only` exited 0 on CachyOS x86_64 Linux with WebKitGTK 2.54.3. The focused run exercised multiline entry, search and read-only detail tabs, side-button navigation and draft protection, stock and account refresh, restart, negotiated pricing, invalid quantity and the 480 × 420 dark-mode review. It verified that a rejected confirmation leaves the revision unchanged and a confirmed shortage writes 6 deficit pairs and a Rs. 184,500 obligation for 205 pairs at Rs. 900. Resulting outstanding is Rs. 263,800. The final focused rerun also reopened the original Rs. 950 selling price and Rs. 750 estimated cost after the negotiated default changed. The fixture uses the locale's grouping for amounts over Rs. 100,000.
+- `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06e` exited 0. The full run exercised the M01–M05 release regressions, M02 through M06 IPC and SQLite integrity checks, and the M06 dispatch, account and inventory workflows. Release checks covered both Obsidian themes, keyboard and mouse navigation, resizing, restart, draft protection, and the original carton sequence.
+- `python3 scripts/check-doc-links.py`, `git diff --check`, shell syntax and new-file whitespace checks passed. Published migrations 0001–0005 matched `4753743`. The staging area is empty.
+
+The review changed the dispatch editor and its frontend regression, Rust dispatch history verification and reconciliation cases, the native runner and fixtures, and the architecture, database, acceptance and status docs. Schema 6 remains the M06 checkpoint through `0006_dispatch.sql`. Launch a fresh Linux profile with `bash scripts/launch-m02-isolated.sh`. All tests used isolated synthetic data. macOS, Windows and installer bundles remain untested, and CAL-01 remains open.
+
+## M06b–M06d · Authorized implementation
+
+The owner authorized these stages in order. The starting worktree contains the verified, uncommitted M06a foundation. Schema 6 remains the dependency.
+
+1. M06b is verified. Dispatches uses the shared picker and dated draft review, and Rust supplies the same pricing defaults for entry and posting. AC03, AC05 and AC09–10 passed for this stage.
+2. M06c is verified. Dispatch history provides search, sorting, BS/AD period filters and immutable detail tabs. AC05 and AC09–10 passed, including default price isolation and internal cost visibility.
+3. M06d is verified. Customer obligations and article dispatch views use the existing record tabs. AC05–10, stock and shared-ledger refresh and restart passed for this stage.
+
+### M06b verification
+
+- `npm run format:check`, `npm run lint` and `VITEST_MAX_WORKERS=2 npm test` passed with 40 frontend tests. The dispatch interaction test covered keyboard selection, default pricing, editing the reviewed draft, and posting only with the required shortage consent.
+- Rust formatting, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m06_dispatch` passed. The unbundled Linux release and debug build succeeded with the same commands as M06a.
+- `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06b-only` exited 0. The release verified keyboard and mouse selection, a retained draft during side-button navigation, shortage review and cancellation, multiline entry, one-off pricing and exact inventory and due previews. SQLite verified one new posting of 21 pairs on two lines for Rs. 19,800. The runner now uses keyboard focus for the review action in the scrolled dialog and uses SQLite to verify posting after the dialog closes.
+
+M06b changed `src/dispatch/`, the shared dated posting dialog and the local `dispatch_pricing` command. Schema remains 6 and the work is uncommitted.
+
+### M06c verification
+
+- `npm run typecheck`, `npm run lint`, and `VITEST_MAX_WORKERS=2 npm test -- src/dispatch src/production/period.test.tsx src/workspace/app.test.tsx` passed with 14 targeted frontend tests. Coverage includes dispatch search, exact revenue sort, custom date filtering and detail navigation. The reused period filter tests cover the week, month and year presets.
+- Rust formatting and Clippy passed. `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m06_dispatch` passed all 7 integration cases, including negotiated prices, one-time overrides, historic totals after price changes, inclusive history bounds and stable order.
+- `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06c-only` exited 0 after rebuilding release and debug. The release showed the original price and cost snapshots in a read-only detail tab, followed mouse side-button history and reopened the selected dispatch after restart.
+
+Changes are in `src/dispatch/`, the existing workspace tabs, `dispatch_history` IPC and the Rust history query. Customer defaults stay managed in the customer record. The dispatch detail keeps the internal cost and margin breakdown under its own heading. Schema remains 6.
+
+### M06d implementation
+
+`src/dispatch/customer.tsx` and `src/master/customers.tsx` add **View account** to the customer record. The account uses the existing opening due and dispatch obligations under one customer UUID. Cost and margin fields stay in the internal dispatch history and detail payloads. `src/dispatch/article.tsx` and `src/inventory/article.tsx` add all-time and period dispatch totals, totals by colour, and links to customers and dispatch details. The stock tally and count review now show shortages separately from physical stock. The shared workspace refresh reloads these views when a dispatch posts. Schema remains 6.
+
+### M06d verification
+
+- `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0 on the final source. All 42 frontend and 75 Rust tests passed, with frontend formatting, lint, types and Vite build, rustfmt, Clippy, calendar and palette checks, and the unbundled Linux release build. The Rust fixture verifies shared dues across branches, omission of cost and margin from the customer payload, and round-trip reconciliation of the same stock timeline. The frontend regression replaces the former inventory history placeholder assertion with separate dispatch and production totals and checks shortage clearance in the count preview.
+- `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` passed for the debug IPC fixture. `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06d-only` exited 0. With the customer and article tabs already open, a 21-pair dispatch changed account outstanding from Rs. 59,500 to Rs. 79,300 and stock from 220 to 199 net sellable pairs (9 cartons and 19 loose pairs). The release opened the dispatch link, restored the dark theme and reopened the same values after restart.
+- The final release rerun of `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06a` exited 0. It covered M01–M05 release workflows, including both Obsidian themes, keyboard and mouse navigation, resizing, catalogue and customer pricing, opening balances and physical counts, production and inventory refresh after correction and void. The M06a dispatch IPC fixture also passed again with carton use of 10, 0, 0, 1.
+- `bash -n scripts/check-m02-native.sh`, `bash -n scripts/fixtures/m06-workspace.sh`, `python3 scripts/check-doc-links.py`, `git diff --check` and new-file whitespace checks passed. Published migrations 0001–0005 remain unchanged and the staging area is empty.
+
+All verification used isolated synthetic databases. macOS, Windows and installer bundles remain untested. Use `bash scripts/launch-m02-isolated.sh` to launch a fresh Linux profile. Schema 6 and the M06a–M06d changes remain uncommitted on `main` at `4753743`. M06e is pending separate authorization.
+
+M06b–M06d are complete. Change reasoning effort to Very High and authorize M06e.
+
+## M06a · Dispatch database and services
+
+The owner authorized M06a only. GitHub `main`, local `main` and `origin/main` matched at `4753743` before implementation. The working tree was clean.
+
+1. Add migration 0006 and Rust dispatch services using M02 fiscal references, date validation, audit and request replay, M03 identities and prices, and M04 opening dues. Post a dispatch, its immutable line snapshots and any positive-value obligation atomically. Verify AC01–04, AC06, AC09–10 and AC15.
+2. Extend the M04/M05 stock projection for dispatch movements and shortages under D01–D02 and D06. Verify AC07–09, including the four-posting sequence and guards against unreconciled changes to earlier production or counts.
+3. Expose scoped Tauri IPC and exact typed contracts. Run isolated migration, snapshot, dispatch and M01–M05 regression checks. Record evidence here and stop for authorization before M06b.
+
+Migration `0006_dispatch.sql` adds immutable dispatch lines, finished-stock movements and shared customer obligations. Rust code lives in `src-tauri/src/db/dispatch/` and the existing opening and production stock services. The typed dispatch commands and client contract use the local main-window capability. All effects commit through the existing event, reference, revision and request-replay transaction. The changes are uncommitted on `main`.
+
+The synthetic service fixtures cover both carton capacities, repeated variants, detached delivery and collection locations, price and cost priority, preserved snapshots, zero-value estimated loss, counts and historical correction safeguards. The complete physical sequence posts 210 pairs, dispatches 10 unpacked pairs, and posts two batches of 10 pairs. The carton usage is **10, 0, 0, 1**. The final balance is 11 full cartons and zero unpacked pairs. The 100-pair accounting fixture leaves 100 pairs and increases outstanding from Rs. 50,000 to Rs. 145,000. It records Rs. 95,000 of revenue, Rs. 75,000 of estimated production cost and Rs. 20,000 of estimated gross margin.
+
+Dates before later affected stock activity or customer obligations require historical reconciliation in M08. The current opening workflow provides dues, and M07 owns advance application. The dispatch entry interface, history workspace and account and inventory integration are the separately authorized M06b–M06d stages. [Database contract](DATABASE.md#m06a-dispatch-and-customer-obligations) · [Reproducible checks](TEST_CASES.md#m06a-dispatch-service-and-ipc-checks).
+
+### M06a verification
+
+- `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m06_dispatch` passed all 7 dispatch integration tests. The upgrade test in the full Rust suite verifies rollback, upgrade of populated M05 data, the pre-migration backup and actual restore.
+- The first `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` run hit the existing 5-second workspace test timeout. The rerun with `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` passed the calendar and palette checks, frontend formatting, lint, types and build, 39 frontend tests, Rust formatting and Clippy, 75 Rust tests and the unbundled release build. Test assertions and timeouts stayed the same.
+- `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` passed on the final Rust source. `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` rebuilt the final Linux release. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` built the debug app for the native IPC fixture.
+- `GLF_M02_XVFB=/tmp/glf-m06-xvfb.ZT6bClh4/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06a` exited 0 on CachyOS Linux. The isolated release passed M01–M05 navigation, both themes, mouse side buttons, draft protection, resize, restart, master-data, opening and production workflows. The dispatch fixture passed typed preview, insufficient-stock rejection, posting, request replay, detail reads, the four-posting sequence and snapshot creation. SQLite verified integrity, foreign keys, the dispatch stock movement and both the opening due and dispatch obligation. The test used a signature-verified Xvfb binary extracted to a temporary directory.
+- `bash -n scripts/check-m02-native.sh`, `python3 scripts/check-doc-links.py`, `git diff --check` and new-file whitespace checks passed. Published migrations 0001–0005 matched `4753743`. The staging area is empty.
+
+Technical verification used isolated synthetic databases. macOS, Windows and installer bundles remain untested. Open a fresh Linux profile with `bash scripts/launch-m02-isolated.sh`. M06b is the next unfinished task and requires explicit owner authorization and High reasoning.
+
+M06a is complete. Change reasoning effort to High and authorize M06b–M06d.
 
 ## M05e · Comprehensive review
 
@@ -438,7 +535,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M05 is technically verified and approved for publication. The next implementation task is M06 after separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
+M06 is technically verified and approved for continued development. The next implementation milestone is M07 after separate owner authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

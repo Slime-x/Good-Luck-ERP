@@ -54,10 +54,12 @@ function StockComparison({
   selection,
   before,
   after,
+  shortageBefore,
 }: {
   selection: StockSelection
   before: StockCount
   after: StockCount
+  shortageBefore: bigint
 }) {
   let rows: [string, string, string, string][]
   if (
@@ -68,7 +70,8 @@ function StockComparison({
     const capacity = BigInt(selection.article.packing.pairsPerCarton)
     const packedBefore = BigInt(before.packedCartons) * capacity
     const packedAfter = BigInt(after.packedCartons) * capacity
-    const sellableBefore = packedBefore + BigInt(before.unpackedPairs)
+    const sellableBefore =
+      packedBefore + BigInt(before.unpackedPairs) - shortageBefore
     const sellableAfter = packedAfter + BigInt(after.unpackedPairs)
     rows = [
       [
@@ -101,6 +104,16 @@ function StockComparison({
         after.damagedPairs,
         signed(BigInt(after.damagedPairs) - BigInt(before.damagedPairs)),
       ],
+      ...(shortageBefore
+        ? [
+            [
+              'Shortage pairs',
+              shortageBefore.toString(),
+              '0',
+              signed(-shortageBefore),
+            ] as [string, string, string, string],
+          ]
+        : []),
     ]
   } else if (
     selection.kind === 'material' &&
@@ -239,6 +252,11 @@ export function StockAdjustment({
                 selection={selection}
                 before={before}
                 after={count}
+                shortageBefore={
+                  !prior && atDate.quantity.kind === 'finished'
+                    ? BigInt(atDate.quantity.shortagePairs ?? '0')
+                    : 0n
+                }
               />
               {belowMinimum && (
                 <Message>
@@ -264,6 +282,7 @@ const movementNames = {
   openingCorrection: 'Opening correction',
   count: 'Physical count',
   production: 'Shoe production',
+  dispatch: 'Dispatch',
 }
 
 function describe(
@@ -277,7 +296,10 @@ function describe(
     const cartons =
       BigInt(quantity.packedPairs) /
       BigInt(selection.article.packing.pairsPerCarton)
-    return `${format(cartons.toString())} cartons, ${format(quantity.unpackedPairs)} unpacked pairs, ${format(quantity.damagedPairs)} damaged pairs`
+    const shortage = quantity.shortagePairs
+      ? `, ${format(quantity.shortagePairs)} shortage pairs`
+      : ''
+    return `${format(cartons.toString())} cartons, ${format(quantity.unpackedPairs)} unpacked pairs, ${format(quantity.damagedPairs)} damaged pairs${shortage}`
   }
   if (selection.kind === 'material' && quantity.kind === 'material') {
     return `${delta && /^[1-9]|^0[.]0*[1-9]/.test(quantity.quantity) ? '+' : ''}${quantity.quantity} ${selection.unitName}`

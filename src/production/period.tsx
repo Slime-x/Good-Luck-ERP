@@ -14,10 +14,12 @@ export function PeriodFilter({
   calendar,
   onCalendar,
   onRange,
+  label = 'Production period',
 }: {
   calendar: Calendar
   onCalendar: (calendar: Calendar) => void
   onRange: (range: DateRange) => void
+  label?: string
 }) {
   const [preset, setPreset] = useState<Preset>('all')
   const [range, setRange] = useState<{
@@ -137,7 +139,7 @@ export function PeriodFilter({
             <option value="ad">AD</option>
           </Select>
         </Field>
-        <Field label="Production period">
+        <Field label={label}>
           <Select
             value={preset}
             onChange={(event) => select(event.target.value as Preset)}

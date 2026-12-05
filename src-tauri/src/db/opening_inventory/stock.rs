@@ -12,6 +12,7 @@ use crate::{
     values::{MaterialQuantity, Money, Pairs},
 };
 
+pub(in crate::db) mod dispatch;
 mod production;
 pub use production::{CartonShortage, ProductionImpact};
 pub(in crate::db) use production::{
@@ -89,6 +90,8 @@ pub enum StockQuantity {
         packed_pairs: Pairs,
         unpacked_pairs: Pairs,
         damaged_pairs: Pairs,
+        #[serde(skip_serializing_if = "zero_pairs")]
+        shortage_pairs: Pairs,
     },
     Material {
         quantity: MaterialQuantity,
@@ -114,6 +117,12 @@ pub struct FinishedBalance {
     pub unpacked_pairs: Pairs,
     pub sellable_pairs: Pairs,
     pub damaged_pairs: Pairs,
+    #[serde(skip_serializing_if = "zero_pairs")]
+    pub shortage_pairs: Pairs,
+}
+
+fn zero_pairs(pairs: &Pairs) -> bool {
+    pairs.pairs() == 0
 }
 
 pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<FinishedBalance> {
@@ -129,6 +138,7 @@ pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<Finis
         unpacked_pairs: Pairs::from_pairs(balance.unpacked),
         sellable_pairs: balance.sellable()?,
         damaged_pairs: Pairs::from_pairs(balance.damaged),
+        shortage_pairs: Pairs::from_pairs(balance.shortage),
     })
 }
 
@@ -151,6 +161,7 @@ pub enum MovementKind {
     OpeningCorrection,
     Count,
     Production,
+    Dispatch,
 }
 
 impl MovementKind {
@@ -160,6 +171,7 @@ impl MovementKind {
             Self::OpeningCorrection => "openingCorrection",
             Self::Count => "count",
             Self::Production => "production",
+            Self::Dispatch => "dispatch",
         }
     }
 }
@@ -170,6 +182,7 @@ struct Quantity {
     unpacked: i64,
     damaged: i64,
     material: i64,
+    shortage: i64,
 }
 
 impl Quantity {
@@ -191,13 +204,17 @@ impl Quantity {
                 .material
                 .checked_add(delta.material)
                 .ok_or(Error::Overflow)?,
+            shortage: self
+                .shortage
+                .checked_add(delta.shortage)
+                .ok_or(Error::Overflow)?,
         };
-        if next.packed < 0 || next.unpacked < 0 || next.damaged < 0 {
+        if next.packed < 0 || next.unpacked < 0 || next.damaged < 0 || next.shortage < 0 {
             return Err(Error::StockReconciliation(
                 "Review the dependent stock movements. Physical stock cannot be negative.",
             ));
         }
-        next.sellable()?
+        next.physical_sellable()?
             .checked_add(Pairs::from_pairs(next.damaged))?;
         Ok(next)
     }
@@ -220,10 +237,19 @@ impl Quantity {
                 .material
                 .checked_sub(prior.material)
                 .ok_or(Error::Overflow)?,
+            shortage: self
+                .shortage
+                .checked_sub(prior.shortage)
+                .ok_or(Error::Overflow)?,
         })
     }
 
     fn sellable(self) -> Result<Pairs> {
+        self.physical_sellable()?
+            .checked_sub(Pairs::from_pairs(self.shortage))
+    }
+
+    fn physical_sellable(self) -> Result<Pairs> {
         Pairs::from_pairs(self.packed).checked_add(Pairs::from_pairs(self.unpacked))
     }
 
@@ -233,6 +259,7 @@ impl Quantity {
                 packed_pairs: Pairs::from_pairs(self.packed),
                 unpacked_pairs: Pairs::from_pairs(self.unpacked),
                 damaged_pairs: Pairs::from_pairs(self.damaged),
+                shortage_pairs: Pairs::from_pairs(self.shortage),
             },
             StockItem::Material { .. } => StockQuantity::Material {
                 quantity: MaterialQuantity::from_millionths(self.material),
@@ -376,20 +403,44 @@ impl MovementInput {
             ),
             StockItem::Material { unit_id, .. } => (None, None, None, Some(unit_id.to_string())),
         };
-        db.execute(
+        let has_dispatch = crate::db::migration::version(db)? >= 6;
+        let (column, value) = if has_dispatch {
+            (", previous_shortage_pairs", ", ?19")
+        } else {
+            ("", "")
+        };
+        let sql = format!(
             "INSERT INTO inventory_movements
                 (revision, target_id, kind, original_revision, article_id, pairs_per_carton,
                  carton_material_id, unit_id, packed_pairs, unpacked_pairs, damaged_pairs,
                  material_millionths, previous_packed_pairs, previous_unpacked_pairs, previous_damaged_pairs,
-                 previous_material_millionths, historical_cost_per_pair_paisa, reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-            params![
-                self.revision, target.id().to_string(), self.kind.sql(), self.original,
-                article, capacity, carton, unit, self.counted.packed, self.counted.unpacked,
-                self.counted.damaged, self.counted.material, self.previous.packed, self.previous.unpacked,
-                self.previous.damaged, self.previous.material, self.cost.map(Money::paisa), self.reason,
-            ],
-        )?;
+                 previous_material_millionths, historical_cost_per_pair_paisa, reason{column})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18{value})"
+        );
+        let id = target.id().to_string();
+        let cost = self.cost.map(Money::paisa);
+        let values = params![
+            self.revision,
+            id,
+            self.kind.sql(),
+            self.original,
+            article,
+            capacity,
+            carton,
+            unit,
+            self.counted.packed,
+            self.counted.unpacked,
+            self.counted.damaged,
+            self.counted.material,
+            self.previous.packed,
+            self.previous.unpacked,
+            self.previous.damaged,
+            self.previous.material,
+            cost,
+            self.reason,
+            self.previous.shortage,
+        ];
+        db.execute(&sql, if has_dispatch { values } else { &values[..18] })?;
         verify_target_order(db, target.id())
     }
 }
@@ -476,12 +527,19 @@ impl Projection {
 }
 
 fn stock_revision(db: &Connection, id: Uuid) -> Result<i64> {
-    if crate::db::migration::version(db)? >= 5 {
+    let version = crate::db::migration::version(db)?;
+    if version >= 5 {
+        let dispatch = if version >= 6 {
+            ", coalesce((SELECT max(revision) FROM dispatch_stock_movements WHERE colour_id = ?1), 0)"
+        } else {
+            ""
+        };
         return Ok(db.query_row(
-            "SELECT max(
+            &format!("SELECT max(
                 coalesce((SELECT max(revision) FROM inventory_movements WHERE target_id = ?1), 0),
                 coalesce((SELECT max(revision) FROM production_stock_movements WHERE target_id = ?1), 0)
-             )",
+                {dispatch}
+             )"),
             [id.to_string()],
             |row| row.get(0),
         )?);
@@ -499,11 +557,13 @@ fn quantity(row: &Row<'_>, offset: usize) -> rusqlite::Result<Quantity> {
         unpacked: row.get(offset + 1)?,
         damaged: row.get(offset + 2)?,
         material: row.get(offset + 3)?,
+        ..Quantity::default()
     })
 }
 
 fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovement>> {
-    let mut query = db.prepare(
+    let shortage = previous_shortage_column(db)?;
+    let mut query = db.prepare(&format!(
         "SELECT m.kind, m.kind = 'count' OR NOT EXISTS (
             SELECT 1 FROM inventory_movements AS newer
             WHERE newer.target_id = m.target_id AND newer.kind = 'openingCorrection'
@@ -514,11 +574,11 @@ fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovemen
          m.previous_material_millionths, m.historical_cost_per_pair_paisa,
          e.event_id, e.reference, m.revision,
          (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id),
-         a.business_date, w.posted_at_utc, coalesce(a.reason, m.reason), e.sequence
+         a.business_date, w.posted_at_utc, coalesce(a.reason, m.reason), e.sequence, {shortage}
          FROM inventory_movements AS m JOIN audit_log AS a USING (revision)
          JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
          WHERE m.target_id = ?1 AND m.revision <= ?2",
-    )?;
+    ))?;
     Ok(query
         .query_map(params![target.to_string(), as_of], |row| {
             let kind = match row.get_ref(0)?.as_str()? {
@@ -532,7 +592,10 @@ fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovemen
                 effective: row.get(1)?,
                 sequence: row.get(18)?,
                 counted: quantity(row, 2)?,
-                previous: quantity(row, 6)?,
+                previous: Quantity {
+                    shortage: row.get(19)?,
+                    ..quantity(row, 6)?
+                },
                 cost: row.get::<_, Option<i64>>(10)?.map(Money::from_paisa),
                 source: source(row, 11)?,
             })
@@ -543,6 +606,7 @@ fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovemen
 enum TimelineMovement {
     Observed(StoredMovement),
     Produced(production::StoredEffect),
+    Dispatched(dispatch::StoredDispatch),
 }
 
 impl TimelineMovement {
@@ -550,6 +614,7 @@ impl TimelineMovement {
         let (source, sequence) = match self {
             Self::Observed(row) => (&row.source, row.sequence),
             Self::Produced(row) => (&row.source, row.sequence),
+            Self::Dispatched(row) => (&row.source, row.sequence),
         };
         (&source.business_date, sequence, &source.posting.revision)
     }
@@ -564,6 +629,7 @@ impl TimelineMovement {
                     Ok(delta)
                 })
                 .transpose(),
+            Self::Dispatched(row) => Ok(Some(row.apply(projection)?)),
             Self::Observed(_) => Ok(None),
         }
     }
@@ -574,11 +640,19 @@ fn timeline(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<TimelineMov
         .into_iter()
         .map(TimelineMovement::Observed)
         .collect();
-    if crate::db::migration::version(db)? >= 5 {
+    let version = crate::db::migration::version(db)?;
+    if version >= 5 {
         rows.extend(
             production::stored(db, target, as_of)?
                 .into_iter()
                 .map(TimelineMovement::Produced),
+        );
+    }
+    if version >= 6 {
+        rows.extend(
+            dispatch::stored(db, Some(target), as_of)?
+                .into_iter()
+                .map(TimelineMovement::Dispatched),
         );
     }
     rows.sort_by(|a, b| {
@@ -645,6 +719,15 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 historical_cost_per_pair: None,
                 source: row.source,
             },
+            TimelineMovement::Dispatched(row) => InventoryMovement {
+                kind: MovementKind::Dispatch,
+                counted: None,
+                posted_delta: row.delta.for_item(&item),
+                effective_delta,
+                reconciliation_revision: None,
+                historical_cost_per_pair: None,
+                source: row.source,
+            },
         });
     }
     let quantity = projection.quantity;
@@ -700,7 +783,8 @@ fn verify_target_order(db: &Connection, target: Uuid) -> Result<()> {
 }
 
 pub(super) fn verify_history(db: &Connection) -> Result<()> {
-    let mut query = db.prepare(
+    let shortage = previous_shortage_column(db)?;
+    let mut query = db.prepare(&format!(
         "SELECT m.target_id, m.kind = 'count', a.business_date, e.sequence,
             m.packed_pairs, m.unpacked_pairs, m.damaged_pairs, m.material_millionths,
             m.previous_packed_pairs, m.previous_unpacked_pairs, m.previous_damaged_pairs,
@@ -712,11 +796,11 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
                         SELECT 1 FROM inventory_movements AS original JOIN audit_log AS source USING (revision)
                         WHERE original.revision = m.original_revision AND original.target_id = m.target_id
                           AND original.kind = 'opening' AND source.event_id = e.event_id
-                    ))), m.revision
+                    ))), m.revision, {shortage}
          FROM inventory_movements AS m JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          ORDER BY m.target_id, m.revision",
-    )?;
+    ))?;
     let mut rows = query.query([])?;
     let mut target = String::new();
     let mut counts = BTreeMap::new();
@@ -750,7 +834,11 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
                     .or_else(|| opening.as_ref().map(|(_, value)| *value))
                     .unwrap_or_default()
             };
-            if previous != quantity(row, 8)? {
+            let posted_previous = Quantity {
+                shortage: row.get(14)?,
+                ..quantity(row, 8)?
+            };
+            if previous != posted_previous {
                 return Err(Error::InvalidSnapshot);
             }
             counts.insert(key, counted);
@@ -765,4 +853,12 @@ pub(super) fn verify_history(db: &Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn previous_shortage_column(db: &Connection) -> Result<&'static str> {
+    Ok(if crate::db::migration::version(db)? >= 6 {
+        "m.previous_shortage_pairs"
+    } else {
+        "0"
+    })
 }

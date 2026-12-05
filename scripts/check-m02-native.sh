@@ -54,7 +54,7 @@ expect_window() {
   for attempt in {1..50}; do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading Database IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -77,6 +77,7 @@ source scripts/fixtures/m03-workspace.sh
 source scripts/fixtures/m03-review.sh
 source scripts/fixtures/m04-workspace.sh
 source scripts/fixtures/m05-workspace.sh
+source scripts/fixtures/m06-workspace.sh
 
 seed_native_ipc() {
   if [[ -z ${server_pid:-} ]]; then
@@ -107,6 +108,46 @@ seed_native_ipc() {
   kill "$app_pid"
   wait "$app_pid" 2>/dev/null || true
 }
+
+seed_dispatch_ipc() {
+  cp scripts/fixtures/m06a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m06a-ipc.js/' -e 's/M02 IPC/Dispatch IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  profile dispatch-ipc
+  launch "$development" dispatch-ipc
+  expect_window '^heading Dispatch IPC checks passed$'
+  dispatch_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+  test "$(sqlite3 -readonly "$dispatch_db" '
+    PRAGMA integrity_check;
+    PRAGMA foreign_key_check;
+    SELECT revision FROM data_state;
+    SELECT amount_paisa FROM opening_accounts;
+    SELECT face_paisa FROM dispatch_obligations;
+    SELECT packed_pairs, unpacked_pairs, shortage_pairs FROM dispatch_stock_movements;
+    SELECT count(*) FROM production_writes;
+  ')" = $'ok\n10\n5000000\n950000\n0|-10|0\n3'
+  printf 'M06a dispatch IPC, stock source history, shared due, carton sequence and snapshot passed.\n'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+}
+if [[ ${1:-} == --m06b-only || ${1:-} == --m06c-only ]]; then
+  seed_native_ipc
+  seed_dispatch_ipc
+  check_dispatch_entry
+  if [[ ${1:-} == --m06c-only ]]; then check_dispatch_history; fi
+  exit
+fi
+
+if [[ ${1:-} == --m06d-only || ${1:-} == --m06e-only ]]; then
+  seed_native_ipc
+  seed_dispatch_ipc
+  check_dispatch_integration
+  if [[ ${1:-} == --m06e-only ]]; then
+    check_dispatch_history
+    check_dispatch_shortage_review
+  fi
+  exit
+fi
 
 if [[ ${1:-} == --m05b-only ]]; then
   seed_native_ipc
@@ -143,7 +184,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'5\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'6\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'
@@ -285,9 +326,19 @@ check_m03_review
 seed_native_ipc
 check_inventory_production_integration
 
-if [[ ${1:-} == --m05e ]]; then
+if [[ ${1:-} == --m05e || ${1:-} == --m06a || ${1:-} == --m06e ]]; then
   seed_native_ipc shoe-review
   check_shoe_production
   seed_native_ipc upper-review
   check_upper_production
+fi
+
+if [[ ${1:-} == --m06a || ${1:-} == --m06e ]]; then
+  seed_dispatch_ipc
+fi
+
+if [[ ${1:-} == --m06e ]]; then
+  check_dispatch_integration
+  check_dispatch_history
+  check_dispatch_shortage_review
 fi

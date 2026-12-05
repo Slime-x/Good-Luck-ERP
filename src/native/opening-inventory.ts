@@ -78,6 +78,7 @@ export type StockQuantity =
       packedPairs: string
       unpackedPairs: string
       damagedPairs: string
+      shortagePairs?: string
     }
   | { kind: 'material'; quantity: string }
 
@@ -101,6 +102,7 @@ export type FinishedBalance = {
   unpackedPairs: string
   sellablePairs: string
   damagedPairs: string
+  shortagePairs?: string
 }
 
 export type InventoryState = {
@@ -110,7 +112,7 @@ export type InventoryState = {
   sellablePairs: string | null
   packedCartons: string | null
   history: {
-    kind: 'opening' | 'openingCorrection' | 'count' | 'production'
+    kind: 'opening' | 'openingCorrection' | 'count' | 'production' | 'dispatch'
     counted: StockQuantity | null
     postedDelta: StockQuantity
     effectiveDelta: StockQuantity | null

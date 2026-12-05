@@ -63,10 +63,13 @@ pub(super) fn save(
             location.map(|id| id.to_string()),
         ],
     )?;
+    if party_kind == "customer" && crate::db::migration::version(db)? >= 6 {
+        crate::db::dispatch::account(db, party, None)?;
+    }
     Ok(())
 }
 
-pub(super) fn history(db: &Connection, party_id: Uuid) -> Result<Vec<OpeningAccount>> {
+pub(in crate::db) fn history(db: &Connection, party_id: Uuid) -> Result<Vec<OpeningAccount>> {
     let mut query = db.prepare(
         "SELECT o.party_kind, o.balance_kind, o.amount_paisa, o.historical_cost_paisa,
             o.collection_location_id, o.revision = max(o.revision) OVER (),

@@ -6,10 +6,12 @@ export function Dialog({
   title,
   children,
   onDismiss,
+  className,
 }: {
   title: string
   children: ReactNode
   onDismiss: () => void
+  className?: string
 }) {
   const titleId = useId()
   const ref = useRef<HTMLDialogElement>(null)
@@ -30,7 +32,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      className="shell-dialog rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl"
+      className={`shell-dialog rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl ${className ?? ''}`}
       onCancel={(event) => {
         event.preventDefault()
         onDismiss()

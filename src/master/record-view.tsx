@@ -1,3 +1,4 @@
+import { DispatchDetail } from '../dispatch/detail'
 import { ArticleInventory } from '../inventory/article'
 import { Button } from '../components/ui/button'
 import { type RecordTab, recordTab, type TabId } from '../workspace/record-tabs'
@@ -14,6 +15,23 @@ export function RecordView({
   tab: RecordTab
   onOpen: (tab: TabId) => void
 }) {
+  const { kind, recordId } = recordTab(tab)
+  return kind === 'dispatch' ? (
+    <div className="workspace-content mx-auto max-w-[1120px]">
+      <DispatchDetail id={recordId} onOpen={onOpen} />
+    </div>
+  ) : (
+    <MasterRecordView tab={tab} onOpen={onOpen} />
+  )
+}
+
+function MasterRecordView({
+  tab,
+  onOpen,
+}: {
+  tab: RecordTab
+  onOpen: (tab: TabId) => void
+}) {
   const { kind, recordId, module } = recordTab(tab)
   const record = useRecord(recordId)
   return (
@@ -22,11 +40,11 @@ export function RecordView({
         {() => {
           const data = record.data
           if (data?.kind === 'article' && kind === 'stock')
-            return <ArticleInventory article={data} />
+            return <ArticleInventory article={data} onOpen={onOpen} />
           if (data?.kind === 'article' && kind === 'article')
             return <ArticleDetail article={data} />
           if (data?.kind === 'customer' && kind === 'customer')
-            return <CustomerDetail record={data} />
+            return <CustomerDetail record={data} onOpen={onOpen} />
           if (data?.kind === 'supplier' && kind === 'supplier')
             return <SupplierDetail record={data} />
           return (

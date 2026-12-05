@@ -5,6 +5,11 @@ use good_luck_footwear_erp::{
     calendar::{BusinessDate, Calendar, CalendarDates, supported_dates},
     db::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
+        dispatch::{
+            ArticleDispatch, CustomerDispatchView, DispatchDraft, DispatchHistoryRow,
+            DispatchPreview, DispatchPricing, DispatchPricingQuery, DispatchRange, DispatchRecord,
+            DispatchWrite,
+        },
         master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
         opening_inventory::{
             FinishedBalance, InventoryState, OpeningAccount, OpeningInventoryWrite, Posting,
@@ -247,4 +252,70 @@ pub async fn production_history(
     input: ProductionQuery,
 ) -> CommandResult<ProductionHistory> {
     Ok(storage.database()?.production_history(input)?)
+}
+
+#[tauri::command]
+pub async fn preview_dispatch(
+    storage: State<'_, Storage>,
+    input: DispatchDraft,
+) -> CommandResult<DispatchPreview> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.preview_dispatch(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn write_dispatch(
+    storage: State<'_, Storage>,
+    input: DispatchWrite,
+) -> CommandResult<Posting> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.write_dispatch(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn dispatch_record(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<DispatchRecord> {
+    Ok(storage.database()?.dispatch_record(event_id)?)
+}
+
+#[tauri::command]
+pub async fn dispatch_pricing(
+    storage: State<'_, Storage>,
+    input: DispatchPricingQuery,
+) -> CommandResult<DispatchPricing> {
+    Ok(storage.database()?.dispatch_pricing(input)?)
+}
+
+#[tauri::command]
+pub async fn dispatch_history(
+    storage: State<'_, Storage>,
+    input: DispatchRange,
+) -> CommandResult<Vec<DispatchHistoryRow>> {
+    Ok(storage.database()?.dispatch_history(input)?)
+}
+
+#[tauri::command]
+pub async fn customer_dispatches(
+    storage: State<'_, Storage>,
+    customer_id: Uuid,
+) -> CommandResult<CustomerDispatchView> {
+    Ok(storage.database()?.customer_dispatches(customer_id)?)
+}
+
+#[tauri::command]
+pub async fn article_dispatches(
+    storage: State<'_, Storage>,
+    article_id: Uuid,
+) -> CommandResult<Vec<ArticleDispatch>> {
+    Ok(storage.database()?.article_dispatches(article_id)?)
 }

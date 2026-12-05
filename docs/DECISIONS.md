@@ -146,3 +146,9 @@ The owner authorized the independent M03 review. Backup verification now checks 
 ## M03 navigation follow-up · 2026-12-02
 
 The owner approved M03 functionality and asked for browser-style workspace history before the checkpoint commit. History spans the current session and can restore a closed destination by its existing tab ID. Startup restores the existing open and active tabs. New visits after Back discard the forward branch. Native mouse buttons and Alt+arrow use the workspace reducer. A modal editor preserves its draft when those inputs arrive.
+
+## M06a dispatch foundation · 2026-12-05
+
+The owner authorized M06a from the published M05 checkpoint and directed it to follow the documented mixed dispatch, carton opening and shortage rules. D01–D02, D03–D04, D06–D08 apply. Delivery branches share the customer UUID's ledger. D06 sell-through is limited to remaining sellable stock and requires confirmation. D03 records the known estimated loss on a zero-value dispatch on its business date.
+
+M06a stores physical deficits as shortage pairs in the stock projection. Confirmed deficits stay separate from physical cartons, unpacked pairs and damaged stock. Counts reconcile the deficit to actual stock. Subsequent production clears the deficit from new pairs before packing. Dispatch references use the approved `D` prefix. The service allows confirmed backdates after affected stock and account activity and defers reconciliation of earlier dates to M08. Opening dues remain effective, and application of advances stays with the M07 receipt and allocation work. [Dispatch database contract](DATABASE.md#m06a-dispatch-and-customer-obligations).

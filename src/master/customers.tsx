@@ -1,3 +1,4 @@
+import { CustomerDispatches } from '../dispatch/customer'
 import { AccountHistory } from '../opening/accounts'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
@@ -189,63 +190,88 @@ export function Customers({ onOpen }: { onOpen: (tab: TabId) => void }) {
   )
 }
 
-export function CustomerDetail({ record }: { record: Customer }) {
+export function CustomerDetail({
+  record,
+  onOpen,
+}: {
+  record: Customer
+  onOpen: (id: TabId) => void
+}) {
   const locations = useList('location')
   const [action, setAction] = useState<'edit' | 'archive'>()
+  const [showAccount, setShowAccount] = useState(false)
   const place = locationMap(locations.data ?? [])
   const collection = place.get(record.collectionLocationId)
 
   return (
     <>
       <Heading title={record.name}>
-        {record.archived ? (
-          <span className="rounded-md bg-accent px-3 py-1 text-sm">
-            Archived
-          </span>
-        ) : (
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setAction('archive')}>
-              Archive customer
-            </Button>
-            <Button variant="primary" onClick={() => setAction('edit')}>
-              Edit customer
-            </Button>
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setShowAccount((current) => !current)}
+          >
+            {showAccount ? 'View profile' : 'View account'}
+          </Button>
+          {record.archived ? (
+            <span className="rounded-md bg-accent px-3 py-1 text-sm">
+              Archived
+            </span>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => setAction('archive')}>
+                Archive customer
+              </Button>
+              <Button variant="primary" onClick={() => setAction('edit')}>
+                Edit customer
+              </Button>
+            </>
+          )}
+        </div>
       </Heading>
       <Load queries={[locations]}>
         {() => (
           <div className="space-y-6">
-            <Details
-              entries={[
-                ['PAN', record.pan],
-                ['Collection location', collection?.name],
-                [
-                  'Collection region',
-                  collection ? regions[collection.region] : null,
-                ],
-              ]}
-            />
-            <CustomerRecords
-              customer={record}
-              locations={locations.data ?? []}
-            />
-            <History
-              id={record.id}
-              describe={(row) =>
-                row.kind === 'customer'
-                  ? [
-                      ['Business name', row.name],
-                      ['PAN', row.pan],
-                      [
-                        'Collection location',
-                        place.get(row.collectionLocationId)?.name ??
-                          row.collectionLocationId,
-                      ],
-                    ]
-                  : []
-              }
-            />
+            {showAccount ? (
+              <CustomerDispatches
+                key={record.id}
+                customerId={record.id}
+                onOpen={onOpen}
+              />
+            ) : (
+              <>
+                <Details
+                  entries={[
+                    ['PAN', record.pan],
+                    ['Collection location', collection?.name],
+                    [
+                      'Collection region',
+                      collection ? regions[collection.region] : null,
+                    ],
+                  ]}
+                />
+                <CustomerRecords
+                  customer={record}
+                  locations={locations.data ?? []}
+                />
+                <History
+                  id={record.id}
+                  describe={(row) =>
+                    row.kind === 'customer'
+                      ? [
+                          ['Business name', row.name],
+                          ['PAN', row.pan],
+                          [
+                            'Collection location',
+                            place.get(row.collectionLocationId)?.name ??
+                              row.collectionLocationId,
+                          ],
+                        ]
+                      : []
+                  }
+                />
+              </>
+            )}
             <AccountHistory
               key={record.id}
               party={record}

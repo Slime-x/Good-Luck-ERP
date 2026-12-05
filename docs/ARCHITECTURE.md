@@ -1,6 +1,6 @@
 # ERP architecture and implementation plan
 
-M00 plan and implementation through M04, 3 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
+M00 plan and implementation through M06, 5 December 2026. The owner approved Tauri 2, React, TypeScript, Rust, SQLite, Vite, Tailwind CSS and shadcn-style components. This plan follows the [requirements](REQUIREMENTS.md), [roadmap](ROADMAP.md), [acceptance cases](TEST_CASES.md), and [owner-approved decisions](DECISIONS.md#owner-approval-and-corrections--2026-12-01). See [setup and preflight](M00_SETUP.md) for the CachyOS dependency checks.
 
 ## One desktop app and one database
 
@@ -43,9 +43,9 @@ The groups below describe ownership and relationships. Add tables and migrations
 
 ## Packing and stock rules
 
-The owner approved tracking packed and unpacked stock separately and removing shipped loose pairs from the production remainder. The opening and count rules apply to M04. The remaining operating details are proposed defaults for their respective milestones.
+The owner approved tracking packed and unpacked stock separately and removing shipped loose pairs from the production remainder. Opening and count rules apply from M04, production from M05, and mixed dispatch and confirmed finished-stock shortages from M06a. Return and cross-module correction rules remain for M08.
 
-| Event | Proposed deterministic handling |
+| Event | Physical stock handling |
 |---|---|
 | Opening stock and physical counts | Enter full cartons and unpacked pairs separately per article-colour, with damaged pairs separate. Require the physical split even when unpacked pairs could fill cartons. Record the counted quantities and the signed adjustment with a reason. Opening and physical counts create no additional carton consumption. |
 | Finished production | Cover any recorded shortage with incoming pairs first. Add remaining new pairs to that variant's unpacked stock. Form as many full cartons as fit the article's fixed capacity and consume that many units of its matching big-carton SKU. Keep the remainder available for later production or dispatch. Upper production changes neither stock nor cartons. If the carton SKU would go negative, show the proposed deduction and request confirmation before committing production. |
@@ -54,6 +54,10 @@ The owner approved tracking packed and unpacked stock separately and removing sh
 | Returns and historical corrections | For sellable returns, default to unpacked pairs and allow an explicit intact-carton count when physically received. A damaged return affects only damaged stock. A return records the physical quantities that came back. Clear an existing shortage through new production or an audited count reconciliation if the count resolves it. Returns add no carton consumption. When an edit, void, reversal or backdate affects prior stock, replay by business date and immutable sequence. Preview changed packing and carton material deltas, validate later dispatches, and commit the effects together. Reject a correction that would leave an unreconciled dispatch. |
 
 In the approved boxed example, producing 210 pairs yields 10 full cartons and 10 unpacked pairs. Dispatching those 10 leaves 10 full cartons and zero unpacked pairs. Production of 10 more carries 10 unpacked pairs forward without using a carton. Production of the next 10 reaches 11 full cartons and zero unpacked pairs. Across those postings, only 11 units of the boxed-carton SKU are used. [Packing acceptance cases](TEST_CASES.md#packing-stock-and-material-case-details).
+
+M06a attaches an immutable finished-stock movement to each posted dispatch and colour. The M04 stock timeline applies it directly and the M05 production replay validates it against the physical stock at that point. Production uses new pairs to clear the variant's accumulated shortage before adding to the unpacked remainder. Same-day operations follow immutable event sequence. Backdated dispatches that precede later effective movements for a selected colour or a later obligation for the customer require M08 reconciliation. Existing production and count corrections can replay when the dispatch movement remains valid with the saved approvals. [Dispatch database contract](DATABASE.md#m06a-dispatch-and-customer-obligations).
+
+The dispatch workspace uses the shared picker, dated draft protection and post confirmation. A one-time selling price applies to the selected customer and variant. An estimated cost override applies to the selected variant. Changing those selections clears the corresponding override, and the stock review identifies each variant by article and colour. History and stock views use the production workspace's period control for BS and AD. A posted dispatch opens by event UUID in the existing record tabs. **View account** switches the customer tab to a projection without internal estimates. Article history reads dispatch lines grouped by their actual colour and source. A successful post triggers the existing workspace data refresh across open tabs. [Typed IPC](DATABASE.md#typed-ipc).
 
 ## Tool versions
 

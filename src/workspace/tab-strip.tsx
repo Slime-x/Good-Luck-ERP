@@ -1,3 +1,4 @@
+import { useDispatchRecord } from '../dispatch/detail'
 import { X } from 'lucide-react'
 import { type KeyboardEvent, useLayoutEffect, useRef } from 'react'
 import { Button } from '../components/ui/button'
@@ -73,7 +74,13 @@ export function TabStrip({
         const module = isModuleId(id)
         const { label, icon: Icon } =
           modules[module ? id : recordTab(id).module]
-        const title = module ? label : <RecordTabLabel id={id} />
+        const title = module ? (
+          label
+        ) : recordTab(id).kind === 'dispatch' ? (
+          <DispatchTabLabel id={recordTab(id).recordId} />
+        ) : (
+          <RecordTabLabel id={id} />
+        )
         const selected = id === active
         return (
           <div
@@ -142,6 +149,15 @@ function RecordTabLabel({ id }: { id: RecordTab }) {
       {record.data?.kind === kind
         ? recordLabel(record.data)
         : kind.charAt(0).toUpperCase() + kind.slice(1)}
+    </span>
+  )
+}
+
+function DispatchTabLabel({ id }: { id: string }) {
+  const record = useDispatchRecord(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.source.posting.reference ?? 'Dispatch'}
     </span>
   )
 }

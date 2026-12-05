@@ -272,6 +272,7 @@ export function Picker({
   onSelect,
   required,
   disabled,
+  initialFocus,
 }: {
   label: string
   name: string
@@ -280,6 +281,7 @@ export function Picker({
   onSelect: (id: string) => void
   required?: boolean
   disabled?: boolean
+  initialFocus?: boolean
 }) {
   const id = useId()
   const [query, setQuery] = useState<string>()
@@ -317,6 +319,7 @@ export function Picker({
       <label htmlFor={id}>{label}</label>
       <Text
         id={id}
+        data-initial-focus={initialFocus || undefined}
         role="combobox"
         autoComplete="off"
         aria-expanded={open}

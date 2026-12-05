@@ -33,6 +33,7 @@
             "allow-master-data",
             "allow-opening-inventory",
             "allow-production",
+            "allow-dispatch",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "core:window:allow-destroy"

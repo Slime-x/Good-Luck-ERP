@@ -42,6 +42,13 @@ fn main() {
             commands::preview_production,
             commands::write_production,
             commands::production_history,
+            commands::preview_dispatch,
+            commands::write_dispatch,
+            commands::dispatch_record,
+            commands::dispatch_pricing,
+            commands::dispatch_history,
+            commands::customer_dispatches,
+            commands::article_dispatches,
         ])
         .setup(|app| {
             let database = app

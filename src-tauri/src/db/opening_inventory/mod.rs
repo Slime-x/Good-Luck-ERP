@@ -1,4 +1,4 @@
-mod accounts;
+pub(super) mod accounts;
 pub(super) mod stock;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -269,7 +269,7 @@ pub(super) fn uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Uuid>
     })
 }
 
-fn optional_uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Uuid>> {
+pub(super) fn optional_uuid_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Uuid>> {
     if row.get_ref(index)?.data_type() == rusqlite::types::Type::Null {
         return Ok(None);
     }

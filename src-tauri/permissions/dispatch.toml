@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-dispatch"
+description = "Preview, post and read local customer dispatches."
+commands.allow = ["preview_dispatch", "write_dispatch", "dispatch_record", "dispatch_pricing", "dispatch_history", "customer_dispatches", "article_dispatches"]

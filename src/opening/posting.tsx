@@ -33,8 +33,9 @@ export function exact(
 }
 
 export function npr(text: string) {
-  const [units, fraction = ''] = text.split('.')
-  return `NPR ${BigInt(units!).toLocaleString('en-IN')}.${fraction.padEnd(2, '0')}`
+  const negative = text.startsWith('-')
+  const [units, fraction = ''] = (negative ? text.slice(1) : text).split('.')
+  return `NPR ${negative ? '-' : ''}${BigInt(units!).toLocaleString('en-IN')}.${fraction.padEnd(2, '0')}`
 }
 
 export const nepalDate = () =>
@@ -159,11 +160,13 @@ export function PostingEditor({
 type PostingReview = {
   summary: ReactNode
   confirmation?: string
+  confirmationError?: string
   commit: (confirmed: boolean) => Promise<Posting>
 }
 
 export function DatedPostingEditor({
   title,
+  className,
   fields,
   initialDate,
   fixedDate,
@@ -172,6 +175,7 @@ export function DatedPostingEditor({
   onPosted,
 }: {
   title: string
+  className?: string
   fields: ReactNode
   initialDate?: string
   fixedDate?: boolean
@@ -200,6 +204,7 @@ export function DatedPostingEditor({
   return (
     <DraftDialog
       title={title}
+      className={className}
       fields={
         <>
           <BusinessDate initialDate={initialDate} fixed={fixedDate} />
@@ -255,7 +260,10 @@ export function DatedPostingEditor({
               'Confirm the backdated business date to post this entry.',
             )
           if (review.confirmation && !additional)
-            throw new Error('Confirm the stock shortage to post this entry.')
+            throw new Error(
+              review.confirmationError ??
+                'Confirm the stock shortage to post this entry.',
+            )
           const posted = await review.commit(additional)
           onDismiss()
           refresh()

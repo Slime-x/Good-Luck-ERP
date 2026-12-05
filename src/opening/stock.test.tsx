@@ -483,3 +483,43 @@ it('shows negative carton balances and keeps production out of opening correctio
     screen.getByRole('button', { name: 'Record physical count' }),
   ).toBeEnabled()
 })
+
+it('keeps dispatch shortages separate from the physical count and previews their clearance', async () => {
+  fixtures()
+  const user = userEvent.setup()
+  vi.mocked(openingInventory.stock).mockResolvedValue({
+    ...noStock,
+    stockRevision: '2',
+    sellablePairs: '-5',
+    quantity: {
+      kind: 'finished',
+      packedPairs: '0',
+      unpackedPairs: '0',
+      damagedPairs: '3',
+      shortagePairs: '5',
+    },
+  })
+  render(<StockWorkspace kind="finished" />)
+  await screen.findByRole('combobox', { name: 'Article' })
+  await choose(user, document.body, 'Article', '557')
+  await choose(user, document.body, 'Colour', 'white')
+  expect(await screen.findByText('Total physical pairs')).toBeVisible()
+  expect(
+    screen.getByText('Total physical pairs').nextElementSibling,
+  ).toHaveTextContent('3')
+  expect(
+    screen.getByText('Total sellable pairs').nextElementSibling,
+  ).toHaveTextContent('-5')
+  await user.click(
+    screen.getByRole('button', { name: 'Record physical count' }),
+  )
+  const dialog = within(screen.getByRole('dialog'))
+  await user.type(dialog.getByLabelText('Correction reason'), 'Paper count')
+  await user.click(dialog.getByRole('button', { name: 'Review entry' }))
+  const shortage = await dialog.findByRole('row', { name: /Shortage pairs/ })
+  expect(
+    within(shortage)
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent),
+  ).toEqual(['Shortage pairs', '5', '0', '-5'])
+})

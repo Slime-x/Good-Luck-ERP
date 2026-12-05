@@ -128,6 +128,7 @@ export function Editor({
 
 export function DraftDialog({
   title,
+  className,
   fields,
   review,
   onEdit,
@@ -136,6 +137,7 @@ export function DraftDialog({
   submitLabel,
 }: {
   title: string
+  className?: string
   fields: ReactNode
   review?: ReactNode
   onEdit?: () => void
@@ -245,7 +247,7 @@ export function DraftDialog({
   }
 
   return (
-    <Dialog title={title} onDismiss={dismiss}>
+    <Dialog title={title} className={className} onDismiss={dismiss}>
       <form
         hidden={!!confirm}
         className="p-5"

@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dispatch } from '../native/dispatch'
 import { master, type MasterRecord } from '../native/master'
 import { openingInventory } from '../native/opening-inventory'
 import { production } from '../native/production'
@@ -35,6 +36,16 @@ it('shows packed cartons on the card and opens audited article inventory in its 
     [article, colour].filter((item) => item.kind === kind),
   )
   vi.spyOn(master, 'get').mockResolvedValue(article)
+  vi.spyOn(dispatch, 'article').mockResolvedValue([
+    {
+      eventId: 'sale',
+      reference: 'D-83/0001',
+      dates: { ad: '2026-07-19', bs: '2083-04-03' },
+      customerId: 'shop',
+      customerName: 'Test shop',
+      colours: [{ colourId: colour.id, pairs: '10' }],
+    },
+  ])
   vi.spyOn(openingInventory, 'finishedBalances').mockResolvedValue([
     {
       colourId: colour.id,
@@ -116,5 +127,10 @@ it('shows packed cartons on the card and opens audited article inventory in its 
   ).toBeVisible()
   expect(history.getAllByRole('row')).toHaveLength(2)
   expect(history.getAllByText('White · 30 pairs')).toHaveLength(1)
-  expect(screen.getByText('No dispatch history to display.')).toBeVisible()
+  const sales = within(screen.getByRole('region', { name: 'Dispatch history' }))
+  expect(await sales.findByText('All dispatched · 10 pairs')).toBeVisible()
+  expect(sales.getByText('White · 10 pairs')).toBeVisible()
+  expect(sales.getByRole('button', { name: 'D-83/0001' })).toBeVisible()
+  expect(sales.getByRole('button', { name: 'Test shop' })).toBeVisible()
+  expect(history.queryByText('White · 10 pairs')).toBeNull()
 })

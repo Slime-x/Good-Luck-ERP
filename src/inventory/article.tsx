@@ -1,3 +1,9 @@
+import {
+  ArticleDispatchHistory,
+  dispatchedByColour,
+  useArticleDispatches,
+} from '../dispatch/article'
+import { type TabId } from '../workspace/record-tabs'
 import { useCallback, useState } from 'react'
 import { useList, useQuery, type RecordOf } from '../master/data'
 import { Heading, Load, Message, Page, Section, Table } from '../master/ui'
@@ -8,9 +14,13 @@ import { packingLabel, useFinishedBalances } from './catalogue'
 
 export function ArticleInventory({
   article,
+  onOpen,
 }: {
   article: RecordOf<'article'>
+  onOpen: (id: TabId) => void
 }) {
+  const dispatches = useArticleDispatches(article.id)
+  const sold = dispatchedByColour(dispatches.data ?? [])
   const colours = useList('colour', article.id)
   const stock = useFinishedBalances(colours.data ?? [])
   const [calendar, setCalendar] = useState<'bs' | 'ad'>('bs')
@@ -64,6 +74,8 @@ export function ArticleInventory({
                   'Unpacked sellable pairs',
                   'Total sellable pairs',
                   'Damaged pairs',
+                  'Shortage pairs',
+                  'Dispatched (pairs)',
                   'Recorded production (pairs)',
                 ]}
               >
@@ -74,6 +86,12 @@ export function ArticleInventory({
                     <td>{row.unpackedPairs}</td>
                     <td>{row.sellablePairs}</td>
                     <td>{row.damagedPairs}</td>
+                    <td>{row.shortagePairs ?? '0'}</td>
+                    <td>
+                      {dispatches.data
+                        ? (sold.get(row.colourId) ?? 0n).toString()
+                        : '—'}
+                    </td>
                     <td>
                       {report.data
                         ? (totals.get(row.colourId) ?? 0n).toString()
@@ -146,9 +164,11 @@ export function ArticleInventory({
           )}
         </Load>
       </Section>
-      <Section title="Dispatch history">
-        <Message>No dispatch history to display.</Message>
-      </Section>
+      <ArticleDispatchHistory
+        query={dispatches}
+        names={names}
+        onOpen={onOpen}
+      />
     </div>
   )
 }

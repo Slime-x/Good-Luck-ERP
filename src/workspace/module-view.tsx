@@ -1,3 +1,4 @@
+import { DispatchWorkspace } from '../dispatch/workspace'
 import { ProductionWorkspace } from '../production/ledger'
 import { InventoryCatalogue } from '../inventory/catalogue'
 import { OpeningAccounts } from '../opening/accounts'
@@ -40,6 +41,7 @@ export function ModuleView({
     data: <OpeningAccounts />,
     inventory: <InventoryCatalogue onOpen={onOpenModule} />,
     production: <ProductionWorkspace />,
+    dispatches: <DispatchWorkspace onOpen={onOpenModule} />,
   }
   if (Object.hasOwn(masterModules, active)) {
     return (
