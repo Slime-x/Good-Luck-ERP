@@ -138,9 +138,17 @@ export function Table({
   )
 }
 
-export function Details({ entries }: { entries: [string, ReactNode][] }) {
+export function Details({
+  entries,
+  className,
+}: {
+  entries: [string, ReactNode][]
+  className?: string
+}) {
   return (
-    <dl className={cn(panel, 'grid gap-4 p-4 text-sm sm:grid-cols-2')}>
+    <dl
+      className={cn(panel, 'grid gap-4 p-4 text-sm sm:grid-cols-2', className)}
+    >
       {entries.map(([label, value]) => (
         <div key={label} className="min-w-0 break-words">
           <dt className="text-muted-foreground">{label}</dt>

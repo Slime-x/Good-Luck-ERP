@@ -7,7 +7,7 @@ python3 scripts/check-obsidian.py
 npm run format:check
 npm run lint
 npm run typecheck
-npm test
+npm test -- "$@"
 npm run build
 cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings

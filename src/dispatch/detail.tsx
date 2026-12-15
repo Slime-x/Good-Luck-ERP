@@ -1,3 +1,4 @@
+import { PaymentLink } from '../payments/history'
 import { useCallback } from 'react'
 import { Button } from '../components/ui/button'
 import { useList, useQuery } from '../master/data'
@@ -112,6 +113,48 @@ export function DispatchDetail({
                 ))}
               </Table>
             </Section>
+            {record.totals.revenue !== '0.00' && (
+              <Section title="Receivable">
+                <Details
+                  entries={[
+                    ['Cash allocated', npr(record.account.allocatedCash)],
+                    ['Debt waived', npr(record.account.waived)],
+                    [
+                      'Estimated realised gross margin',
+                      npr(record.account.estimatedRealisedMargin),
+                    ],
+                    ['Current outstanding', npr(record.account.outstanding)],
+                  ]}
+                />
+                {record.account.advanceApplications.length > 0 && (
+                  <Table
+                    columns={[
+                      'Original receipt',
+                      'Receipt date (AD)',
+                      'Advance applied',
+                      'Estimated realised gross margin',
+                    ]}
+                  >
+                    {record.account.advanceApplications.map((application) => (
+                      <tr key={application.receiptId}>
+                        <td>
+                          <PaymentLink
+                            row={{
+                              eventId: application.receiptId,
+                              reference: application.receiptReference,
+                            }}
+                            onOpen={onOpen}
+                          />
+                        </td>
+                        <td>{application.receiptDate}</td>
+                        <td>{npr(application.cash)}</td>
+                        <td>{npr(application.realisedMargin)}</td>
+                      </tr>
+                    ))}
+                  </Table>
+                )}
+              </Section>
+            )}
             <Section title="Internal cost and margin">
               <Details
                 entries={[

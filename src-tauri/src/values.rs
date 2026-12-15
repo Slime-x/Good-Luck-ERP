@@ -8,6 +8,35 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Money(i64);
 
+/// Aggregate paisa across posted events. Individual amounts remain bounded by Money.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoneyTotal(i128);
+
+impl MoneyTotal {
+    pub const fn from_paisa(paisa: i128) -> Self {
+        Self(paisa)
+    }
+
+    pub const fn paisa(self) -> i128 {
+        self.0
+    }
+}
+
+impl fmt::Display for MoneyTotal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        format_exact(f, self.0, 2)
+    }
+}
+
+impl Serialize for MoneyTotal {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 /// Signed whole pairs. Stock quantities and stock movements can impose different sign rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pairs(i64);
@@ -170,12 +199,12 @@ fn parse_exact(value: &str, places: u32) -> Result<i64> {
     i64::try_from(signed).map_err(|_| Error::Overflow)
 }
 
-fn format_exact(f: &mut fmt::Formatter<'_>, value: i64, places: u32) -> fmt::Result {
+fn format_exact(f: &mut fmt::Formatter<'_>, value: i128, places: u32) -> fmt::Result {
     let magnitude = value.unsigned_abs();
     if value < 0 {
         f.write_str("-")?;
     }
-    let scale = 10_u64.pow(places);
+    let scale = 10_u128.pow(places);
     write!(f, "{}", magnitude / scale)?;
     if places > 0 {
         write!(f, ".{:0width$}", magnitude % scale, width = places as usize)?;
@@ -194,7 +223,7 @@ macro_rules! decimal_contract {
 
         impl fmt::Display for $kind {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                format_exact(f, self.0, $places)
+                format_exact(f, i128::from(self.0), $places)
             }
         }
 

@@ -1,10 +1,112 @@
 # Persistent project status
 
-Last updated 5 December 2026. **M00–M05 are published. M06 is technically verified and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+Last updated 15 December 2026. **M00–M06 are published. M07 is technically verified and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+
+## M07 · Owner approval and publication
+
+On 15 December 2026 the owner approved M07 for continued development and authorized publishing the verified checkpoint to GitHub `main` as `Complete M07 customer payments, advances and realised margin`. The review matched AC11–12 to the independent reconciliation for FIFO, manual allocation, advances, waivers, unknown costs and signed cumulative rounding. The automated and native evidence also covers request replay, stale reviews, rollback, migration and staged restore. [M07e verification](#m07e--independent-accounting-and-release-review) · [Reconciliation fixtures](TEST_CASES.md#m07e-independent-reconciliation-and-release-checks).
+
+The publication rerun of `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 97 Rust and 47 frontend tests, formatting, lint, type checking, Clippy and both builds. The first attempt exited 143 during release compilation after the tests passed. The release passed separately with `CARGO_BUILD_JOBS=1 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle`, then again in the full rerun.
+
+`GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07-publish-xvfb.IoZFzdJ8/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07e` exited 0 on CachyOS x86_64 Linux with WebKitGTK 2.54.4. The native GUI and IPC regressions passed through M07. All six independent cases matched in the live and snapshot images, including audit snapshots, fiscal references, SQLite integrity and foreign keys. `python3 scripts/check-doc-links.py` verified 125 links and anchors, and `git diff --check` passed.
+
+The checkpoint uses schema 8. Migration `0008_receipt_audit.sql` runs after schema 7 validation and a verified pre-migration backup. It records a baseline for existing receipts. New receipts seal their original amounts and ordered allocations in the posting transaction. Restore compares the audit baseline with the receipt and replays the allocation rules. Schema 7 backups have no pre-upgrade receipt-audit baseline. [Receipt audit and restore](DATABASE.md#m07e-receipt-audit-and-restore).
+
+Unsafe backdates and changes to openings after receipt activity require later reconciliation. The printable ledger and “To current” remain scheduled for M11. macOS, Windows and installer bundles remain untested. CAL-01 remains tracked for M14. Owner-operated acceptance remains deferred to M15. M08 requires separate authorization.
+
+## M07e · Independent accounting and release review
+
+The owner authorized M07e only from the verified, uncommitted M07a–M07d worktree on `main` at `7ba45c2`.
+
+1. Compare AC11–12 and D03–D04, D07–D08 against the documented receipt, dispatch, opening, scope and date rules. Independently reconcile fixtures A–F and stored running balances from synthetic SQLite records using exact rational arithmetic.
+2. Exercise AC01–03, AC06, AC09–12 and AC15, including request replay, rollback, date guards, fiscal references, actual restore and logical snapshot integrity. Apply scoped fixes in the existing Rust accounting services and desktop components and test each regression.
+3. Rebuild the Linux release and debug IPC executable, run the full automated and isolated M01–M07 native checks, and document exact results, limits and the proposed M07 checkpoint. Personal end-to-end acceptance remains scheduled for M15.
+
+### Findings and fixes
+
+- The opening projection treated a zero opening balance with known historical cost like a zero-total sale. The review reproduced an incorrect Rs. 27 loss. The projection now leaves zero openings neutral and still recognises the cost of an actual zero-total dispatch exactly once.
+- Schema 7 could accept an altered but internally plausible receipt or a manual allocation moved between equivalent obligations. The new schema 8 audit migration seals the original receipt and ordered allocations in the write transaction. Staged restore checks the original snapshot as well as the reconstructed amounts. The upgrade preserves existing receipts and request replay and captures a baseline after validating the preceding schema. The new baseline cannot prove earlier values in a schema 7 image.
+- A manual line could disappear from settlement review after moving the business date before its obligation. The editor now requires explicit removal or a date that keeps the entered allocations eligible. A frontend regression protects the other entered amounts when clearing those lines.
+
+The independent native IPC fixture reconciled all six synthetic cases in both the live schema 8 file and its verified snapshot. `GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07d-xvfb.jjaojUa1/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07e-oracle` exited 0. The oracle matched every allocation, including its funding revision, target and margin. It checked 13 unique payment references and the immutable receipt audits.
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 97 Rust and 47 frontend tests, formatting, lint, type checking, both builds, Clippy, the calendar and colour palette checks. The first pass stopped during type checking because the new test called a query on the keyboard input object. The rerun passed after correcting the test query. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` also passed for the native IPC executable. [Expected amounts and reproduction](TEST_CASES.md#m07e-independent-reconciliation-and-release-checks).
+
+### Final verification and handover
+
+- `GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07d-xvfb.jjaojUa1/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07e` exited 0 on CachyOS x86_64 Linux with WebKitGTK 2.54.3. It exercised M01–M07 native regressions, both Obsidian themes, mouse side-button and keyboard navigation, payment draft protection, manual allocation, waiver consent, an advance hold followed by automatic application, linked details and filtered ledger and restart. It repeated the independent reconciliation on both SQLite images.
+- The native ledger fixture reopened at revision 13 and reconciled Rs. 122,000 actual cash, Rs. 117,950 allocated, Rs. 4,050 available advance, Rs. 8,000 waived and Rs. 18,200 estimated realised gross margin. Its July 22 filter preserved Rs. 20,000 brought forward and displayed Rs. 12,000 in-period cash and Rs. 3,200 realised margin. SQLite integrity returned `ok` and the foreign-key query returned zero rows.
+- The Rust cases verified populated schema 6 and schema 7 upgrades, intact references after actual restore and restart, exact split and signed rounding, cross-branch allocation order, concurrent receipt replay, stale review and unsafe date rejection, and rollback of stock, allocations, receipt audit and counters. Tampered backup tests preserved the live profile.
+- `python3 scripts/check-doc-links.py`, script syntax checks, `git diff --check` and whitespace checks for all new source files passed. Migrations 0001–0006 match the published M06 checkpoint.
+
+M07 was verified against the published M06 checkpoint at `7ba45c2`. Migration 0007 implements accounting and migration 0008 adds the receipt audit. The main implementation paths are `src-tauri/src/db/accounting/`, `src-tauri/src/db/dispatch/`, `src/payments/`, `src/dispatch/` and the typed native contracts. Launch an isolated Linux profile with `bash scripts/launch-m02-isolated.sh`. All verification used synthetic profiles.
+
+Untested platforms are macOS, Windows and installer bundles. Unsafe backdates and changes to openings after receipt activity remain subject to M08 reconciliation. Owner-operated end-to-end acceptance remains scheduled for M15. CAL-01 remains tracked for M14.
+
+## M07b–M07d · Authorized sequence
+
+The owner authorized the three stages in order from the verified, uncommitted M07a foundation on `main` at `7ba45c2`. Schema 7 is the dependency.
+
+1. M07b verified. Add Payments entry, searchable history, read-only receipt details and dispatch advance review. Reuse the customer picker, dated posting editor, tab history and revision-bound Rust allocation. Verify AC02–05 and AC11.
+2. M07c verified. Use the same receipt form and M07a settlement service for explicit cash and waiver allocation. Verify AC03, AC05 and AC12 before proceeding.
+3. M07d verified. Project dated account activity in Rust from the existing sources. Connect the customer account, payments and dispatch details. Verify AC04–06, AC09 and AC11–12, brought-forward balances and restart, then stop for M07e authorization.
+
+### M07b verification
+
+The Payments module adds dated FIFO and manual receipt entry, searchable history, and read-only receipt tabs. The customer and dispatch views display available advance. Dispatch preview shows the amount applied and remaining and supports an explicit override. Changes are in `src/payments/`, the existing date editor and workspace, and the scoped Rust receipt option and history reads. Schema remains 7.
+
+- `npm run lint`, `npm run typecheck`, and `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000` passed with all 43 frontend tests. The first concurrent run reached the five-second shell test timeout. The rerun retained its assertions and allowed more execution time.
+- `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline`, and the corresponding locked offline debug build passed. All 91 Rust tests passed. `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed.
+- `GLF_M02_XVFB=/tmp/glf-m07-xvfb.AglyKmUG/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07b-only` exited 0 with synthetic profiles. The Linux fixture posted Rs. 5,000 FIFO and Rs. 10,000 manual with Rs. 5,000 excess credit, protected a draft, filtered history, opened the original receipt, and checked SQLite integrity and foreign keys. The early native fixture assertions were adjusted to use the amounts and reference buttons exposed by WebKitGTK accessibility.
+
+
+### M07c verification
+
+The shared Payments editor now records per-obligation cash and waivers for settlements, including waiver-only entries. Review shows the known waiver effect and unknown exposure and requires affirmative confirmation. Search and immutable receipt details identify settlement type and the waived amount separately. Schema remains 7. The primary changes are in `src/payments/` and the Rust receipt preview.
+
+- `npm run lint`, `npm run typecheck`, and `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000` passed with all 44 frontend tests. The new case exercises an unknown-cost pure waiver, the consent gate and the exact write payload.
+- `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline`, the locked offline debug build, and `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed. All 91 Rust tests passed, including partial, full and unknown-cost waivers, cumulative rounding and below-cost cases.
+- `GLF_M02_XVFB=/tmp/glf-m07-xvfb.AglyKmUG/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07c-only` exited 0. The Linux fixture rejected an unconfirmed waiver at revision 10, then posted Rs. 7,000 actual cash and Rs. 3,000 waived against Rs. 10,000 remaining. It verified the Rs. 2,400 known waiver effect, Rs. 1,000 negative event margin, immutable settlement tab and SQLite integrity.
+
+
+### M07d verification
+
+The Customer account now shows lifetime and selected-period totals, a combined chronological ledger, and separate dispatch and payment histories. The ledger opens the original opening, dispatch or payment record. Dispatch detail links applied advances to the original receipt and shows the remaining obligation and realised estimate separately from its sales estimate. The projection runs in Rust under the existing schema 7. Implementation is in `src-tauri/src/db/accounting/activity.rs`, `src/dispatch/customer.tsx`, the dispatch detail and the scoped native contracts. Payment history includes the waived amount in its own column.
+
+- `npm run format:check`, `npm run lint`, `npm run typecheck`, `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000` and the isolated follow-up `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000 src/dispatch/customer.test.tsx` passed. The final full suite passed all 46 tests, including shared BS/AD period presets, the original opening record link and the dispatch advance override visibility.
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline`, the locked offline debug build and `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed. The suite passed all 92 Rust tests. The dated fixture uses fixed paisa expectations for brought-forward debt and advance, same-day ordering, unknown-cost opening allocations, zero-value loss and the original funding date.
+- `GLF_M02_XVFB=/tmp/glf-m07d-xvfb.jjaojUa1/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07d-only` exited 0. The Linux release refreshed the account after settlement, receipt and a dispatch that applied an advance. The July 22 filter showed Rs. 20,000 brought-forward advance, Rs. 12,000 actual cash and Rs. 3,200 estimated realised gross margin. The dispatch and payment views linked to the original records and the release reopened the dispatch after restart. SQLite confirmed Rs. 122,000 lifetime cash, Rs. 4,050 unused advance, Rs. 8,000 waived and Rs. 18,200 estimated realised gross margin, with integrity and foreign-key checks passing. Earlier fixture attempts reached the expected totals and were corrected to focus the adjacent view control and wait for restart activation.
+
+The initial M06 multiline desktop rerun missed a quantity field after the advance control increased the form height. The dispatch editor now shows that control when the selected customer has available credit. The rebuilt release passed the full M07d, M07b and M07c focused native reruns using `GLF_M02_XVFB=/tmp/glf-m07d-xvfb.jjaojUa1/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07d-only` and the corresponding `--m07b-only` and `--m07c-only` modes. The M06 regression also passed all its assertions with `GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07d-xvfb.jjaojUa1/usr/bin/Xvfb bash scripts/check-m02-native.sh --m06e-only`. Earlier Xvfb attempts timed out waiting for WebKit accessibility after the negotiated price was saved. The final retry allowed more time for the same assertions and verified the compact dark-mode shortage workflow.
+
+`python3 scripts/check-bs-calendar.py`, `python3 scripts/check-obsidian.py`, `python3 scripts/check-doc-links.py`, shell and JavaScript syntax, `git diff --check`, and new-file whitespace checks passed. All profiles were synthetic and isolated. macOS, Windows and installer bundles remain untested. Launch a separate Linux profile with `bash scripts/launch-m02-isolated.sh`. Changes remain uncommitted on `main` at `7ba45c2`. [Reproduce the checks](TEST_CASES.md#m07bm07d-workspace-and-ledger-checks).
+
+## M07a · Customer accounting foundation
+
+The owner authorized M07a only. The clean starting checkout matched GitHub `main` and `origin/main` at `7ba45c2`.
+
+1. Add migration 0007 and a Rust accounting service under `src-tauri/src/db/`. Reuse opening accounts and dispatch obligations, fiscal references, the write transaction, request replay and D03 rounding. Keep cash, allocations, waivers, outstanding, available advances and estimated margins independently reconcilable. Verify AC02–03, AC06, AC11–12 and AC15.
+2. Integrate advance application and account projection with M06 dispatch preview and posting. Preserve branch sharing, stock movements and zero-value losses. Add the typed local IPC contract without beginning payment screens. Verify AC04 and AC09–12.
+3. Run synthetic service, migration, rollback, snapshot, actual restore, Linux IPC and regression checks. Update the schema, architecture and handover. Stop for M07b–M07d authorization.
+
+Migration `0007_customer_accounting.sql` keeps the M04 opening and M06 dispatch obligation sources. It adds immutable receipt and allocation history with fiscal `P` references, FIFO and manual allocation, advances, settlement and waiver support, and exact D03 realised margin with a separate unknown-cost breakdown. The dispatch service previews and applies eligible advances in its existing stock and receivable transaction. A manual override can hold the advance or apply an explicit amount. The receipt write binds the review to the data revision and preserves its result on request replay. [Schema and IPC](DATABASE.md#m07a-customer-accounting).
+
+Implementation and fixtures are in `src-tauri/src/db/accounting/`, `src-tauri/src/db/dispatch/`, `src-tauri/src/db/opening_inventory/accounts.rs`, `src-tauri/tests/m07_accounting.rs`, `src-tauri/src/db/tests.rs`, `src/native/accounting.ts` and `scripts/fixtures/m07a-ipc.js`. The main-window permission exposes the typed service commands. The changes are uncommitted on `main` at `7ba45c2`.
+
+### M07a verification
+
+- `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh` exited 0. The final run passed 42 frontend tests, 91 Rust tests, formatting, lint, type checking, Vite, rustfmt, Clippy, calendar and palette checks, and built the native Linux release without bundling.
+- The final Rust rerun used `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline`. Both exited 0 and all 91 Rust tests passed, including 12 accounting service cases and the legacy migration and restore fixture. The fixtures cover AC01–04, AC06, AC09–12 and AC15, including late rollback for receipts and dispatches with credit, request replay, stale reviews, actual restore, unknown costs and fiscal counters.
+- `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` and the focused native `GLF_M02_XVFB=/tmp/glf-m07-xvfb.AglyKmUG/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07a-only` exited 0. The fixture reconciled Rs. 125,000 sales, Rs. 110,000 actual cash, Rs. 5,000 waived, Rs. 10,000 outstanding and Rs. 19,000 estimated realised gross margin. The Rs. 20,000 receipt dated 21 July 2026 funded an allocation to the 22 July dispatch. SQLite reported `integrity_check=ok` and an empty foreign-key check. The initial sandboxed run could not bind the Xvfb Unix socket. The native rerun used an isolated Xvfb display and synthetic profiles with socket access.
+- The full native `GLF_M02_XVFB=/tmp/glf-m07-xvfb.AglyKmUG/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07a` run exited 0 on CachyOS x86_64 with WebKitGTK 2.54.3. It covered M01–M06 release workflows and M07a accounting IPC, including themes, keyboard and mouse side-button navigation, draft protection, restart, stock and account refresh, and SQLite checks. After making an omitted receipt allocation mode default to FIFO, the final rebuild and focused IPC rerun exited 0. It exercised omitted modes through Tauri and reopened the same accounting profile with the release binary at revision 10. SQLite integrity and foreign-key checks passed after reopening.
+
+`python3 scripts/check-doc-links.py`, `bash -n scripts/check-m02-native.sh`, `node --check scripts/fixtures/m07a-ipc.js`, `git diff --check` and whitespace checks for the eight new files passed. The first TypeScript run exposed missing fields in the existing dispatch test fixture. The fixture now uses the extended typed contract and passes. Migrations 0001–0006 match the published checkpoint and the staging area is empty. Launch a separate Linux profile with `bash scripts/launch-m02-isolated.sh`.
+
+M04 remains due-only for opening balances. Operational advances come from unapplied customer receipts. Confirmed backdates that preserve the established allocation history are supported. Changing a customer opening after receipt or waiver activity and backdates requiring reallocation are deferred to M08. The M07b payment workspace is the next smallest task after this checkpoint. macOS, Windows and installer bundles remain untested. [Reproduce the checks](TEST_CASES.md#m07a-customer-accounting-service-and-ipc-checks).
 
 ## M06 · Owner approval
 
-On 5 December 2026 the owner approved M06 for continued development and authorized publication to GitHub `main` as `Complete M06 dispatch and receivables integration`. The publication review confirmed the M06 acceptance evidence below, including the three financial reconciliations, the 10, 0, 0, 1 carton sequence, migration, rollback and restore, and isolated Linux release and IPC verification. Personal end-to-end acceptance remains deferred to M15. M07 awaits separate authorization.
+On 5 December 2026 the owner approved M06 for continued development and authorized publication to GitHub `main` as `Complete M06 dispatch and receivables integration`. The publication review confirmed the M06 acceptance evidence below, including the three financial reconciliations, the 10, 0, 0, 1 carton sequence, migration, rollback and restore, and isolated Linux release and IPC verification. Personal end-to-end acceptance remains deferred to M15. The owner subsequently authorized M07a only.
 
 ## M06e · Comprehensive review
 
@@ -535,7 +637,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M06 is technically verified and approved for continued development. The next implementation milestone is M07 after separate owner authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
+The owner approved the verified M07 checkpoint for continued development and publication on GitHub `main`. M08 awaits separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

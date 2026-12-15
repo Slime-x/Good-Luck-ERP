@@ -8,16 +8,8 @@ import {
   useDraftChange,
   value,
 } from '../master/editor'
-import {
-  Details,
-  Field,
-  Load,
-  Message,
-  Picker,
-  Select,
-  Table,
-  Text,
-} from '../master/ui'
+import { Details, Field, Load, Picker, Select, Table, Text } from '../master/ui'
+import { accounting } from '../native/accounting'
 import {
   dispatch,
   type DispatchLine,
@@ -232,11 +224,17 @@ function DispatchReview({
           ['Resulting outstanding', npr(preview.resultingOutstanding)],
         ]}
       />
-      {preview.account.openingAdvance !== '0.00' && (
-        <Message>
-          Opening advance {npr(preview.account.openingAdvance)}. Advance
-          allocation is scheduled for M07.
-        </Message>
+      {preview.account.availableAdvance !== '0.00' && (
+        <Details
+          entries={[
+            [
+              'Available advance before dispatch',
+              npr(preview.account.availableAdvance),
+            ],
+            ['Advance applied', npr(preview.appliedAdvance)],
+            ['Remaining advance', npr(preview.remainingAdvance)],
+          ]}
+        />
       )}
       <Table
         columns={[
@@ -383,6 +381,15 @@ export function DispatchEditor({
   onPosted: (posting: Posting) => void
 }) {
   const [customerId, setCustomer] = useState('')
+  const advance = useQuery(
+    useCallback(
+      async () =>
+        customerId
+          ? (await accounting.customer(customerId)).availableAdvance
+          : null,
+      [customerId],
+    ),
+  )
   const branches = useList('branch', customerId || undefined, false)
   const activeBranches: Branch[] =
     customerId && branches.data
@@ -431,6 +438,16 @@ export function DispatchEditor({
               </Load>
             )}
           </div>
+          {advance.data && advance.data !== '0.00' && (
+            <Field label="Advance to apply (NPR, optional)">
+              <Text
+                name="advanceOverride"
+                pattern={money}
+                inputMode="decimal"
+                placeholder="Automatic. Enter 0 to keep the advance."
+              />
+            </Field>
+          )}
           <Lines
             rows={rows}
             add={() => {
@@ -474,7 +491,18 @@ export function DispatchEditor({
             ),
           }
         })
-        const draft = { businessDate, customerId, branchId, lines }
+        const advanceOverride = override(
+          form,
+          'advanceOverride',
+          'advance amount',
+        )
+        const draft = {
+          businessDate,
+          customerId,
+          branchId,
+          lines,
+          ...(advanceOverride !== null && { advanceOverride }),
+        }
         const preview = await dispatch.preview(draft)
         const archived = preview.stock.some((row) => row.archived)
         const shortage = preview.stock.some(

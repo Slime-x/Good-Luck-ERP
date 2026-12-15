@@ -27,6 +27,10 @@ pub(super) fn save(
     amount: Money,
     cost: Option<Money>,
 ) -> Result<()> {
+    let schema = crate::db::migration::version(db)?;
+    if party_kind == "customer" && schema >= 7 {
+        crate::db::accounting::guard_opening(db, party)?;
+    }
     let original = opening_revision(read_original(db,
         "SELECT o.revision, a.event_id FROM opening_accounts AS o JOIN audit_log AS a USING (revision)
          WHERE o.party_id = ?1 AND o.original_revision IS NULL", party)?, correction)?;
@@ -63,8 +67,12 @@ pub(super) fn save(
             location.map(|id| id.to_string()),
         ],
     )?;
-    if party_kind == "customer" && crate::db::migration::version(db)? >= 6 {
-        crate::db::dispatch::account(db, party, None)?;
+    if party_kind == "customer" {
+        if schema >= 7 {
+            crate::db::accounting::dispatch_account(db, party, None)?;
+        } else if schema == 6 {
+            crate::db::dispatch::legacy_account(db, party)?;
+        }
     }
     Ok(())
 }

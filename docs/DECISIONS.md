@@ -152,3 +152,22 @@ The owner approved M03 functionality and asked for browser-style workspace histo
 The owner authorized M06a from the published M05 checkpoint and directed it to follow the documented mixed dispatch, carton opening and shortage rules. D01–D02, D03–D04, D06–D08 apply. Delivery branches share the customer UUID's ledger. D06 sell-through is limited to remaining sellable stock and requires confirmation. D03 records the known estimated loss on a zero-value dispatch on its business date.
 
 M06a stores physical deficits as shortage pairs in the stock projection. Confirmed deficits stay separate from physical cartons, unpacked pairs and damaged stock. Counts reconcile the deficit to actual stock. Subsequent production clears the deficit from new pairs before packing. Dispatch references use the approved `D` prefix. The service allows confirmed backdates after affected stock and account activity and defers reconciliation of earlier dates to M08. Opening dues remain effective, and application of advances stays with the M07 receipt and allocation work. [Dispatch database contract](DATABASE.md#m06a-dispatch-and-customer-obligations).
+
+## M07a customer accounting foundation · 2026-12-05
+
+The owner authorized M07a from published M06. D03–D04, D07–D08 and AC11–12 govern the services. Receipt and settlement events use fiscal prefix `P`. Cash stays on the original receipt date. Advance application and waivers use their allocation and settlement dates respectively. Settlement requires explicit allocation and waiver confirmation. A dispatch override can hold all available advance or apply a specified amount. Existing customer identities remain valid for settling their accounts after archive. M04's due-only opening workflow remains in effect.
+
+Confirmed receipt backdates can clear debt eligible on the receipt date when later financial effects remain valid. Backdates that require advance or receipt reallocation and changes to customer openings after receipt or waiver activity require M08 reconciliation. Owner-operated acceptance remains deferred to M15. M07b–M07d require separate authorization at High reasoning. M07e requires authorization at Very High reasoning. [Technical contract](DATABASE.md#m07a-customer-accounting).
+
+
+## M07b–M07d authorized continuation
+
+The owner authorized M07b, M07c and M07d in sequence and deferred the independent M07e review until separate authorization. Payment and waiver entry use the approved M07a accounting rules. Selected account periods use inclusive business dates with balances brought forward from earlier events. Dispatch margin stays separate from realised margin. The printable ledger and “To current” workflow remain scheduled for M11. [Milestone handover](STATUS.md#m07bm07d--authorized-sequence).
+
+## M07e accounting review · 2026-12-08
+
+The owner authorized M07e on the verified M07a–M07d worktree. D03 still recognises a known cost loss on a zero-total dispatch. A zero opening balance carries no realised margin. Changing a payment date keeps previously entered manual allocations in the draft until the operator explicitly clears rows that became ineligible. Schema 8 seals the original receipt input and allocations for backup verification. Personal end-to-end acceptance remains scheduled for M15. [Review evidence](STATUS.md#m07e--independent-accounting-and-release-review).
+
+## M07 owner approval · 2026-12-15
+
+On 15 December 2026 the owner approved M07 for continued development and authorized publication of the verified checkpoint to GitHub `main`. Owner-operated acceptance remains deferred to M15. M08 requires separate authorization. [Publication handover](STATUS.md#m07--owner-approval-and-publication).

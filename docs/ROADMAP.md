@@ -11,7 +11,7 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 | M04 | Opening migration and inventory movement foundation, customer/supplier opening accounts, split packed/unpacked finished stock, material opening stock, stock corrections and damaged bucket. Preview and reconcile inputs. | AC06; opening counts separate from production/sales, no carton consumption, unknown costs explicit; repeat import safe. |
 | M05 | Finished and upper production, daily rows with expandable lines, full-carton consumption from the matching SKU and unpacked carryover, material shortage confirmation, editing/voiding, stock views and detail tabs. | AC07–08 and the automatic carton shortage case from AC16. Atomic production, stock and carton movements. Upper production has no finished stock impact. Prepare paid edit policy. |
 | M06 | Dispatch entry with multi-lines, defaults/override, credit, negative stock confirmation, transactional postings and history. Integrate the existing receivable and packing stock services, including mixed dispatch and removal of shipped unpacked pairs. | AC09–10 and the full D02 sequence in AC07. Preserve historical snapshots. Prevent duplicate dispatch and new carton consumption from dispatch. |
-| M07 | Receipts, FIFO/manual allocations, advance application (including dispatch integration), combined ledger, settlement/waiver, realised margin and opening balance handling. Split into receipt/allocation then settlements/reports if needed. | AC11–12; financial invariants, exact rounding, unknown cost, no double cash. |
+| M07 | Receipts, FIFO/manual allocations, advance application (including dispatch integration), combined ledger, settlement/waiver, realised margin and opening balance handling. Follow the M07 stage gates below. | AC11–12; financial invariants, exact rounding, unknown cost, no double cash. |
 | M08 | Returns and corrections: sellable/damaged, linked original costs/prices, paid/unpaid scenarios, refund/advance, edits/voids/reversals and backdating across production/dispatch/payments. Replay packing, stock and ledgers together. Resolve exceptional return rules before implementing the affected cases. | AC13; approved ordinary return and exception rules where applicable, allocation and carton replay, full cross-module regression. |
 | M09 | Department wages (manual cash and explicit settlement coverage), upper/shoe unpaid filters, packing monthly payments. | AC14; no wage rates calculated or double deduction. |
 | M10 | Material purchases, supplier payables, partial payments and advances, manual consumption, explicit material-shortage confirmation, independent low-stock alerts, and opening data linkage. Confirm advance allocation details and defer complex supplier returns and unsupported adjustments. | AC16; purchase modes, decimal quantities, unknown costs in total-only mode, and consistent payable, advance and actual cash amounts. |
@@ -46,6 +46,12 @@ M01 is the first implementation milestone and requires separate owner authorizat
 - M06a covers schema 6, dispatch posting, stock and obligation services, typed IPC and foundation verification. Stop for owner review after verification.
 - With renewed authorization and High reasoning, verify M06b dispatch entry, M06c customer pricing and sales history, and M06d inventory and account integration in order. Record each checkpoint in status and stop after M06d.
 - With renewed authorization and Very High reasoning, conduct M06e review and verification. Publication and M07 require separate approval. Owner-operated acceptance remains scheduled for M15.
+
+## M07 stage gates
+
+- M07a covers schema 7, Rust customer accounting, advance application in dispatch, typed IPC and foundation verification. Stop after the verified checkpoint.
+- With renewed authorization and High reasoning, verify M07b payments and advances, M07c settlements and waivers, and M07d customer ledgers and realised margin in order. Update status after each stage and stop after M07d.
+- With renewed authorization and Very High reasoning, perform M07e independent-style financial review and comprehensive verification. Publication and M08 require separate approval. Owner-operated acceptance remains scheduled for M15.
 
 ## CAL-01 · Production calendar readiness
 

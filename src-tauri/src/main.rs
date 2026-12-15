@@ -49,6 +49,13 @@ fn main() {
             commands::dispatch_history,
             commands::customer_dispatches,
             commands::article_dispatches,
+            commands::preview_customer_receipt,
+            commands::write_customer_receipt,
+            commands::customer_receipt,
+            commands::customer_account,
+            commands::customer_ledger,
+            commands::customer_receipt_options,
+            commands::customer_receipt_history,
         ])
         .setup(|app| {
             let database = app

@@ -8,6 +8,7 @@ export type DispatchDraft = {
   businessDate: string
   customerId: string
   branchId?: string | null
+  advanceOverride?: string | null
   lines: DispatchLine[]
 }
 
@@ -84,12 +85,30 @@ export type DispatchPreview = DispatchDetails & {
   stock: DispatchStockImpact[]
   account: DispatchAccount
   resultingOutstanding: string
+  appliedAdvance: string
+  remainingAdvance: string
+  advanceApplications: AdvanceApplication[]
+}
+
+type AdvanceApplication = {
+  receiptId: string
+  receiptReference: string
+  receiptDate: string
+  cash: string
+  realisedMargin: string
 }
 
 export type DispatchRecord = DispatchDetails & {
   source: Source
   archivedStockConfirmed: boolean
   shortageConfirmed: boolean
+  account: {
+    allocatedCash: string
+    waived: string
+    outstanding: string
+    estimatedRealisedMargin: string
+    advanceApplications: AdvanceApplication[]
+  }
 }
 
 export const dispatch = {
@@ -139,6 +158,9 @@ export type DispatchHistoryRow = DispatchSale & {
 type DispatchAccount = {
   openingDue: string
   openingAdvance: string
+  availableAdvance: string
+  openingOutstanding: string
+  dispatchOutstanding: string
   dispatchDue: string
   outstanding: string
 }

@@ -5,6 +5,11 @@ use good_luck_footwear_erp::{
     calendar::{BusinessDate, Calendar, CalendarDates, supported_dates},
     db::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
+        accounting::{
+            CustomerAccount, CustomerLedger, CustomerLedgerQuery, ReceiptDraft,
+            ReceiptHistoryQuery, ReceiptHistoryRow, ReceiptOptions, ReceiptPreview, ReceiptRecord,
+            ReceiptWrite,
+        },
         dispatch::{
             ArticleDispatch, CustomerDispatchView, DispatchDraft, DispatchHistoryRow,
             DispatchPreview, DispatchPricing, DispatchPricingQuery, DispatchRange, DispatchRecord,
@@ -318,4 +323,63 @@ pub async fn article_dispatches(
     article_id: Uuid,
 ) -> CommandResult<Vec<ArticleDispatch>> {
     Ok(storage.database()?.article_dispatches(article_id)?)
+}
+
+#[tauri::command]
+pub async fn preview_customer_receipt(
+    storage: State<'_, Storage>,
+    input: ReceiptDraft,
+) -> CommandResult<ReceiptPreview> {
+    Ok(storage.database()?.preview_customer_receipt(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_customer_receipt(
+    storage: State<'_, Storage>,
+    input: ReceiptWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_customer_receipt(&input)?)
+}
+
+#[tauri::command]
+pub async fn customer_receipt(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<ReceiptRecord> {
+    Ok(storage.database()?.customer_receipt(event_id)?)
+}
+
+#[tauri::command]
+pub async fn customer_account(
+    storage: State<'_, Storage>,
+    customer_id: Uuid,
+) -> CommandResult<CustomerAccount> {
+    Ok(storage.database()?.customer_account(customer_id)?)
+}
+
+#[tauri::command]
+pub async fn customer_receipt_options(
+    storage: State<'_, Storage>,
+    customer_id: Uuid,
+    business_date: String,
+) -> CommandResult<ReceiptOptions> {
+    Ok(storage
+        .database()?
+        .receipt_options(customer_id, &business_date)?)
+}
+
+#[tauri::command]
+pub async fn customer_receipt_history(
+    storage: State<'_, Storage>,
+    input: ReceiptHistoryQuery,
+) -> CommandResult<Vec<ReceiptHistoryRow>> {
+    Ok(storage.database()?.customer_receipt_history(input)?)
+}
+
+#[tauri::command]
+pub async fn customer_ledger(
+    storage: State<'_, Storage>,
+    input: CustomerLedgerQuery,
+) -> CommandResult<CustomerLedger> {
+    Ok(storage.database()?.customer_ledger(input)?)
 }

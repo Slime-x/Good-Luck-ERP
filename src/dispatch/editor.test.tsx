@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { database } from '../native/database'
+import { accounting } from '../native/accounting'
 import { dispatch, type DispatchPreview } from '../native/dispatch'
 import { master, type MasterRecord } from '../native/master'
 import { openingInventory } from '../native/opening-inventory'
@@ -116,10 +117,16 @@ it('keeps the multiline draft through a shortage review and posts its confirmed 
     account: {
       openingDue: '20.00',
       openingAdvance: '0.00',
+      availableAdvance: '0.00',
+      openingOutstanding: '20.00',
+      dispatchOutstanding: '0.00',
       dispatchDue: '0.00',
       outstanding: '20.00',
     },
     resultingOutstanding: '300.00',
+    appliedAdvance: '0.00',
+    remainingAdvance: '0.00',
+    advanceApplications: [],
   }
   const prepare = vi.spyOn(dispatch, 'preview').mockResolvedValue(preview)
   const write = vi.spyOn(dispatch, 'write').mockResolvedValue({
@@ -207,4 +214,68 @@ it('keeps the multiline draft through a shortage review and posts its confirmed 
   )
   expect(posted).toHaveBeenCalledOnce()
   expect(prepare).toHaveBeenCalledTimes(2)
+})
+
+it('shows the dispatch advance override for a customer with available credit', async () => {
+  vi.spyOn(database, 'convertDate').mockResolvedValue({
+    ad: '2026-07-22',
+    bs: '2083-04-06',
+  })
+  vi.spyOn(master, 'list').mockResolvedValue([])
+  const account = vi
+    .spyOn(accounting, 'customer')
+    .mockImplementation(async (id) => ({
+      openingDue: '0.00',
+      openingOutstanding: '0.00',
+      dispatchOutstanding: '0.00',
+      outstanding: '0.00',
+      availableAdvance: id === 'advance' ? '50.00' : '0.00',
+      actualCash: '0.00',
+      allocatedCash: '0.00',
+      waived: '0.00',
+      dispatchRevenue: '0.00',
+      dispatchEstimatedCost: '0.00',
+      dispatchEstimatedGrossMargin: '0.00',
+      realisedMargin: {
+        known: '0.00',
+        unknownCash: '0.00',
+        unknownWaiver: '0.00',
+      },
+      obligations: [],
+    }))
+  const buyer = {
+    kind: 'customer',
+    id: 'plain',
+    revision: '1',
+    archived: false,
+    name: 'Ordinary shop',
+    pan: '000000008',
+    collectionLocationId: 'place',
+  } as const
+  render(
+    <DispatchEditor
+      customers={[
+        buyer,
+        { ...buyer, id: 'advance', name: 'Advance shop', pan: '000000009' },
+      ]}
+      articles={[]}
+      colours={[]}
+      onDismiss={vi.fn()}
+      onPosted={vi.fn()}
+    />,
+  )
+  const user = userEvent.setup()
+  const picker = screen.getByRole('combobox', { name: 'Dispatch customer' })
+  await user.type(picker, 'ordinary{Enter}')
+  expect(account).toHaveBeenLastCalledWith('plain')
+  expect(
+    screen.queryByRole('textbox', { name: 'Advance to apply (NPR, optional)' }),
+  ).not.toBeInTheDocument()
+  await user.click(picker)
+  await user.type(picker, 'advance{Enter}')
+  expect(
+    await screen.findByRole('textbox', {
+      name: 'Advance to apply (NPR, optional)',
+    }),
+  ).toBeVisible()
 })

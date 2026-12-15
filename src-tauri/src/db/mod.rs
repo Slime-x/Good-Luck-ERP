@@ -1,3 +1,4 @@
+pub mod accounting;
 pub mod dispatch;
 pub mod master;
 mod migration;

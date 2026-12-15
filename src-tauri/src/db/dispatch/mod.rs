@@ -8,9 +8,10 @@ use uuid::Uuid;
 
 use super::{
     Database, EventAction, EventRequest, ReferencePrefix, WriteReceipt,
+    accounting::{self, AdvanceApplication, DispatchAdvances, Obligation, ObligationKind},
     master::Packing,
     opening_inventory::{
-        Posting, accounts,
+        Posting,
         stock::{InventoryTarget, StockItem, dispatch as stock},
     },
     parse_revision,
@@ -18,7 +19,7 @@ use super::{
 use crate::{
     Error, Result,
     calendar::{BusinessDate, CalendarDates},
-    values::{Money, Pairs, cumulative_estimated_margin},
+    values::{Money, MoneyTotal, Pairs, cumulative_estimated_margin},
 };
 
 pub use history::{
@@ -35,6 +36,8 @@ pub struct DispatchDraft {
     pub business_date: String,
     pub customer_id: Uuid,
     pub branch_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_override: Option<Money>,
     pub lines: Vec<DispatchLine>,
 }
 
@@ -92,6 +95,9 @@ pub struct DispatchPreview {
     pub stock: Vec<DispatchStockImpact>,
     pub account: CustomerDispatchAccount,
     pub resulting_outstanding: Money,
+    pub applied_advance: Money,
+    pub remaining_advance: Money,
+    pub advance_applications: Vec<AdvanceApplication>,
 }
 
 #[derive(Debug, Serialize)]
@@ -147,7 +153,10 @@ impl DispatchTotals {
 pub struct CustomerDispatchAccount {
     pub opening_due: Money,
     pub opening_advance: Money,
-    pub dispatch_due: Money,
+    pub available_advance: Money,
+    pub opening_outstanding: Money,
+    pub dispatch_outstanding: Money,
+    pub dispatch_due: MoneyTotal,
     pub outstanding: Money,
 }
 
@@ -181,7 +190,23 @@ impl Database {
     pub fn preview_dispatch(&self, draft: &DispatchDraft) -> Result<DispatchPreview> {
         let request = draft.request(Uuid::nil(), true, ())?;
         self.preview_event(&request, |tx, receipt| {
-            let (mut preview, plans) = prepare(tx, receipt, request.business_date, draft)?;
+            let (mut preview, plans, mut advances) =
+                prepare(tx, receipt, request.business_date, draft)?;
+            let archived = plans.iter().any(|plan| plan.impact.archived);
+            let shortage = plans
+                .iter()
+                .any(|plan| plan.impact.requires_shortage_confirmation);
+            save(
+                tx,
+                receipt.revision,
+                &preview,
+                &plans,
+                archived,
+                shortage,
+                draft.advance_override,
+            )?;
+            advances.save(tx, receipt.revision, draft.customer_id)?;
+            preview.advance_applications = std::mem::take(&mut advances.applications);
             preview.stock = plans.into_iter().map(|plan| plan.impact).collect();
             Ok(preview)
         })
@@ -196,7 +221,8 @@ impl Database {
             if receipt.revision - 1 != expected {
                 return Err(Error::StaleRevision);
             }
-            let (preview, plans) = prepare(tx, receipt, request.business_date, &input.draft)?;
+            let (preview, plans, advances) =
+                prepare(tx, receipt, request.business_date, &input.draft)?;
             let archived = plans.iter().any(|plan| plan.impact.archived);
             let shortage = plans
                 .iter()
@@ -207,7 +233,16 @@ impl Database {
             if shortage && !input.allow_stock_shortage {
                 return Err(Error::DispatchShortage);
             }
-            save(tx, receipt.revision, &preview, plans, archived, shortage)
+            save(
+                tx,
+                receipt.revision,
+                &preview,
+                &plans,
+                archived,
+                shortage,
+                input.draft.advance_override,
+            )?;
+            advances.save(tx, receipt.revision, input.draft.customer_id)
         })?;
         let event = receipt.event.ok_or(Error::Storage)?;
         Ok(Posting {
@@ -264,7 +299,7 @@ fn read_customer_account(db: &Connection, customer_id: Uuid) -> Result<CustomerD
     if !exists {
         return Err(Error::MasterUnavailable);
     }
-    account(db, customer_id, None)
+    Ok(accounting::dispatch_account(db, customer_id, None)?.into())
 }
 
 fn prepare(
@@ -272,14 +307,14 @@ fn prepare(
     receipt: &WriteReceipt,
     date: BusinessDate,
     draft: &DispatchDraft,
-) -> Result<(DispatchPreview, Vec<stock::Plan>)> {
+) -> Result<(DispatchPreview, Vec<stock::Plan>, DispatchAdvances)> {
     if draft.lines.is_empty() {
         return Err(Error::InvalidInput("Enter at least one dispatch line."));
     }
     let customer_id = draft.customer_id.to_string();
     validate_customer(db, &customer_id, draft.branch_id)?;
     let dates = date.calendars();
-    let account = account(db, draft.customer_id, Some(&dates.ad))?;
+    let account = accounting::dispatch_account(db, draft.customer_id, Some(receipt.revision))?;
     let mut lines = Vec::with_capacity(draft.lines.len());
     let mut demand = BTreeMap::<Uuid, stock::Demand>::new();
     let mut pairs = Pairs::from_pairs(0);
@@ -304,7 +339,28 @@ fn prepare(
         .into_iter()
         .map(|(id, requested)| stock::plan(db, id, requested, receipt.revision - 1, &dates.ad))
         .collect::<Result<_>>()?;
-    let resulting_outstanding = account.outstanding.checked_add(revenue)?;
+    let event = receipt.event.as_ref().ok_or(Error::Storage)?;
+    let zero = Money::from_paisa(0);
+    let advances = accounting::dispatch_advances(
+        db,
+        draft.customer_id,
+        Obligation {
+            event_id: event.event_id,
+            reference: event.reference.clone(),
+            revision: receipt.revision,
+            business_date: dates.ad.clone(),
+            kind: ObligationKind::Dispatch,
+            face: revenue,
+            estimated_cost: Some(estimated_cost),
+            allocated_cash: zero,
+            waived: zero,
+            outstanding: revenue,
+        },
+        draft.advance_override,
+    )?;
+    let resulting_outstanding = account
+        .outstanding
+        .checked_add(revenue.checked_sub(advances.applied)?)?;
     let totals = DispatchTotals::new(pairs, revenue, estimated_cost)?;
     let preview = DispatchPreview {
         data_revision: (receipt.revision - 1).to_string(),
@@ -315,10 +371,13 @@ fn prepare(
         estimated_margin_at_posting: totals.at_posting_loss()?,
         totals,
         stock: Vec::new(),
-        account,
+        account: account.into(),
         resulting_outstanding,
+        applied_advance: advances.applied,
+        remaining_advance: advances.remaining,
+        advance_applications: Vec::new(),
     };
-    Ok((preview, plans))
+    Ok((preview, plans, advances))
 }
 
 fn validate_customer(db: &Connection, customer_id: &str, branch_id: Option<Uuid>) -> Result<()> {
@@ -349,49 +408,30 @@ fn validate_customer(db: &Connection, customer_id: &str, branch_id: Option<Uuid>
     Ok(())
 }
 
-pub(super) fn account(
-    db: &Connection,
-    customer: Uuid,
-    through_date: Option<&str>,
-) -> Result<CustomerDispatchAccount> {
-    let mut opening_due = Money::from_paisa(0);
-    let mut opening_advance = Money::from_paisa(0);
-    if let Some(opening) = accounts::history(db, customer)?
-        .into_iter()
-        .find(|entry| entry.effective)
-    {
-        check_account_date(through_date, &opening.source.business_date)?;
-        match opening.balance_kind.as_str() {
-            "due" => opening_due = opening.amount,
-            "advance" => opening_advance = opening.amount,
-            _ => return Err(Error::Storage),
+impl From<accounting::CustomerAccount> for CustomerDispatchAccount {
+    fn from(account: accounting::CustomerAccount) -> Self {
+        Self {
+            opening_due: account.opening_due,
+            opening_advance: Money::from_paisa(0),
+            available_advance: account.available_advance,
+            opening_outstanding: account.opening_outstanding,
+            dispatch_outstanding: account.dispatch_outstanding,
+            dispatch_due: account.dispatch_revenue,
+            outstanding: account.outstanding,
         }
     }
-    let mut dispatch_due = Money::from_paisa(0);
-    let mut query = db.prepare(
-        "SELECT o.face_paisa, a.business_date
-         FROM dispatch_obligations AS o JOIN audit_log AS a ON a.revision = o.dispatch_revision
-         WHERE o.customer_id = ?1",
-    )?;
-    let mut rows = query.query([customer.to_string()])?;
-    while let Some(row) = rows.next()? {
-        check_account_date(through_date, &row.get::<_, String>(1)?)?;
-        dispatch_due = dispatch_due.checked_add(Money::from_paisa(row.get(0)?))?;
-    }
-    Ok(CustomerDispatchAccount {
-        opening_due,
-        opening_advance,
-        dispatch_due,
-        outstanding: opening_due.checked_add(dispatch_due)?,
-    })
 }
 
-fn check_account_date(through_date: Option<&str>, date: &str) -> Result<()> {
-    if through_date.is_some_and(|limit| date > limit) {
-        return Err(Error::InvalidInput(
-            "This date precedes a later customer opening or dispatch obligation. Review the customer's dates and choose a date on or after the latest obligation. Historical account reconciliation is planned for M08.",
-        ));
-    }
+// Schema 6 snapshots are checked before migration 0007 creates the accounting tables.
+pub(super) fn legacy_account(db: &Connection, customer: Uuid) -> Result<()> {
+    let (opening, dispatch): (i64, i64) = db.query_row(
+        "SELECT coalesce((SELECT amount_paisa FROM opening_accounts
+                         WHERE party_id = ?1 ORDER BY revision DESC LIMIT 1), 0),
+                coalesce((SELECT sum(face_paisa) FROM dispatch_obligations WHERE customer_id = ?1), 0)",
+        [customer.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Money::from_paisa(opening).checked_add(Money::from_paisa(dispatch))?;
     Ok(())
 }
 
@@ -519,17 +559,18 @@ fn save(
     db: &Connection,
     revision: i64,
     preview: &DispatchPreview,
-    plans: Vec<stock::Plan>,
+    plans: &[stock::Plan],
     archived: bool,
     shortage: bool,
+    advance_override: Option<Money>,
 ) -> Result<()> {
     let customer = preview.customer_id.to_string();
     let totals = &preview.totals;
     db.execute(
         "INSERT INTO dispatches
             (revision, customer_id, branch_id, line_count, total_pairs, revenue_paisa,
-             estimated_cost_paisa, archived_stock_confirmed, shortage_confirmed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             estimated_cost_paisa, archived_stock_confirmed, shortage_confirmed, advance_override_paisa)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             revision,
             customer,
@@ -539,7 +580,8 @@ fn save(
             totals.revenue.paisa(),
             totals.estimated_cost.paisa(),
             archived,
-            shortage
+            shortage,
+            advance_override.map(Money::paisa)
         ],
     )?;
     let mut insert = db.prepare(

@@ -7,6 +7,7 @@ use crate::{
     Error, Result,
     calendar::{BusinessDate, CalendarDates},
     db::{
+        accounting::{DispatchAccountEffects, dispatch_effects},
         master::{MasterData, MasterRecord, Packing},
         opening_inventory::{Source, optional_uuid_column, source, uuid_column},
     },
@@ -24,6 +25,7 @@ pub struct DispatchRecord {
     pub shortage_confirmed: bool,
     pub totals: DispatchTotals,
     pub estimated_margin_at_posting: Option<Money>,
+    pub account: DispatchAccountEffects,
     pub lines: Vec<DispatchLineSnapshot>,
 }
 
@@ -103,6 +105,7 @@ pub(super) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
         archived_stock_confirmed,
         shortage_confirmed,
         estimated_margin_at_posting: totals.at_posting_loss()?,
+        account: dispatch_effects(db, revision, revenue, cost)?,
         totals,
         lines,
     })
@@ -310,9 +313,11 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
         return Err(Error::InvalidSnapshot);
     }
     verify_line_snapshots(db).map_err(|_| Error::InvalidSnapshot)?;
-    let mut customers = db.prepare("SELECT DISTINCT customer_id FROM dispatch_obligations")?;
-    for id in customers.query_map([], |row| uuid_column(row, 0))? {
-        super::account(db, id?, None).map_err(|_| Error::InvalidSnapshot)?;
+    if crate::db::migration::version(db)? == 6 {
+        let mut customers = db.prepare("SELECT DISTINCT customer_id FROM dispatch_obligations")?;
+        for id in customers.query_map([], |row| uuid_column(row, 0))? {
+            super::legacy_account(db, id?).map_err(|_| Error::InvalidSnapshot)?;
+        }
     }
     Ok(())
 }

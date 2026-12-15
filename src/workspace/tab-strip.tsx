@@ -1,3 +1,4 @@
+import { usePaymentRecord } from '../payments/detail'
 import { useDispatchRecord } from '../dispatch/detail'
 import { X } from 'lucide-react'
 import { type KeyboardEvent, useLayoutEffect, useRef } from 'react'
@@ -78,6 +79,8 @@ export function TabStrip({
           label
         ) : recordTab(id).kind === 'dispatch' ? (
           <DispatchTabLabel id={recordTab(id).recordId} />
+        ) : recordTab(id).kind === 'payment' ? (
+          <PaymentTabLabel id={recordTab(id).recordId} />
         ) : (
           <RecordTabLabel id={id} />
         )
@@ -158,6 +161,15 @@ function DispatchTabLabel({ id }: { id: string }) {
   return (
     <span className="max-w-36 truncate">
       {record.data?.source.posting.reference ?? 'Dispatch'}
+    </span>
+  )
+}
+
+function PaymentTabLabel({ id }: { id: string }) {
+  const record = usePaymentRecord(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.posting.reference ?? 'Payment'}
     </span>
   )
 }

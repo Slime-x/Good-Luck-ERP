@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-customer-accounting"
+description = "Preview, post and read local customer receipts, settlements and balances."
+commands.allow = ["preview_customer_receipt", "write_customer_receipt", "customer_receipt", "customer_account", "customer_receipt_options", "customer_receipt_history", "customer_ledger"]

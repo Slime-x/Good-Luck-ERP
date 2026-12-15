@@ -68,7 +68,7 @@ fn v1(dir: &Path) -> Connection {
 #[test]
 fn ac01_clean_open_foreign_keys_and_second_instance() {
     let (dir, db) = fresh();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     let conn = db.connection().unwrap();
     assert_eq!(scalar(&conn, "PRAGMA foreign_keys"), 1);
     assert_eq!(scalar(&conn, "PRAGMA synchronous"), 2);
@@ -76,7 +76,7 @@ fn ac01_clean_open_foreign_keys_and_second_instance() {
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
     assert_eq!(journal, "wal");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 6);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 8);
     assert!(
         conn.execute(
             "INSERT INTO audit_log (revision, action, fiscal_policy_version)
@@ -106,7 +106,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     let dir = tempdir().unwrap();
     drop(v1(dir.path()));
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(db.status().unwrap().data_revision, "1");
     let next = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(next.event.unwrap().reference, "D-83/0002");
@@ -122,7 +122,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     drop(old_conn);
     let recovery = db.restore_snapshot(&old).unwrap();
     assert_eq!(recovery.data_revision, "2");
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(db.status().unwrap().data_revision, "1");
 }
 
@@ -156,7 +156,7 @@ fn ac01_failed_migration_rolls_back_ddl_and_data() {
             .status()
             .unwrap()
             .schema_version,
-        6
+        8
     );
 }
 
@@ -209,7 +209,7 @@ fn ac02_fiscal_boundary_policy_reuses_suffix_without_reusing_reference() {
     for (date, prefix, expected) in [
         ("2026-07-16", "D", "D-82/0001"),
         ("2026-07-17", "D", "D-83/0001"),
-        ("2026-07-17", "P", "P-83/0001"),
+        ("2026-07-17", "TEST", "TEST-83/0001"),
     ] {
         assert_eq!(
             run(&db, &request(date, prefix))
@@ -532,7 +532,7 @@ fn ac15_snapshot_during_uncommitted_write_restores_committed_state() {
     assert_eq!(recovery.data_revision, "2");
     {
         let conn = db.connection().unwrap();
-        assert_eq!(migration::verify_image(&conn).unwrap(), 6);
+        assert_eq!(migration::verify_image(&conn).unwrap(), 8);
         assert_eq!(
             scalar(&conn, "SELECT sum(reference_number) FROM posted_events"),
             1
@@ -604,7 +604,7 @@ fn ac15_restore_does_not_reissue_references_from_discarded_revisions() {
     let snapshot = db.create_snapshot().unwrap();
     let later = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(later.event.unwrap().reference, "D-83/0002");
-    run(&db, &request("2026-07-17", "P")).unwrap();
+    run(&db, &request("2026-07-17", "TEST")).unwrap();
     db.restore_snapshot(&snapshot.name).unwrap();
     assert_eq!(db.status().unwrap().data_revision, "1");
     assert_eq!(
@@ -616,12 +616,12 @@ fn ac15_restore_does_not_reissue_references_from_discarded_revisions() {
         "D-83/0003"
     );
     assert_eq!(
-        run(&db, &request("2026-07-17", "P"))
+        run(&db, &request("2026-07-17", "TEST"))
             .unwrap()
             .event
             .unwrap()
             .reference,
-        "P-83/0002"
+        "TEST-83/0002"
     );
 }
 
@@ -648,11 +648,11 @@ fn ac15_failed_live_replacement_keeps_active_image_and_recovery_copy() {
     assert!(
         names(dir.path())
             .iter()
-            .any(|name| name.starts_with("erp-v0006-r1-"))
+            .any(|name| name.starts_with("erp-v0008-r1-"))
     );
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        6
+        8
     );
 }
 
@@ -816,7 +816,7 @@ fn ac01_m03_upgrades_v2_with_existing_audit_and_recovers_v2_backup() {
     drop(connection);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(db.status().unwrap().data_revision, "1");
     let legacy = names(dir.path())
         .into_iter()
@@ -831,7 +831,7 @@ fn ac01_m03_upgrades_v2_with_existing_audit_and_recovers_v2_backup() {
     assert_eq!(scalar(&backup, "SELECT count(*) FROM audit_log"), 1);
     drop(backup);
     let recovery = db.restore_snapshot(&legacy).unwrap();
-    assert_eq!(recovery.schema_version, 6);
+    assert_eq!(recovery.schema_version, 8);
     let (variants, audit) = db.connection().unwrap().query_row(
         "SELECT (SELECT count(*) FROM materials WHERE carton_mode IS NOT NULL), count(*) FROM audit_log WHERE master_id IS NULL",
         [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
@@ -927,7 +927,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(db.status().unwrap().data_revision, "2");
     assert_eq!(db.read_master(article.id).unwrap(), article);
     assert_eq!(db.write_master(&master_request).unwrap(), article);
@@ -951,7 +951,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
     let later = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(later.event.unwrap().reference, "D-83/0002");
     let recovery = db.restore_snapshot(&backup).unwrap();
-    assert_eq!(recovery.schema_version, 6);
+    assert_eq!(recovery.schema_version, 8);
     assert_eq!(db.status().unwrap().data_revision, "2");
     assert_eq!(db.read_master(article.id).unwrap(), article);
     assert_eq!(
@@ -959,7 +959,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
         photo
     );
     let conn = db.connection().unwrap();
-    assert_eq!(migration::verify_image(&conn).unwrap(), 6);
+    assert_eq!(migration::verify_image(&conn).unwrap(), 8);
     let reference: String = conn
         .query_row("SELECT reference FROM posted_events", [], |row| row.get(0))
         .unwrap();
@@ -1076,7 +1076,7 @@ fn ac01_ac15_m05_migrates_populated_schema_4_and_recovers_after_failed_ddl() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(view(&db), prior);
     assert_eq!(write(&db, &input), corrected);
     let backup = names(dir.path())
@@ -1090,7 +1090,7 @@ fn ac01_ac15_m05_migrates_populated_schema_4_and_recovers_after_failed_ddl() {
     assert_eq!(view(&db), prior);
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        6
+        8
     );
 }
 
@@ -1187,7 +1187,7 @@ fn ac01_ac15_m06_upgrades_and_restores_populated_m05_database() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 6);
+    assert_eq!(db.status().unwrap().schema_version, 8);
     assert_eq!(view(&db), before);
     assert_eq!(db.write_production(&produce).unwrap(), receipt);
     let backup = names(dir.path())
@@ -1201,6 +1201,262 @@ fn ac01_ac15_m06_upgrades_and_restores_populated_m05_database() {
     assert_eq!(view(&db), before);
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
+        8
+    );
+}
+
+#[test]
+fn ac01_ac15_m07_upgrades_populated_m06_and_replays_legacy_dispatch() {
+    use serde_json::json;
+
+    let dir = tempdir().unwrap();
+    let backups = dir.path().join("backups");
+    fs::create_dir(&backups).unwrap();
+    let mut connection =
+        configure(Connection::open(dir.path().join(DATABASE_FILE)).unwrap()).unwrap();
+    migration::upgrade(&mut connection, &backups, &MIGRATIONS[..6]).unwrap();
+    let legacy = Database {
+        connection: Mutex::new(connection),
+        directory: dir.path().to_owned(),
+        _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
+    };
+    let create = |data| {
+        legacy
+            .write_master(
+                &serde_json::from_value(json!({
+                    "requestId": Uuid::new_v4(), "change": {"operation":"create","data":data}
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+            .id
+    };
+    let article = create(
+        json!({"kind":"article","articleNumber":"Synthetic 6","sizeRange":"39–43",
+        "productionCost":"750","sellingPrice":"950"}),
+    );
+    let colour = create(json!({"kind":"colour","articleId":article,"name":"Synthetic white"}));
+    let location = create(json!({"kind":"location","name":"Synthetic M06 collection"}));
+    let customer = create(
+        json!({"kind":"customer","name":"Synthetic M06 buyer","pan":"000000001",
+        "collectionLocationId":location}),
+    );
+    legacy.write_opening_inventory(&serde_json::from_value(json!({
+        "requestId":Uuid::new_v4(),"businessDate":"2026-07-17","allowBackdate":true,
+        "change":{"operation":"open","lines":[
+            {"kind":"customer","customerId":customer,"amount":"100"},
+            {"kind":"stock","count":{"kind":"finished","articleId":article,"colourId":colour,
+                "packedCartons":"1","unpackedPairs":"1","damagedPairs":"0"}}]}
+    })).unwrap()).unwrap();
+    let payload: dispatch::DispatchWrite = serde_json::from_value(json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":"5","allowBackdate":true,
+        "draft":{"businessDate":"2026-07-18","customerId":customer,
+            "lines":[{"articleId":article,"colourId":colour,"cartons":"0","loosePairs":"1"}]}
+    }))
+    .unwrap();
+    let request = EventRequest {
+        request_id: payload.request_id,
+        business_date: payload.draft.business_date.parse().unwrap(),
+        allow_backdate: true,
+        action: EventAction::Post {
+            prefix: ReferencePrefix::new("D").unwrap(),
+        },
+        payload: &payload,
+    };
+    let original = legacy
+        .write_event(&request, |tx, receipt, _| {
+            let revision = receipt.revision;
+            tx.execute(
+                "INSERT INTO dispatches VALUES (?1, ?2, NULL, 1, 1, 95000, 75000, 0, 0)",
+                params![revision, customer.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO dispatch_lines (
+                revision, position, article_id, colour_id, pairs_per_carton, carton_material_id,
+                cartons, loose_pairs, selling_price_paisa, estimated_cost_paisa, price_source,
+                cost_source, archived_variant
+            ) VALUES (?1, 1, ?2, ?3, 20, '00000000-0000-4000-8000-000000000002',
+                      0, 1, 95000, 75000, 'catalogue', 'catalogue', 0)",
+                params![revision, article.to_string(), colour.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO dispatch_stock_movements VALUES (?1, ?2, 0, -1, 0)",
+                params![revision, colour.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO dispatch_obligations VALUES (?1, ?2, 95000)",
+                params![revision, customer.to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap()
+        .event
+        .unwrap();
+    let broken = MIGRATIONS[..6]
+        .iter()
+        .map(|migration| Migration {
+            name: migration.name,
+            sql: migration.sql,
+        })
+        .chain([Migration {
+            name: "customer_accounting",
+            sql: concat!(
+                include_str!("../../migrations/0007_customer_accounting.sql"),
+                " INSERT INTO missing VALUES (1);"
+            ),
+        }])
+        .collect::<Vec<_>>();
+    {
+        let mut connection = legacy.connection().unwrap();
+        assert!(matches!(
+            migration::upgrade(&mut connection, &backups, &broken),
+            Err(Error::MigrationFailed(_))
+        ));
+        assert_eq!(migration::verify_image(&connection).unwrap(), 6);
+        assert_eq!(
+            scalar(&connection, "SELECT count(*) FROM dispatch_obligations"),
+            1
+        );
+    }
+    drop(legacy);
+
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 8);
+    let replay = db.write_dispatch(&payload).unwrap();
+    assert_eq!(replay.event_id, original.event_id);
+    assert_eq!(replay.reference, original.reference);
+    let account = db.customer_account(customer).unwrap();
+    assert_eq!(account.outstanding.paisa(), 105_000);
+    assert_eq!(account.actual_cash.paisa(), 0);
+    assert_eq!(account.realised_margin.known.paisa(), 0);
+    let receipt = serde_json::from_value(json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":"6","allowBackdate":true,
+        "draft":{"businessDate":"2026-07-19","customerId":customer,"cash":"575",
+            "method":"Synthetic transfer","allocation":{"mode":"fifo"}}
+    }))
+    .unwrap();
+    let posted = db.write_customer_receipt(&receipt).unwrap();
+    let result = db.customer_receipt(posted.event_id).unwrap();
+    assert_eq!(result.accounting.realised_margin.known.paisa(), 10_000);
+    assert_eq!(
+        result.accounting.realised_margin.unknown_cash.paisa(),
+        10_000
+    );
+    let old = names(dir.path())
+        .into_iter()
+        .find(|name| name.starts_with("erp-v0006-r6-"))
+        .unwrap();
+    assert_eq!(
+        migration::verify_image(
+            &open_connection(&backups.join(&old), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+        )
+        .unwrap(),
         6
+    );
+    db.restore_snapshot(&old).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 8);
+    assert_eq!(
+        db.customer_account(customer).unwrap().outstanding.paisa(),
+        105_000
+    );
+    assert_eq!(
+        db.write_customer_receipt(&receipt).unwrap().reference,
+        "P-83/0002"
+    );
+}
+
+#[test]
+fn ac01_ac15_m07e_upgrades_and_restores_schema_7_receipt_history() {
+    use serde_json::json;
+
+    let dir = tempdir().unwrap();
+    let backups = dir.path().join("backups");
+    fs::create_dir(&backups).unwrap();
+    let mut connection =
+        configure(Connection::open(dir.path().join(DATABASE_FILE)).unwrap()).unwrap();
+    migration::upgrade(&mut connection, &backups, &MIGRATIONS[..7]).unwrap();
+    let legacy = Database {
+        connection: Mutex::new(connection),
+        directory: dir.path().to_owned(),
+        _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
+    };
+    let create = |data| {
+        legacy
+            .write_master(
+                &serde_json::from_value(json!({
+                    "requestId": Uuid::new_v4(), "change":{"operation":"create","data":data}
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+            .id
+    };
+    let location = create(json!({"kind":"location","name":"Synthetic audit upgrade"}));
+    let customer = create(json!({
+        "kind":"customer","name":"Synthetic audit buyer","pan":"000000008",
+        "collectionLocationId":location
+    }));
+    let input: accounting::ReceiptWrite = serde_json::from_value(json!({
+        "requestId": Uuid::new_v4(), "expectedDataRevision":"2","allowBackdate":true,
+        "draft":{"businessDate":"2026-07-18","customerId":customer,"cash":"60",
+            "method":"Synthetic cash"}
+    }))
+    .unwrap();
+    let original = legacy
+        .write_event(
+            &EventRequest {
+                request_id: input.request_id,
+                business_date: input.draft.business_date.parse().unwrap(),
+                allow_backdate: true,
+                action: EventAction::Post {
+                    prefix: ReferencePrefix::new("P").unwrap(),
+                },
+                payload: &input,
+            },
+            |tx, receipt, _| {
+                tx.execute(
+            "INSERT INTO customer_receipts VALUES (?1, ?2, 6000, 'Synthetic cash', NULL, 'fifo')",
+            params![receipt.revision, customer.to_string()],
+        )?;
+                Ok(())
+            },
+        )
+        .unwrap()
+        .event
+        .unwrap();
+    drop(legacy);
+
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 8);
+    assert_eq!(
+        db.write_customer_receipt(&input).unwrap().event_id,
+        original.event_id
+    );
+    let check = |db: &Database| {
+        let connection = db.connection().unwrap();
+        assert_eq!(
+            scalar(&connection, "SELECT count(*) FROM customer_receipt_audit"),
+            1
+        );
+        assert_eq!(
+            scalar(
+                &connection,
+                "SELECT json_extract(snapshot, '$.cashPaisa') FROM customer_receipt_audit"
+            ),
+            6000
+        );
+        assert_eq!(migration::verify_image(&connection).unwrap(), 8);
+    };
+    check(&db);
+    let old = names(dir.path())
+        .into_iter()
+        .find(|name| name.starts_with("erp-v0007-r3-"))
+        .unwrap();
+    let recovery = db.restore_snapshot(&old).unwrap();
+    assert_eq!(recovery.schema_version, 8);
+    check(&db);
+    assert_eq!(
+        db.write_customer_receipt(&input).unwrap().reference,
+        "P-83/0001"
     );
 }

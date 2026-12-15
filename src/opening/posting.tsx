@@ -46,12 +46,16 @@ export const nepalDate = () =>
     day: '2-digit',
   }).format(new Date())
 
+export type DateEntry = { calendar: 'bs' | 'ad'; date: string }
+
 function BusinessDate({
   initialDate,
   fixed,
+  onDate,
 }: {
   initialDate?: string
   fixed?: boolean
+  onDate?: (entry: DateEntry) => void
 }) {
   const [calendar, setCalendar] = useState<'bs' | 'ad'>('bs')
   const [typed, setTyped] = useState<string>()
@@ -61,6 +65,10 @@ function BusinessDate({
   const { data } = useQuery(
     useCallback(() => database.convertDate('ad', base), [base]),
   )
+  const date = typed ?? data?.[calendar] ?? (calendar === 'ad' ? base : '')
+  useEffect(() => {
+    onDate?.({ calendar, date })
+  }, [calendar, date, onDate])
   async function switchCalendar(next: 'bs' | 'ad') {
     setError('')
     if (!typed) {
@@ -100,7 +108,7 @@ function BusinessDate({
           required
           readOnly={switching || fixed}
           pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
-          value={typed ?? data?.[calendar] ?? (calendar === 'ad' ? base : '')}
+          value={date}
           onChange={(event) => {
             setError('')
             setTyped(event.target.value)
@@ -170,6 +178,7 @@ export function DatedPostingEditor({
   fields,
   initialDate,
   fixedDate,
+  onDate,
   prepare,
   onDismiss,
   onPosted,
@@ -179,6 +188,7 @@ export function DatedPostingEditor({
   fields: ReactNode
   initialDate?: string
   fixedDate?: boolean
+  onDate?: (entry: DateEntry) => void
   prepare: (
     form: FormData,
     date: string,
@@ -207,7 +217,11 @@ export function DatedPostingEditor({
       className={className}
       fields={
         <>
-          <BusinessDate initialDate={initialDate} fixed={fixedDate} />
+          <BusinessDate
+            initialDate={initialDate}
+            fixed={fixedDate}
+            onDate={onDate}
+          />
           {fields}
         </>
       }

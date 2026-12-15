@@ -1,3 +1,4 @@
+import { PaymentDetail } from '../payments/detail'
 import { DispatchDetail } from '../dispatch/detail'
 import { ArticleInventory } from '../inventory/article'
 import { Button } from '../components/ui/button'
@@ -16,9 +17,13 @@ export function RecordView({
   onOpen: (tab: TabId) => void
 }) {
   const { kind, recordId } = recordTab(tab)
-  return kind === 'dispatch' ? (
+  return kind === 'dispatch' || kind === 'payment' ? (
     <div className="workspace-content mx-auto max-w-[1120px]">
-      <DispatchDetail id={recordId} onOpen={onOpen} />
+      {kind === 'dispatch' ? (
+        <DispatchDetail id={recordId} onOpen={onOpen} />
+      ) : (
+        <PaymentDetail id={recordId} onOpen={onOpen} />
+      )}
     </div>
   ) : (
     <MasterRecordView tab={tab} onOpen={onOpen} />
