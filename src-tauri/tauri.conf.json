@@ -35,6 +35,7 @@
             "allow-production",
             "allow-dispatch",
             "allow-customer-accounting",
+            "allow-return-corrections",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "core:window:allow-destroy"

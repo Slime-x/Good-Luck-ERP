@@ -79,6 +79,81 @@ export type ReceiptRecord = {
   accounting: ReceiptPreview
 }
 
+export type ReceiptMetadata = { method: string | null; notes: string | null }
+
+export type ReceiptMetadataDraft = {
+  eventId: string
+  reason: string
+  metadata: ReceiptMetadata
+}
+
+export type ReceiptMetadataWrite = {
+  requestId: string
+  expectedDataRevision: string
+  expectedReceiptRevision: string
+  confirmed: boolean
+  draft: ReceiptMetadataDraft
+}
+
+type ReceiptMetadataChange = {
+  reason: string
+  before: ReceiptMetadata
+  after: ReceiptMetadata
+}
+
+export type ReceiptMetadataPreview = ReceiptMetadataChange & {
+  dataRevision: string
+  receipt: Posting
+  dates: CalendarDates
+  actualCash: string
+}
+
+export type ReceiptMetadataCorrection = ReceiptMetadataChange & {
+  revision: string
+  recordedAtUtc: string
+}
+
+export type ReceiptCashCorrectionDraft = {
+  receiptId: string
+  reason: string
+  correctedCash: string
+  voidReceipt?: boolean
+  manualReplacements?: { receiptId: string; allocations: AllocationInput[] }[]
+}
+
+export type ReceiptCashCorrectionWrite = {
+  requestId: string
+  expectedDataRevision: string
+  confirmed: boolean
+  confirmManualChanges?: boolean
+  draft: ReceiptCashCorrectionDraft
+}
+
+export type ReceiptCashCorrectionPreview = {
+  dataRevision: string
+  receiptId: string
+  receiptReference: string
+  businessDate: string
+  originalCash: string
+  correctedCash: string
+  outstandingBefore: string
+  outstandingAfter: string
+  advanceBefore: string
+  advanceAfter: string
+  estimatedMarginChange: string
+  affectedManualReceipts: string[]
+  allocationChanges: {
+    affectedEventId: string
+    affectedReference: string
+    receiptId: string | null
+    obligationId: string
+    obligationReference: string
+    cashChange: string
+    waiverChange: string
+    estimatedMarginChange: string | null
+  }[]
+}
+
 export type CustomerAccount = {
   openingDue: string
   openingOutstanding: string
@@ -88,6 +163,14 @@ export type CustomerAccount = {
   actualCash: string
   allocatedCash: string
   waived: string
+  actualRefunds?: string
+  netActualCash?: string
+  returnCredits?: string
+  netSales?: string
+  returnedSellableEstimatedCost?: string
+  retainedDamagedEstimatedCost?: string
+  unknownReturnCostPairs?: string
+  netEstimatedGrossMargin?: string
   dispatchRevenue: string
   dispatchEstimatedCost: string
   dispatchEstimatedGrossMargin: string
@@ -102,6 +185,22 @@ export const accounting = {
     invoke<Posting>('write_customer_receipt', { input }),
   receipt: (eventId: string) =>
     invoke<ReceiptRecord>('customer_receipt', { eventId }),
+  previewReceiptMetadata: (input: ReceiptMetadataDraft) =>
+    invoke<ReceiptMetadataPreview>('preview_receipt_metadata_correction', {
+      input,
+    }),
+  writeReceiptMetadata: (input: ReceiptMetadataWrite) =>
+    invoke<Posting>('write_receipt_metadata_correction', { input }),
+  receiptMetadataHistory: (eventId: string) =>
+    invoke<ReceiptMetadataCorrection[]>('receipt_metadata_history', {
+      eventId,
+    }),
+  previewCashCorrection: (input: ReceiptCashCorrectionDraft) =>
+    invoke<ReceiptCashCorrectionPreview>('preview_receipt_cash_correction', {
+      input,
+    }),
+  writeCashCorrection: (input: ReceiptCashCorrectionWrite) =>
+    invoke<Posting>('write_receipt_cash_correction', { input }),
   options: (customerId: string, businessDate: string) =>
     invoke<ReceiptOptions>('customer_receipt_options', {
       customerId,
@@ -128,6 +227,8 @@ export type ReceiptHistoryRow = {
   customerId: string
   customerName: string
   cash: string
+  effectiveCash?: string
+  financialStatus?: 'voided' | 'corrected' | null
   waived: string
   method: string | null
   settlement: boolean
@@ -145,7 +246,31 @@ export type ActivityRow = {
   eventId: string
   reference: string
   dates: CalendarDates
-  kind: 'opening' | 'dispatch' | 'payment' | 'settlement'
+  revision?: string
+  kind:
+    | 'opening'
+    | 'dispatch'
+    | 'payment'
+    | 'settlement'
+    | 'return'
+    | 'refund'
+    | 'dispatchCorrection'
+    | 'receiptCorrection'
+    | 'returnVoid'
+  original?: {
+    eventId: string
+    reference: string
+    kind: 'dispatch' | 'payment' | 'return'
+  } | null
+  returnCredit?: string
+  cashRefunded?: string
+  realisedMarginChange?: string
+  audit?: {
+    action: 'edit' | 'reverse' | 'void'
+    reason: string
+    recordedAtUtc: string
+    effectiveCash: string | null
+  } | null
   charged: string
   cashReceived: string
   waived: string
@@ -164,6 +289,12 @@ export type CustomerLedger = {
     actualCash: string
     waived: string
     estimatedGrossMargin: string
+    dispatchEstimatedGrossMargin?: string
+    returnedSellableEstimatedCost?: string
+    cashRefunds?: string
+    netActualCash?: string
+    returnCredits?: string
+    netSales?: string
     knownRealisedMargin: string
     unknownCash: string
     unknownWaiver: string

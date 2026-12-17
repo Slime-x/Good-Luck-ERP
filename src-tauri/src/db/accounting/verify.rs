@@ -2,8 +2,8 @@ use rusqlite::{Connection, params};
 
 use super::{
     Allocation, AllocationInput, AllocationMode, BusinessDate, Error, Money, Obligation,
-    ObligationKind, PREFIX, Posting, ReceiptDraft, ReceiptRecord, Result, ZERO, dispatch_advances,
-    ledger, normalized_text, prepare,
+    ObligationKind, PREFIX, Posting, ReceiptDraft, ReceiptRecord, Result, ZERO, corrections,
+    dispatch_advances, ledger, normalized_text, prepare,
 };
 use crate::db::opening_inventory::uuid_column;
 
@@ -88,7 +88,8 @@ pub(in crate::db) fn verify_state(db: &Connection) -> Result<()> {
 }
 
 fn verify(db: &Connection) -> Result<()> {
-    if crate::db::migration::version(db)? >= 8
+    let version = crate::db::migration::version(db)?;
+    if version >= 8
         && db.query_row(
             "SELECT EXISTS (
                 SELECT 1 FROM customer_receipt_audit_state AS expected
@@ -101,6 +102,7 @@ fn verify(db: &Connection) -> Result<()> {
     {
         return Err(Error::InvalidSnapshot);
     }
+    corrections::verify(db, version)?;
 
     let current = crate::db::revision(db)?;
     let prior: i64 = db.query_row(
@@ -118,7 +120,6 @@ fn verify(db: &Connection) -> Result<()> {
             LEFT JOIN posted_events AS e USING (event_id)
             WHERE a.action <> 'post' OR e.prefix IS NOT ?2 OR e.created_revision IS NOT r.revision
                 OR r.revision <= ?1
-                OR EXISTS (SELECT 1 FROM audit_log WHERE event_id = e.event_id AND revision <> r.revision)
                 OR EXISTS (SELECT 1 FROM posted_events WHERE reverses_event_id = e.event_id)
                 OR EXISTS (SELECT 1 FROM opening_accounts WHERE party_id = r.customer_id AND revision > r.revision)
                 OR NOT EXISTS (SELECT 1 FROM audit_log

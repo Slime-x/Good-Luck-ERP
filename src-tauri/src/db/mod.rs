@@ -1,9 +1,11 @@
 pub mod accounting;
+pub mod correction_history;
 pub mod dispatch;
 pub mod master;
 mod migration;
 pub mod opening_inventory;
 pub mod production;
+pub mod returns;
 mod snapshot;
 mod write;
 

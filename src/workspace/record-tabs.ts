@@ -7,6 +7,8 @@ export const recordModules = {
   supplier: 'suppliers',
   dispatch: 'dispatches',
   payment: 'payments',
+  return: 'returns',
+  refund: 'payments',
 } as const
 export type RecordKind = keyof typeof recordModules
 export type RecordTab = `${RecordKind}:${string}`
@@ -22,7 +24,7 @@ export function isTabId(value: unknown): value is TabId {
   return (
     isModuleId(value) ||
     (typeof value === 'string' &&
-      /^(article|stock|customer|supplier|dispatch|payment):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      /^(article|stock|customer|supplier|dispatch|payment|return|refund):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
         value,
       ))
   )

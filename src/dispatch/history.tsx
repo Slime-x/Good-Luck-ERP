@@ -151,7 +151,9 @@ export function DispatchHistory({ onOpen }: { onOpen: (id: TabId) => void }) {
                       <td className="whitespace-nowrap tabular-nums">
                         {npr(row.estimatedGrossMargin)}
                       </td>
-                      <td>Posted</td>
+                      <td>
+                        {row.effective === false ? 'Cancelled' : 'Posted'}
+                      </td>
                     </tr>
                   ))}
                 </Table>

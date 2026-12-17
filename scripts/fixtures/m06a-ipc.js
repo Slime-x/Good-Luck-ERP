@@ -181,7 +181,7 @@ try {
     'Wrong final finished stock',
   )
   const snapshot = await invoke('create_database_snapshot')
-  check(snapshot.schemaVersion === 8, 'Dispatch snapshot failed')
+  check(snapshot.schemaVersion === 10, 'Dispatch snapshot failed')
   result.textContent = 'Dispatch IPC checks passed'
 } catch (error) {
   result.textContent = `Dispatch IPC check failed · ${JSON.stringify(error)} ${String(error)}`

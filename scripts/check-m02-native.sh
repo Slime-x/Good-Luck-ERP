@@ -54,7 +54,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading (Database|Dispatch|Accounting( review)?) IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -67,7 +67,7 @@ read_app() { "$probe/window-tree" "$app_pid" "$@"; }
 selected() { expect_window "page tab \[selected\]( \[focused\])? $1\$"; }
 click_named() {
   local geometry x y
-  geometry=$(read_app "$1")
+  geometry=$(read_app "$@")
   read -r x y <<<"$geometry"
   test -n "$x" && test -n "$y"
   "$xapp" click "$x" "$y"
@@ -79,6 +79,7 @@ source scripts/fixtures/m04-workspace.sh
 source scripts/fixtures/m05-workspace.sh
 source scripts/fixtures/m06-workspace.sh
 source scripts/fixtures/m07-workspace.sh
+source scripts/fixtures/m08-workspace.sh
 
 seed_native_ipc() {
   if [[ -z ${server_pid:-} ]]; then
@@ -169,10 +170,69 @@ seed_accounting_review() {
   wait "$app_pid" 2>/dev/null || true
   local review_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
   python3 scripts/check-m07-reconciliation.py "$review_dir/erp.sqlite3"
-  local -a snapshots=("$review_dir"/backups/erp-v0008-*.sqlite3)
+  local -a snapshots=("$review_dir"/backups/erp-v0010-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m07-reconciliation.py "${snapshots[0]}"
 }
+
+check_m08a_ipc() {
+  seed_accounting_ipc m08a-ipc
+  cp scripts/fixtures/m08a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m08a-ipc.js/' -e 's/M02 IPC/Returns and corrections IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" m08a-ipc
+  expect_window '^heading Returns and corrections IPC checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  launch "$release" m08a-reopen
+  expect_window '^heading Overview$'
+  test "$(sqlite3 -readonly "$accounting_db" '
+    PRAGMA integrity_check;
+    PRAGMA foreign_key_check;
+    SELECT revision FROM data_state;
+    SELECT count(*), sum(cash_paisa) FROM customer_receipts;
+    SELECT count(*), sum(cash_paisa), sum(waiver_paisa) FROM customer_allocations;
+    SELECT count(*) FROM customer_receipt_audit;
+    SELECT original.method || char(32,8594,32) || edit.method
+      FROM customer_receipt_metadata_corrections AS edit
+      JOIN customer_receipts AS original ON original.revision = edit.receipt_revision;
+    SELECT sum(damaged_pairs) FROM customer_return_lines;
+    SELECT sum(cash_paisa) FROM customer_refunds;
+    SELECT sum(cash_paisa) FROM customer_receipt_financial_corrections;
+    SELECT count(*) FROM dispatch_cancellations;
+    SELECT count(*) FROM customer_return_voids;
+  ')" = $'ok\n21\n4|11001000\n3|11000000|500000\n4\nSynthetic transfer → Synthetic cash\n1\n2000000\n600\n1\n1'
+  if [[ ${1:-} == --m08d ]]; then check_corrected_receipt_ledger; fi
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  printf 'M08a return quote and posting, cash refund, receipt corrections, dispatch reversal, return void and release reopen passed.\n'
+}
+
+if [[ ${1:-} == --m08b || ${1:-} == --m08c || ${1:-} == --m08d ]]; then
+  seed_native_ipc
+  seed_accounting_ipc m08b-workspace
+  check_return_workspace "${1:-}"
+  if [[ ${1:-} != --m08b ]]; then
+    check_refund_workspace "${1:-}"
+    seed_dispatch_ipc
+    check_dispatch_reversal_workspace "${1:-}"
+    if [[ ${1:-} == --m08d ]]; then check_m08a_ipc --m08d; fi
+  fi
+  exit
+fi
+
+if [[ ${1:-} == --m08a-ipc ]]; then
+  seed_native_ipc
+  check_m08a_ipc
+  exit
+fi
+
+if [[ ${1:-} == --m08e-receipt ]]; then
+  seed_native_ipc
+  seed_accounting_ipc m08e-receipt-review
+  check_manual_receipt_correction
+  exit
+fi
 
 if [[ ${1:-} == --m07e-oracle ]]; then
   seed_native_ipc
@@ -272,7 +332,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'8\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'10\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'

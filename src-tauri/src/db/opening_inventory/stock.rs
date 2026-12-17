@@ -14,9 +14,10 @@ use crate::{
 
 pub(in crate::db) mod dispatch;
 mod production;
-pub use production::{CartonShortage, ProductionImpact};
+pub use production::{CartonShortage, MovementChange, ProductionImpact};
 pub(in crate::db) use production::{
-    reconcile_observation, reconcile_production, verify_reconciliations,
+    preview_dispatch_removal, preview_return_removal, reconcile_observation, reconcile_production,
+    verify_reconciliations,
 };
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -162,6 +163,7 @@ pub enum MovementKind {
     Count,
     Production,
     Dispatch,
+    Return,
 }
 
 impl MovementKind {
@@ -172,6 +174,7 @@ impl MovementKind {
             Self::Count => "count",
             Self::Production => "production",
             Self::Dispatch => "dispatch",
+            Self::Return => "return",
         }
     }
 }
@@ -534,11 +537,20 @@ fn stock_revision(db: &Connection, id: Uuid) -> Result<i64> {
         } else {
             ""
         };
+        let returned = if version >= 10 {
+            ", coalesce((SELECT max(revision) FROM customer_return_lines WHERE colour_id = ?1), 0)
+             , coalesce((SELECT max(v.revision) FROM customer_return_voids AS v JOIN customer_return_lines AS l
+                ON l.revision = v.return_revision WHERE l.colour_id = ?1), 0)
+             , coalesce((SELECT max(c.revision) FROM dispatch_cancellations AS c JOIN dispatch_stock_movements AS m
+                ON m.revision = c.dispatch_revision WHERE m.colour_id = ?1), 0)"
+        } else {
+            ""
+        };
         return Ok(db.query_row(
             &format!("SELECT max(
                 coalesce((SELECT max(revision) FROM inventory_movements WHERE target_id = ?1), 0),
                 coalesce((SELECT max(revision) FROM production_stock_movements WHERE target_id = ?1), 0)
-                {dispatch}
+                {dispatch} {returned}
              )"),
             [id.to_string()],
             |row| row.get(0),
@@ -607,6 +619,48 @@ enum TimelineMovement {
     Observed(StoredMovement),
     Produced(production::StoredEffect),
     Dispatched(dispatch::StoredDispatch),
+    Returned(ReturnMovement),
+}
+
+struct ReturnMovement {
+    source: Source,
+    sequence: i64,
+    target: Uuid,
+    delta: Quantity,
+    effective: bool,
+}
+
+fn stored_returns(
+    db: &Connection,
+    target: Option<Uuid>,
+    as_of: i64,
+) -> Result<Vec<ReturnMovement>> {
+    if crate::db::migration::version(db)? < 10 {
+        return Ok(Vec::new());
+    }
+    let mut query = db.prepare(
+        "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date,
+            w.posted_at_utc, a.reason, e.sequence, m.colour_id, m.packed_pairs, m.unpacked_pairs, m.damaged_pairs,
+            NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = m.revision AND v.revision <= ?2)
+         FROM customer_return_stock AS m JOIN audit_log AS a USING (revision)
+         JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
+         WHERE (?1 IS NULL OR m.colour_id = ?1) AND m.revision <= ?2",
+    )?;
+    let rows = query.query_map(params![target.map(|id| id.to_string()), as_of], |row| {
+        Ok(ReturnMovement {
+            source: source(row, 0)?,
+            sequence: row.get(7)?,
+            target: uuid_column(row, 8)?,
+            effective: row.get(12)?,
+            delta: Quantity {
+                packed: row.get(9)?,
+                unpacked: row.get(10)?,
+                damaged: row.get(11)?,
+                ..Quantity::default()
+            },
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 impl TimelineMovement {
@@ -615,6 +669,7 @@ impl TimelineMovement {
             Self::Observed(row) => (&row.source, row.sequence),
             Self::Produced(row) => (&row.source, row.sequence),
             Self::Dispatched(row) => (&row.source, row.sequence),
+            Self::Returned(row) => (&row.source, row.sequence),
         };
         (&source.business_date, sequence, &source.posting.revision)
     }
@@ -629,7 +684,13 @@ impl TimelineMovement {
                     Ok(delta)
                 })
                 .transpose(),
-            Self::Dispatched(row) => Ok(Some(row.apply(projection)?)),
+            Self::Dispatched(row) if row.effective => Ok(Some(row.apply(projection)?)),
+            Self::Dispatched(_) => Ok(None),
+            Self::Returned(row) if row.effective => {
+                projection.apply(row.delta)?;
+                Ok(Some(row.delta))
+            }
+            Self::Returned(_) => Ok(None),
             Self::Observed(_) => Ok(None),
         }
     }
@@ -655,6 +716,11 @@ fn timeline(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<TimelineMov
                 .map(TimelineMovement::Dispatched),
         );
     }
+    rows.extend(
+        stored_returns(db, Some(target), as_of)?
+            .into_iter()
+            .map(TimelineMovement::Returned),
+    );
     rows.sort_by(|a, b| {
         let (date_a, sequence_a, revision_a) = a.order();
         let (date_b, sequence_b, revision_b) = b.order();
@@ -721,6 +787,15 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
             },
             TimelineMovement::Dispatched(row) => InventoryMovement {
                 kind: MovementKind::Dispatch,
+                counted: None,
+                posted_delta: row.delta.for_item(&item),
+                effective_delta,
+                reconciliation_revision: None,
+                historical_cost_per_pair: None,
+                source: row.source,
+            },
+            TimelineMovement::Returned(row) => InventoryMovement {
+                kind: MovementKind::Return,
                 counted: None,
                 posted_delta: row.delta.for_item(&item),
                 effective_delta,

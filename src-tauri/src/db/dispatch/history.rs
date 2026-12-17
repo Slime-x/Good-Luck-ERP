@@ -23,13 +23,14 @@ pub struct DispatchRecord {
     pub branch_id: Option<Uuid>,
     pub archived_stock_confirmed: bool,
     pub shortage_confirmed: bool,
+    pub effective: bool,
     pub totals: DispatchTotals,
     pub estimated_margin_at_posting: Option<Money>,
     pub account: DispatchAccountEffects,
     pub lines: Vec<DispatchLineSnapshot>,
 }
 
-pub(super) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
+pub(in crate::db) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
     let (
         source,
         revision,
@@ -66,6 +67,7 @@ pub(super) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
         .optional()?
         .ok_or(Error::EventUnavailable)?;
     let totals = DispatchTotals::new(pairs, revenue, cost)?;
+    let effective = super::is_effective(db, revision, i64::MAX)?;
     let date: BusinessDate = source.business_date.parse()?;
     let mut query = db.prepare(
         "SELECT article_id, colour_id, pairs_per_carton, carton_material_id, cartons, loose_pairs,
@@ -104,8 +106,13 @@ pub(super) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
         branch_id,
         archived_stock_confirmed,
         shortage_confirmed,
+        effective,
         estimated_margin_at_posting: totals.at_posting_loss()?,
-        account: dispatch_effects(db, revision, revenue, cost)?,
+        account: if effective {
+            dispatch_effects(db, revision, revenue, cost)?
+        } else {
+            dispatch_effects(db, revision, Money::from_paisa(0), Money::from_paisa(0))?
+        },
         totals,
         lines,
     })
@@ -148,6 +155,8 @@ pub struct DispatchSale {
     pub customer_id: Uuid,
     pub customer_name: String,
     pub branch_name: Option<String>,
+    pub article_numbers: String,
+    pub effective: bool,
     pub cartons: Pairs,
     pub loose_pairs: Pairs,
     pub pairs: Pairs,
@@ -173,7 +182,9 @@ pub(super) fn list(
         "SELECT e.event_id, e.reference, a.business_date, d.customer_id, c.name, b.name,
             (SELECT sum(cartons) FROM dispatch_lines WHERE revision = d.revision),
             (SELECT sum(loose_pairs) FROM dispatch_lines WHERE revision = d.revision),
-            d.total_pairs, d.revenue_paisa, d.estimated_cost_paisa
+            d.total_pairs, d.revenue_paisa, d.estimated_cost_paisa,
+            (SELECT group_concat(DISTINCT article.article_number) FROM dispatch_lines AS l
+             JOIN articles AS article ON article.id = l.article_id WHERE l.revision = d.revision), d.revision
          FROM dispatches AS d JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          JOIN customers AS c ON c.id = d.customer_id
@@ -200,6 +211,8 @@ pub(super) fn list(
                 customer_id: uuid_column(row, 3)?,
                 customer_name: row.get(4)?,
                 branch_name: row.get(5)?,
+                article_numbers: row.get(11)?,
+                effective: super::is_effective(db, row.get(12)?, i64::MAX)?,
                 cartons: Pairs::from_pairs(row.get(6)?),
                 loose_pairs: Pairs::from_pairs(row.get(7)?),
                 pairs: Pairs::from_pairs(row.get(8)?),
@@ -221,6 +234,7 @@ pub struct ArticleDispatch {
     pub customer_id: Uuid,
     pub customer_name: String,
     pub colours: Vec<ArticleDispatchColour>,
+    pub effective: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -232,7 +246,7 @@ pub struct ArticleDispatchColour {
 
 pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDispatch>> {
     let mut query = db.prepare(
-        "SELECT e.event_id, e.reference, a.business_date, c.id, c.name, l.colour_id, sum(l.total_pairs)
+        "SELECT e.event_id, e.reference, a.business_date, c.id, c.name, l.colour_id, sum(l.total_pairs), d.revision
          FROM dispatch_lines AS l JOIN dispatches AS d USING (revision)
          JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN customers AS c ON c.id = d.customer_id
@@ -255,6 +269,7 @@ pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDi
                 customer_id: uuid_column(row, 3)?,
                 customer_name: row.get(4)?,
                 colours: Vec::new(),
+                effective: super::is_effective(db, row.get(7)?, i64::MAX)?,
             });
         }
         history
@@ -270,8 +285,14 @@ pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDi
 }
 
 pub(super) fn verify(db: &Connection) -> Result<()> {
+    let legacy_guard = if crate::db::migration::version(db)? < 10 {
+        "OR EXISTS (SELECT 1 FROM audit_log WHERE event_id = e.event_id AND revision <> d.revision)
+         OR EXISTS (SELECT 1 FROM posted_events WHERE reverses_event_id = e.event_id)"
+    } else {
+        ""
+    };
     let inconsistent: bool = db.query_row(
-        "WITH sums AS (
+        &format!("WITH sums AS (
             SELECT revision, count(*) AS lines, max(position) AS last_position,
                 sum(total_pairs) AS pairs, sum(total_pairs * selling_price_paisa) AS revenue,
                 sum(total_pairs * estimated_cost_paisa) AS cost, max(archived_variant) AS archived
@@ -289,8 +310,7 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
                     SELECT json_extract(master_record, '$.archived') FROM audit_log
                     WHERE master_id = d.branch_id AND revision < d.revision
                     ORDER BY revision DESC LIMIT 1) IS NOT 0)
-                OR EXISTS (SELECT 1 FROM audit_log WHERE event_id = e.event_id AND revision <> d.revision)
-                OR EXISTS (SELECT 1 FROM posted_events WHERE reverses_event_id = e.event_id)
+                {legacy_guard}
                 OR d.line_count IS NOT s.lines OR d.line_count IS NOT s.last_position
                 OR d.total_pairs IS NOT s.pairs OR d.revenue_paisa IS NOT s.revenue
                 OR d.estimated_cost_paisa IS NOT s.cost OR d.archived_stock_confirmed IS NOT s.archived
@@ -305,7 +325,7 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
                         AND NOT EXISTS (SELECT 1 FROM dispatch_lines AS l
                             WHERE l.revision = m.revision AND l.colour_id = m.colour_id)
                 )
-        )",
+        )"),
         [PREFIX],
         |row| row.get(0),
     ).map_err(|_| Error::InvalidSnapshot)?;

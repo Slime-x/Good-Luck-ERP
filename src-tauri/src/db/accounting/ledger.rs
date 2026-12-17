@@ -70,7 +70,10 @@ impl Obligation {
         })
     }
 
-    fn margin(&self) -> Result<Option<Money>> {
+    pub(super) fn margin(&self) -> Result<Option<Money>> {
+        if self.kind == ObligationKind::Opening && self.face == ZERO {
+            return Ok(self.estimated_cost.map(|_| ZERO));
+        }
         self.margin_after(ZERO, ZERO)
     }
 
@@ -103,13 +106,38 @@ pub struct CustomerAccount {
     pub outstanding: Money,
     pub available_advance: Money,
     pub actual_cash: MoneyTotal,
+    pub actual_refunds: MoneyTotal,
+    pub net_actual_cash: MoneyTotal,
     pub allocated_cash: MoneyTotal,
     pub waived: MoneyTotal,
     pub dispatch_revenue: MoneyTotal,
     pub dispatch_estimated_cost: MoneyTotal,
     pub dispatch_estimated_gross_margin: MoneyTotal,
+    pub return_credits: MoneyTotal,
+    pub returned_sellable_estimated_cost: MoneyTotal,
+    pub retained_damaged_estimated_cost: MoneyTotal,
+    pub unknown_return_cost_pairs: String,
+    pub net_sales: MoneyTotal,
+    pub net_estimated_gross_margin: MoneyTotal,
     pub realised_margin: Margin,
     pub obligations: Vec<Obligation>,
+}
+
+pub(super) fn allocations_relation(db: &Connection) -> Result<&'static str> {
+    Ok(if crate::db::migration::version(db)? >= 10 {
+        "effective_customer_allocations"
+    } else {
+        "customer_allocations"
+    })
+}
+
+fn effective_dispatch_condition(db: &Connection) -> Result<&'static str> {
+    Ok(if crate::db::migration::version(db)? >= 10 {
+        "AND NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c
+           WHERE c.dispatch_revision = d.revision AND (?2 IS NULL OR c.revision < ?2))"
+    } else {
+        ""
+    })
 }
 
 pub(super) fn obligations(
@@ -117,7 +145,22 @@ pub(super) fn obligations(
     customer: Uuid,
     before: Option<i64>,
 ) -> Result<Vec<Obligation>> {
-    let mut query = db.prepare(
+    let allocations = allocations_relation(db)?;
+    let effective = effective_dispatch_condition(db)?;
+    let (credit, reversed_cost) = if crate::db::migration::version(db)? >= 10 {
+        (
+            "coalesce((SELECT sum(credit_paisa) FROM effective_return_obligation_effects AS effects
+                 WHERE (effects.opening_revision = t.revision AND t.kind = 'opening'
+                     OR effects.dispatch_revision = t.revision AND t.kind = 'dispatch')
+                 AND effects.customer_id = ?1 AND (?2 IS NULL OR effects.revision < ?2)), 0)",
+            "coalesce((SELECT sum(cost_reversal_paisa) FROM effective_return_obligation_effects
+                 WHERE dispatch_revision = t.revision AND t.kind = 'dispatch'
+                 AND (?2 IS NULL OR revision < ?2)), 0)",
+        )
+    } else {
+        ("0", "0")
+    };
+    let mut query = db.prepare(&format!(
         "WITH opening AS (
             SELECT o.revision, o.amount_paisa AS face, o.historical_cost_paisa AS cost
             FROM opening_accounts AS o WHERE o.party_id = ?1 AND o.party_kind = 'customer'
@@ -130,27 +173,31 @@ pub(super) fn obligations(
             UNION ALL
             SELECT d.revision, o.face_paisa, d.estimated_cost_paisa, 'dispatch'
             FROM dispatch_obligations AS o JOIN dispatches AS d ON d.revision = o.dispatch_revision
-            WHERE o.customer_id = ?1 AND (?2 IS NULL OR d.revision < ?2)
+            WHERE o.customer_id = ?1 AND (?2 IS NULL OR d.revision < ?2) {effective}
         )
-        SELECT t.revision, t.face, t.cost, t.kind, e.event_id, e.reference, a.business_date,
+        SELECT t.revision, t.face - {credit}, t.cost - {reversed_cost}, t.kind, e.event_id, e.reference, a.business_date,
             coalesce(sum(x.cash_paisa), 0), coalesce(sum(x.waiver_paisa), 0)
         FROM targets AS t JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
-        LEFT JOIN customer_allocations AS x ON x.customer_id = ?1
+        LEFT JOIN {allocations} AS x ON x.customer_id = ?1
             AND (x.opening_revision = t.revision AND t.kind = 'opening'
                 OR x.dispatch_revision = t.revision AND t.kind = 'dispatch')
             AND (?2 IS NULL OR x.revision < ?2)
         GROUP BY t.revision, t.kind ORDER BY a.business_date, e.sequence",
-    )?;
+    ))?;
     let mut rows = query.query(params![customer.to_string(), before])?;
     let mut obligations = Vec::new();
     while let Some(row) = rows.next()? {
-        let face = Money::from_paisa(row.get(1)?);
+        let face = Money::from_paisa(row.get(1)?).nonnegative()?;
         let allocated_cash = Money::from_paisa(row.get(7)?);
         let waived = Money::from_paisa(row.get(8)?);
         obligations.push(Obligation {
             revision: row.get(0)?,
             face,
-            estimated_cost: row.get::<_, Option<i64>>(2)?.map(Money::from_paisa),
+            estimated_cost: row
+                .get::<_, Option<i64>>(2)?
+                .map(Money::from_paisa)
+                .map(Money::nonnegative)
+                .transpose()?,
             kind: match row.get::<_, String>(3)?.as_str() {
                 "opening" => ObligationKind::Opening,
                 "dispatch" => ObligationKind::Dispatch,
@@ -175,16 +222,33 @@ pub(super) fn funding(
     customer: Uuid,
     before: Option<i64>,
 ) -> Result<Vec<Funding>> {
-    let mut query = db.prepare(
-        "SELECT r.revision, e.event_id, e.reference, a.business_date, r.cash_paisa,
-            r.cash_paisa - coalesce(sum(x.cash_paisa), 0)
-         FROM customer_receipts AS r JOIN audit_log AS a USING (revision)
+    let allocations = allocations_relation(db)?;
+    let (refunds, effective_cash) = if crate::db::migration::version(db)? >= 10 {
+        (
+            "coalesce((SELECT sum(cash_paisa) FROM customer_refund_sources
+           WHERE receipt_revision = r.revision AND (?2 IS NULL OR revision < ?2)), 0)",
+            "coalesce((SELECT cash_paisa FROM customer_receipt_financial_corrections
+            WHERE receipt_revision = original.revision AND (?2 IS NULL OR revision < ?2)
+            ORDER BY revision DESC LIMIT 1), original.cash_paisa)",
+        )
+    } else {
+        ("0", "original.cash_paisa")
+    };
+    let mut query = db.prepare(&format!(
+        "WITH cash_source AS (
+            SELECT original.revision, {effective_cash} AS cash_paisa
+            FROM customer_receipts AS original WHERE original.customer_id = ?1
+                AND (?2 IS NULL OR original.revision < ?2)
+         )
+         SELECT r.revision, e.event_id, e.reference, a.business_date, r.cash_paisa,
+            r.cash_paisa - coalesce(sum(x.cash_paisa), 0) - {refunds}
+         FROM cash_source AS r JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
-         LEFT JOIN customer_allocations AS x ON x.receipt_revision = r.revision
+         LEFT JOIN {allocations} AS x ON x.receipt_revision = r.revision
             AND (?2 IS NULL OR x.revision < ?2)
-         WHERE r.customer_id = ?1 AND r.cash_paisa > 0 AND (?2 IS NULL OR r.revision < ?2)
+         WHERE r.cash_paisa > 0
          GROUP BY r.revision ORDER BY a.business_date, e.sequence",
-    )?;
+    ))?;
     let rows = query.query_map(params![customer.to_string(), before], |row| {
         Ok(Funding {
             revision: row.get(0)?,
@@ -225,7 +289,48 @@ pub(super) fn account(
     let funding = funding(db, customer, before)?;
     let available_advance = available(&funding)?;
     let actual_cash: i128 = funding.iter().map(|row| i128::from(row.cash.paisa())).sum();
-    let allocated_cash = actual_cash - i128::from(available_advance.paisa());
+    let has_returns = crate::db::migration::version(db)? >= 10;
+    let mut actual_refunds = 0_i128;
+    let mut return_credits = 0_i128;
+    let mut return_cost = 0_i128;
+    let mut retained_damage_cost = 0_i128;
+    let mut unknown_return_pairs = 0_i128;
+    if has_returns {
+        let mut query = db.prepare(
+            "SELECT f.cash_paisa FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
+             WHERE r.customer_id = ?1 AND (?2 IS NULL OR f.revision < ?2)",
+        )?;
+        for amount in query.query_map(params![customer.to_string(), before], |row| {
+            row.get::<_, i64>(0)
+        })? {
+            actual_refunds += i128::from(amount?);
+        }
+        let mut query = db.prepare(
+            "SELECT l.credit_paisa, l.cost_per_pair_paisa, l.packed_pairs, l.unpacked_pairs, l.damaged_pairs
+             FROM customer_return_lines AS l JOIN customer_returns AS r USING (revision)
+             WHERE r.customer_id = ?1 AND (?2 IS NULL OR r.revision < ?2)
+                AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = r.revision
+                     AND (?2 IS NULL OR v.revision < ?2))",
+        )?;
+        let mut rows = query.query(params![customer.to_string(), before])?;
+        while let Some(row) = rows.next()? {
+            return_credits += i128::from(row.get::<_, i64>(0)?);
+            let sellable = i128::from(row.get::<_, i64>(2)?) + i128::from(row.get::<_, i64>(3)?);
+            let damaged = i128::from(row.get::<_, i64>(4)?);
+            if let Some(cost) = row.get::<_, Option<i64>>(1)? {
+                return_cost = return_cost
+                    .checked_add(i128::from(cost) * sellable)
+                    .ok_or(Error::Overflow)?;
+                retained_damage_cost = retained_damage_cost
+                    .checked_add(i128::from(cost) * damaged)
+                    .ok_or(Error::Overflow)?;
+            } else {
+                unknown_return_pairs += sellable + damaged;
+            }
+        }
+    }
+    let net_actual_cash = actual_cash - actual_refunds;
+    let allocated_cash = net_actual_cash - i128::from(available_advance.paisa());
     let mut waived = 0_i128;
     let mut reconciled_cash = 0_i128;
     let mut unknown_cash = ZERO;
@@ -235,7 +340,7 @@ pub(super) fn account(
         waived += i128::from(row.waived.paisa());
         reconciled_cash += i128::from(row.allocated_cash.paisa());
         // A zero opening balance carries no obligation or operational loss.
-        if row.face == ZERO {
+        if row.face == ZERO && row.kind == ObligationKind::Opening {
             continue;
         }
         if let Some(margin) = row.margin()? {
@@ -249,10 +354,17 @@ pub(super) fn account(
         return Err(Error::Storage);
     }
 
-    let mut query = db.prepare(
-        "SELECT revenue_paisa, estimated_cost_paisa FROM dispatches
-         WHERE customer_id = ?1 AND (?2 IS NULL OR revision < ?2)",
-    )?;
+    let free_sale_recovered_cost = if has_returns {
+        "coalesce((SELECT sum(cost_reversal_paisa) FROM effective_return_obligation_effects AS x
+           WHERE x.dispatch_revision = d.revision AND (?2 IS NULL OR x.revision < ?2)), 0)"
+    } else {
+        "0"
+    };
+    let effective = effective_dispatch_condition(db)?;
+    let mut query = db.prepare(&format!(
+        "SELECT revenue_paisa, estimated_cost_paisa, {free_sale_recovered_cost} FROM dispatches AS d
+         WHERE customer_id = ?1 AND (?2 IS NULL OR revision < ?2) {effective}",
+    ))?;
     let mut rows = query.query(params![customer.to_string(), before])?;
     let mut revenue = 0_i128;
     let mut estimated_cost = 0_i128;
@@ -262,7 +374,7 @@ pub(super) fn account(
         revenue += sale;
         estimated_cost += cost;
         if sale == 0 {
-            known_margin -= cost;
+            known_margin -= cost - i128::from(row.get::<_, i64>(2)?);
         }
     }
     Ok(CustomerAccount {
@@ -272,11 +384,21 @@ pub(super) fn account(
         outstanding,
         available_advance,
         actual_cash: MoneyTotal::from_paisa(actual_cash),
+        actual_refunds: MoneyTotal::from_paisa(actual_refunds),
+        net_actual_cash: MoneyTotal::from_paisa(net_actual_cash),
         allocated_cash: MoneyTotal::from_paisa(allocated_cash),
         waived: MoneyTotal::from_paisa(waived),
         dispatch_revenue: MoneyTotal::from_paisa(revenue),
         dispatch_estimated_cost: MoneyTotal::from_paisa(estimated_cost),
         dispatch_estimated_gross_margin: MoneyTotal::from_paisa(revenue - estimated_cost),
+        return_credits: MoneyTotal::from_paisa(return_credits),
+        returned_sellable_estimated_cost: MoneyTotal::from_paisa(return_cost),
+        retained_damaged_estimated_cost: MoneyTotal::from_paisa(retained_damage_cost),
+        unknown_return_cost_pairs: unknown_return_pairs.to_string(),
+        net_sales: MoneyTotal::from_paisa(revenue - return_credits),
+        net_estimated_gross_margin: MoneyTotal::from_paisa(
+            revenue - return_credits - estimated_cost + return_cost,
+        ),
         realised_margin: Margin {
             known: MoneyTotal::from_paisa(known_margin),
             unknown_cash,

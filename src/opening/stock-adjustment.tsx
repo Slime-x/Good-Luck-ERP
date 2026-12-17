@@ -1,4 +1,6 @@
 import { Details, Field, Message, Section, Table, Text } from '../master/ui'
+import { Button } from '../components/ui/button'
+import type { TabId } from '../workspace/record-tabs'
 import { value } from '../master/editor'
 import {
   openingInventory,
@@ -283,6 +285,7 @@ const movementNames = {
   count: 'Physical count',
   production: 'Shoe production',
   dispatch: 'Dispatch',
+  return: 'Customer return',
 }
 
 function describe(
@@ -310,9 +313,11 @@ function describe(
 export function MovementHistory({
   state,
   selection,
+  onOpen,
 }: {
   state: InventoryState
   selection: StockSelection
+  onOpen?: (tab: TabId) => void
 }) {
   return (
     <Section title="Stock movement history">
@@ -335,17 +340,44 @@ export function MovementHistory({
               movement.effectiveDelta &&
               describe(selection, movement.effectiveDelta, true)
             const cost = movement.historicalCostPerPair
+            const { eventId, reference } = movement.source.posting
+            const related =
+              movement.kind === 'dispatch' || movement.kind === 'return'
+                ? (`${movement.kind}:${eventId}` as const)
+                : undefined
             return (
               <tr key={movement.source.posting.revision}>
                 <td>{movement.source.businessDate}</td>
-                <td>{movement.source.posting.reference}</td>
+                <td>
+                  {onOpen && related ? (
+                    <Button
+                      className="underline underline-offset-2"
+                      onClick={() => onOpen(related)}
+                    >
+                      {reference}
+                    </Button>
+                  ) : (
+                    reference
+                  )}
+                </td>
                 <td>
                   {movementNames[movement.kind]}
                   {!projected && (
                     <span className="block text-xs text-muted-foreground">
-                      Superseded
+                      {movement.kind === 'return'
+                        ? 'Voided'
+                        : movement.kind === 'dispatch'
+                          ? 'Cancelled'
+                          : 'Superseded'}
                     </span>
                   )}
+                  {projected &&
+                    movement.reconciliationRevision &&
+                    projected !== posted && (
+                      <span className="block text-xs text-muted-foreground">
+                        Reconciled
+                      </span>
+                    )}
                   {(movement.kind === 'opening' ||
                     movement.kind === 'openingCorrection') &&
                     selection.kind === 'finished' && (
@@ -362,8 +394,8 @@ export function MovementHistory({
                     : '—'}
                 </td>
                 <td>
-                  {projected ?? posted}
-                  {projected && projected !== posted && (
+                  {projected ?? 'No current adjustment'}
+                  {projected !== posted && (
                     <span className="block text-xs text-muted-foreground">
                       Posted adjustment · {posted}
                     </span>

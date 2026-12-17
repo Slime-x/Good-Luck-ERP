@@ -127,7 +127,7 @@ def main(path):
     with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() in ((8,), (9,), (10,))
         assert db.execute(
             """SELECT count(*) FROM customer_receipt_audit_state s
                LEFT JOIN customer_receipt_audit a USING (revision)

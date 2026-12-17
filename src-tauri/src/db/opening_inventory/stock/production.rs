@@ -79,6 +79,7 @@ enum Step {
         lines: Vec<Line>,
     },
     Dispatch(dispatch::StoredDispatch),
+    Return(super::ReturnMovement),
 }
 
 type MovementKey = (i64, Uuid);
@@ -171,6 +172,10 @@ fn pack(stock: &mut Projection, produced: i64, capacity: i64) -> Result<(Quantit
 }
 
 fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
+    replay_excluding_event(db, as_of, None)
+}
+
+fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -> Result<Replay> {
     // Load the effective production source and the effective physical stock anchors at
     // the same revision. Group by business date and the original event sequence.
     let mut steps = BTreeMap::<(String, i64), Vec<Step>>::new();
@@ -214,11 +219,24 @@ fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
     if migration::version(db)? >= 6 {
         for row in dispatch::stored(db, None, as_of)? {
             targets.insert(row.target);
+            if !row.effective || excluded == Some(row.source.posting.event_id) {
+                continue;
+            }
             steps
                 .entry((row.source.business_date.clone(), row.sequence))
                 .or_default()
                 .push(Step::Dispatch(row));
         }
+    }
+    for row in super::stored_returns(db, None, as_of)? {
+        targets.insert(row.target);
+        if !row.effective || excluded == Some(row.source.posting.event_id) {
+            continue;
+        }
+        steps
+            .entry((row.source.business_date.clone(), row.sequence))
+            .or_default()
+            .push(Step::Return(row));
     }
     for target in targets {
         for anchor in super::stored(db, target, as_of)?
@@ -255,12 +273,19 @@ fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
             Step::Dispatch(row) => {
                 row.apply(result.stock.entry(row.target).or_default())?;
             }
+            Step::Return(row) => result
+                .stock
+                .entry(row.target)
+                .or_default()
+                .apply(row.delta)?,
         }
     }
     Ok(result)
 }
 
 struct Reconciliation {
+    before_revision: i64,
+    after_revision: i64,
     before: Replay,
     after: Replay,
     changes: Movements,
@@ -270,12 +295,18 @@ impl Reconciliation {
     fn plan(db: &Connection, revision: i64) -> Result<Self> {
         let before = replay(db, revision - 1)?;
         let after = replay(db, revision)?;
+        Ok(Self::between(revision - 1, before, revision, after))
+    }
+
+    fn between(before_revision: i64, before: Replay, after_revision: i64, after: Replay) -> Self {
         let changes = movement_changes(&before.effects, &after.effects);
-        Ok(Self {
+        Self {
+            before_revision,
+            after_revision,
             before,
             after,
             changes,
-        })
+        }
     }
 
     fn shortages(before: &Replay, after: &Replay) -> Vec<CartonShortage> {
@@ -309,8 +340,12 @@ impl Reconciliation {
         warnings
     }
 
-    fn impact(&self, db: &Connection, revision: i64) -> Result<ProductionImpact> {
-        let mut items = BTreeMap::new();
+    fn impact(&self, db: &Connection, additional_colours: &[Uuid]) -> Result<ProductionImpact> {
+        let mut items: BTreeMap<_, _> = additional_colours
+            .iter()
+            .copied()
+            .map(|id| (id, InventoryTarget::Finished { colour_id: id }))
+            .collect();
         let mut movements = Vec::new();
         // Pair replacement rows with their old source when the business date stays the same.
         let mut by_event = BTreeMap::new();
@@ -359,14 +394,14 @@ impl Reconciliation {
             let before = if self.before.stock.contains_key(&id) {
                 self.before.balance(id)
             } else {
-                super::balance_at(db, id, revision - 1, "9999-12-31")?
+                super::balance_at(db, id, self.before_revision, "9999-12-31")?
             };
             let after = if self.after.stock.contains_key(&id) {
                 self.after.balance(id)
             } else {
                 // This source disappeared from replay. Its physical anchors still apply.
                 let mut balance = Projection::default();
-                let mut anchors = super::stored(db, id, revision)?;
+                let mut anchors = super::stored(db, id, self.after_revision)?;
                 anchors.sort_by(|a, b| {
                     (&a.source.business_date, a.sequence)
                         .cmp(&(&b.source.business_date, b.sequence))
@@ -429,7 +464,7 @@ pub(in crate::db) fn reconcile_production(
     confirmed: Option<bool>,
 ) -> Result<ProductionImpact> {
     let planned = Reconciliation::plan(db, revision)?;
-    let impact = planned.impact(db, revision)?;
+    let impact = planned.impact(db, &[])?;
     if let Some(confirmed) = confirmed {
         if !confirmed && !impact.shortages.is_empty() {
             return Err(Error::CartonShortage);
@@ -437,6 +472,58 @@ pub(in crate::db) fn reconcile_production(
         planned.record(db, revision)?;
     }
     Ok(impact)
+}
+
+pub(in crate::db) fn preview_dispatch_removal(
+    db: &Connection,
+    revision: i64,
+    event_id: Uuid,
+) -> Result<(Vec<MovementChange>, ProductionImpact)> {
+    let mut colours = Vec::new();
+    let mut removed = Vec::new();
+    for row in dispatch::stored(db, None, revision)? {
+        if !row.effective || row.source.posting.event_id != event_id {
+            continue;
+        }
+        colours.push(row.target);
+        let (item, _) = InventoryTarget::Finished {
+            colour_id: row.target,
+        }
+        .resolve(db)?;
+        removed.push(MovementChange {
+            before: row.delta.for_item(&item),
+            after: Quantity::default().for_item(&item),
+            item,
+            event_id,
+            business_date: row.source.business_date,
+            reference: row.source.posting.reference,
+        });
+    }
+    Ok((removed, preview_removal(db, revision, event_id, &colours)?))
+}
+
+pub(in crate::db) fn preview_return_removal(
+    db: &Connection,
+    revision: i64,
+    event_id: Uuid,
+) -> Result<ProductionImpact> {
+    let colours: Vec<_> = super::stored_returns(db, None, revision)?
+        .into_iter()
+        .filter(|row| row.effective && row.source.posting.event_id == event_id)
+        .map(|row| row.target)
+        .collect();
+    preview_removal(db, revision, event_id, &colours)
+}
+
+fn preview_removal(
+    db: &Connection,
+    revision: i64,
+    event_id: Uuid,
+    colours: &[Uuid],
+) -> Result<ProductionImpact> {
+    let before = replay(db, revision)?;
+    let after = replay_excluding_event(db, revision, Some(event_id))?;
+    Reconciliation::between(revision, before, revision, after).impact(db, colours)
 }
 
 pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Result<()> {
@@ -449,12 +536,17 @@ pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Re
     } else {
         ""
     };
+    let returned = if version >= 10 {
+        "OR EXISTS (SELECT 1 FROM customer_return_lines WHERE colour_id = m.target_id)"
+    } else {
+        ""
+    };
     let affects_production: bool = db.query_row(
         &format!(
             "SELECT EXISTS (
             SELECT 1 FROM inventory_movements AS m WHERE m.revision = ?1 AND (
                 EXISTS (SELECT 1 FROM production_lines WHERE colour_id = m.target_id)
-                {dispatches}
+                {dispatches} {returned}
                 OR EXISTS (
                     SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL
                 ) AND EXISTS (SELECT 1 FROM production_writes WHERE department = 'shoe')
@@ -546,13 +638,24 @@ pub(super) fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<St
 }
 
 pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
-    let (dispatch_writes, shortage) = if migration::version(db)? >= 6 {
+    let version = migration::version(db)?;
+    let (dispatch_writes, shortage) = if version >= 6 {
         ("UNION SELECT revision FROM dispatches
           UNION SELECT m.revision FROM inventory_movements AS m WHERE EXISTS (
               SELECT 1 FROM dispatch_stock_movements WHERE colour_id = m.target_id AND revision < m.revision
           )", "shortage_pairs")
     } else {
         ("", "0")
+    };
+    let returned = if version >= 10 {
+        "UNION SELECT revision FROM customer_returns
+         UNION SELECT revision FROM customer_return_voids
+         UNION SELECT revision FROM dispatch_cancellations
+         UNION SELECT m.revision FROM inventory_movements AS m WHERE EXISTS (
+            SELECT 1 FROM customer_return_lines WHERE colour_id = m.target_id AND revision < m.revision
+         )"
+    } else {
+        ""
     };
     let mut writes = db.prepare(&format!(
         "SELECT revision FROM production_writes WHERE department = 'shoe'
@@ -563,12 +666,29 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
             OR EXISTS (SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL)
          )
          UNION SELECT revision FROM production_stock_movements
-         {dispatch_writes}
+         {dispatch_writes} {returned}
          ORDER BY revision"
     ))?;
     let mut stored = db.prepare(&format!(
         "SELECT production_revision, target_id, packed_pairs, unpacked_pairs, material_millionths, {shortage}
          FROM production_stock_movements WHERE revision = ?1",
+    ))?;
+    // The return and cancellation verifiers also validate these stored requests and their fingerprints.
+    let correction_approvals = if version >= 10 {
+        "UNION ALL SELECT 1 FROM customer_returns
+         WHERE revision = ?1 AND json_type(request, '$.allowCartonShortage') = 'true'
+         UNION ALL SELECT 1 FROM customer_return_voids
+         WHERE revision = ?1 AND json_type(request, '$.allowCartonShortage') = 'true'
+         UNION ALL SELECT 1 FROM dispatch_cancellations
+         WHERE revision = ?1 AND json_type(request, '$.allowCartonShortage') = 'true'"
+    } else {
+        ""
+    };
+    let mut shortage_approved = db.prepare(&format!(
+        "SELECT EXISTS (
+             SELECT 1 FROM production_writes WHERE revision = ?1 AND shortage_confirmed = 1
+             {correction_approvals}
+         )",
     ))?;
     let mut previous = Replay::default();
     for revision in writes.query_map([], |row| row.get(0))? {
@@ -595,13 +715,7 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
             return Err(Error::InvalidSnapshot);
         }
         if !Reconciliation::shortages(&previous, &after).is_empty()
-            && !db.query_row(
-                "SELECT EXISTS (
-                    SELECT 1 FROM production_writes WHERE revision = ?1 AND shortage_confirmed = 1
-                 )",
-                [revision],
-                |row| row.get::<_, bool>(0),
-            )?
+            && !shortage_approved.query_row([revision], |row| row.get::<_, bool>(0))?
         {
             return Err(Error::InvalidSnapshot);
         }

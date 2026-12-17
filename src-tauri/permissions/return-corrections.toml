@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-return-corrections"
+description = "Quote and post customer returns and refunds, preview dispatch stock replay and correct receipt methods and notes."
+commands.allow = ["quote_linked_return", "return_dispatch_quantities", "customer_return_history", "article_returns", "customer_return_record", "refundable_returns", "customer_refund_history", "correction_history", "preview_customer_return", "write_customer_return", "preview_customer_refund", "write_customer_refund", "preview_customer_return_void", "write_customer_return_void", "preview_dispatch_void_stock", "preview_dispatch_cancellation", "write_dispatch_cancellation", "preview_receipt_metadata_correction", "write_receipt_metadata_correction", "receipt_metadata_history", "preview_receipt_cash_correction", "write_receipt_cash_correction"]

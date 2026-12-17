@@ -13,7 +13,7 @@ export function useArticleDispatches(id: string) {
 
 export function dispatchedByColour(records: ArticleDispatch[]) {
   const totals = new Map<string, bigint>()
-  for (const { colours } of records)
+  for (const { colours } of records.filter((row) => row.effective !== false))
     for (const { colourId, pairs } of colours)
       totals.set(colourId, (totals.get(colourId) ?? 0n) + BigInt(pairs))
   return totals
@@ -81,6 +81,9 @@ export function ArticleDispatchHistory({
                             reference={row.reference}
                             onOpen={onOpen}
                           />
+                          {row.effective === false && (
+                            <span className="text-xs">Cancelled</span>
+                          )}
                         </td>
                         <td>
                           <Button

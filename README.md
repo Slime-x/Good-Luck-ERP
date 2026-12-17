@@ -2,6 +2,8 @@
 
 Local desktop workspace for Good Luck Footwear. M01 provides the sidebar, tabs, module search and Obsidian light and dark themes. M02 adds the local SQLite and recovery foundation. M03 provides the catalogue, materials, locations, customers and suppliers. M04 adds opening accounts, opening inventory and audited physical counts. M05 adds shoe and upper production, carton reconciliation and article stock tabs.
 
+The M08 development checkpoint covers the verified returns, refunds and supported correction workflows. Final production release and real-data migration are blocked by the open [CORR-01 historical correction register](docs/CORR-01.md).
+
 ## Launch on Linux
 
 From the repository root with the [Linux prerequisites](docs/M00_SETUP.md) installed, run `npm ci` once to install the locked frontend dependencies. The next two commands build and open the app with its assets bundled locally.

@@ -173,7 +173,7 @@ try {
     'Account failed reconciliation',
   )
   const snapshot = await invoke('create_database_snapshot')
-  check(snapshot.schemaVersion === 8, 'Accounting snapshot failed')
+  check(snapshot.schemaVersion === 10, 'Accounting snapshot failed')
   result.textContent = 'Accounting IPC checks passed'
 } catch (error) {
   result.textContent = `Accounting IPC check failed: ${error.message ?? error}`

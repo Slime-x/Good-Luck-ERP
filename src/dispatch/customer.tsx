@@ -1,3 +1,5 @@
+import { ReturnHistory } from '../returns/workspace'
+import { RefundHistory } from '../returns/refunds'
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
 import { Dialog } from '../components/ui/dialog'
@@ -19,7 +21,7 @@ import { DispatchLink } from './history'
 
 type Calendar = 'bs' | 'ad'
 type OpenTab = (id: TabId) => void
-type View = 'Ledger' | 'Dispatches' | 'Payments'
+type View = 'Ledger' | 'Dispatches' | 'Payments' | 'Returns' | 'Refunds'
 
 const amount = (value: string) => (value === '0.00' ? '—' : npr(value))
 const labels = {
@@ -27,6 +29,11 @@ const labels = {
   dispatch: 'Dispatch',
   payment: 'Payment',
   settlement: 'Settlement',
+  return: 'Return credit',
+  refund: 'Cash refund',
+  dispatchCorrection: 'Dispatch correction',
+  receiptCorrection: 'Receipt correction',
+  returnVoid: 'Return void',
 }
 
 export function CustomerDispatches({
@@ -67,7 +74,9 @@ export function CustomerDispatches({
         aria-label="Account history view"
         className="flex flex-wrap gap-2"
       >
-        {(['Ledger', 'Dispatches', 'Payments'] as const).map((name) => (
+        {(
+          ['Ledger', 'Dispatches', 'Payments', 'Returns', 'Refunds'] as const
+        ).map((name) => (
           <Button
             key={name}
             variant={view === name ? 'primary' : 'outline'}
@@ -111,6 +120,12 @@ export function CustomerDispatches({
           onOpen={onOpen}
         />
       )}
+      {view === 'Returns' && (
+        <ReturnHistory customerId={customerId} onOpen={onOpen} />
+      )}
+      {view === 'Refunds' && (
+        <RefundHistory customerId={customerId} onOpen={onOpen} />
+      )}
       {opening && (
         <OpeningDetail
           customerId={customerId}
@@ -140,7 +155,37 @@ function AccountTotals({
             ['Available advance', npr(lifetime.availableAdvance)],
             ['Opening customer balance', npr(lifetime.openingDue)],
             ['Total dispatch value', npr(lifetime.dispatchRevenue)],
+            [
+              'Estimated production cost at dispatch',
+              npr(lifetime.dispatchEstimatedCost),
+            ],
             ['Actual cash received', npr(lifetime.actualCash)],
+            ['Actual cash refunded', npr(lifetime.actualRefunds ?? '0')],
+            [
+              'Net cash retained',
+              npr(lifetime.netActualCash ?? lifetime.actualCash),
+            ],
+            ['Return credits', npr(lifetime.returnCredits ?? '0')],
+            ['Net sales', npr(lifetime.netSales ?? lifetime.dispatchRevenue)],
+            [
+              'Estimated cost reversed',
+              npr(lifetime.returnedSellableEstimatedCost ?? '0'),
+            ],
+            [
+              'Known damaged-stock cost retained',
+              npr(lifetime.retainedDamagedEstimatedCost ?? '0'),
+            ],
+            [
+              'Returned pairs with unknown cost',
+              lifetime.unknownReturnCostPairs ?? '0',
+            ],
+            [
+              'Known net estimated gross margin',
+              npr(
+                lifetime.netEstimatedGrossMargin ??
+                  lifetime.dispatchEstimatedGrossMargin,
+              ),
+            ],
             ['Debt waived', npr(lifetime.waived)],
             [
               'Estimated gross margin at dispatch',
@@ -168,10 +213,34 @@ function AccountTotals({
               ],
               ['Dispatch value in period', npr(period.dispatchRevenue)],
               ['Actual cash received in period', npr(period.actualCash)],
+              [
+                'Actual cash refunded in period',
+                npr(period.cashRefunds ?? '0'),
+              ],
+              [
+                'Net cash retained in period',
+                npr(period.netActualCash ?? period.actualCash),
+              ],
+              ['Return credits in period', npr(period.returnCredits ?? '0')],
+              [
+                'Net sales in period',
+                npr(period.netSales ?? period.dispatchRevenue),
+              ],
+              [
+                'Estimated cost reversed in period',
+                npr(period.returnedSellableEstimatedCost ?? '0'),
+              ],
+              [
+                'Known net estimated gross margin in period',
+                npr(period.estimatedGrossMargin),
+              ],
               ['Debt waived in period', npr(period.waived)],
               [
                 'Estimated gross margin at dispatch in period',
-                npr(period.estimatedGrossMargin),
+                npr(
+                  period.dispatchEstimatedGrossMargin ??
+                    period.estimatedGrossMargin,
+                ),
               ],
               [
                 'Estimated realised gross margin in period',
@@ -212,13 +281,16 @@ function Activity({
             'Type and advance activity',
             'Charged',
             'Cash received',
+            'Cash refunded',
+            'Return credit',
             'Waived',
+            'Estimated realised margin change',
             'Outstanding',
             'Advance',
           ]}
         >
           {page.map((row) => (
-            <tr key={row.eventId}>
+            <tr key={row.revision ?? row.eventId}>
               <td className="whitespace-nowrap">{row.dates[calendar]}</td>
               <td>
                 {row.kind === 'opening' ? (
@@ -234,15 +306,60 @@ function Activity({
                     reference={row.reference}
                     onOpen={onOpen}
                   />
-                ) : (
+                ) : row.kind === 'payment' || row.kind === 'settlement' ? (
                   <PaymentLink row={row} onOpen={onOpen} />
+                ) : row.kind === 'return' || row.kind === 'refund' ? (
+                  <Button
+                    className="underline"
+                    onClick={() =>
+                      onOpen(
+                        `${row.kind === 'return' ? 'return' : 'refund'}:${row.eventId}`,
+                      )
+                    }
+                  >
+                    {row.reference}
+                  </Button>
+                ) : (
+                  row.reference
+                )}
+                {row.original && (
+                  <div>
+                    <Button
+                      className="underline text-xs"
+                      onClick={() => {
+                        if (row.original)
+                          onOpen(`${row.original.kind}:${row.original.eventId}`)
+                      }}
+                    >
+                      {row.original.reference}
+                    </Button>
+                  </div>
                 )}
               </td>
               <td>
-                {labels[row.kind]}
+                {row.kind === 'dispatchCorrection' &&
+                row.audit?.action === 'reverse'
+                  ? 'Dispatch reversal'
+                  : labels[row.kind]}
+                {row.audit && (
+                  <div className="text-xs text-muted-foreground">
+                    <div>{row.audit.reason}</div>
+                    {row.audit.effectiveCash != null && (
+                      <div>
+                        Effective receipt {npr(row.audit.effectiveCash)}
+                      </div>
+                    )}
+                    <div className="whitespace-nowrap">
+                      Recorded {row.audit.recordedAtUtc} UTC
+                    </div>
+                  </div>
+                )}
                 {row.advanceCreated !== '0.00' && (
                   <div className="text-xs">
-                    Advance received {npr(row.advanceCreated)}
+                    {row.kind === 'return'
+                      ? 'Advance from return'
+                      : 'Advance received'}{' '}
+                    {npr(row.advanceCreated)}
                   </div>
                 )}
                 {row.advanceApplied !== '0.00' && (
@@ -258,7 +375,16 @@ function Activity({
                 {amount(row.cashReceived)}
               </td>
               <td className="whitespace-nowrap tabular-nums">
+                {amount(row.cashRefunded ?? '0.00')}
+              </td>
+              <td className="whitespace-nowrap tabular-nums">
+                {amount(row.returnCredit ?? '0.00')}
+              </td>
+              <td className="whitespace-nowrap tabular-nums">
                 {amount(row.waived)}
+              </td>
+              <td className="whitespace-nowrap tabular-nums">
+                {amount(row.realisedMarginChange ?? '0.00')}
               </td>
               <td className="whitespace-nowrap tabular-nums">
                 {npr(row.balance.outstanding)}
@@ -322,7 +448,10 @@ function CustomerSales({
                       </td>
                       <td>{row.dates[calendar]}</td>
                       <td>{row.branchName ?? '—'}</td>
-                      <td>{row.pairs}</td>
+                      <td>
+                        {row.pairs}
+                        {row.effective === false && ' · Cancelled'}
+                      </td>
                       <td>{npr(row.revenue)}</td>
                     </tr>
                   ))}

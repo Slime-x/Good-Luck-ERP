@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 
 import type { CalendarDates } from './database'
 import type { Posting, Source } from './opening-inventory'
+import type { ProductionImpact, StockMovementChange } from './production'
 
 // Quantities are whole pairs or cartons. Monetary strings are exact decimal NPR.
 export type DispatchDraft = {
@@ -90,7 +91,7 @@ export type DispatchPreview = DispatchDetails & {
   advanceApplications: AdvanceApplication[]
 }
 
-type AdvanceApplication = {
+export type AdvanceApplication = {
   receiptId: string
   receiptReference: string
   receiptDate: string
@@ -100,6 +101,7 @@ type AdvanceApplication = {
 
 export type DispatchRecord = DispatchDetails & {
   source: Source
+  effective?: boolean
   archivedStockConfirmed: boolean
   shortageConfirmed: boolean
   account: {
@@ -108,7 +110,41 @@ export type DispatchRecord = DispatchDetails & {
     outstanding: string
     estimatedRealisedMargin: string
     advanceApplications: AdvanceApplication[]
+    advanceApplicationsAtPosting?: AdvanceApplication[] | null
   }
+}
+
+export type DispatchVoidStockPreview = {
+  dataRevision: string
+  dispatch: Source
+  removedMovements: StockMovementChange[]
+  stock: ProductionImpact
+}
+
+export type DispatchCancellationDraft = {
+  dispatchId: string
+  operation: 'void' | 'reverse'
+  reason: string
+}
+
+export type DispatchCancellationPreview = {
+  stock: DispatchVoidStockPreview
+  reason: string
+  originalPairs: string
+  salesReduction: string
+  estimatedCostReduction: string
+  outstandingBefore: string
+  outstandingAfter: string
+  realisedMarginChange: string
+}
+
+export type DispatchCancellationWrite = {
+  requestId: string
+  expectedDataRevision: string
+  expectedDispatchRevision: string
+  confirmed: boolean
+  allowCartonShortage?: boolean
+  draft: DispatchCancellationDraft
 }
 
 export const dispatch = {
@@ -133,6 +169,16 @@ export const dispatch = {
   write: (input: DispatchWrite) => invoke<Posting>('write_dispatch', { input }),
   record: (eventId: string) =>
     invoke<DispatchRecord>('dispatch_record', { eventId }),
+  previewVoidStock: (eventId: string) =>
+    invoke<DispatchVoidStockPreview>('preview_dispatch_void_stock', {
+      eventId,
+    }),
+  previewCancellation: (input: DispatchCancellationDraft) =>
+    invoke<DispatchCancellationPreview>('preview_dispatch_cancellation', {
+      input,
+    }),
+  writeCancellation: (input: DispatchCancellationWrite) =>
+    invoke<Posting>('write_dispatch_cancellation', { input }),
 }
 
 export type DispatchRange = { fromDate?: string; throughDate?: string }
@@ -144,6 +190,8 @@ export type DispatchSale = {
   customerId: string
   customerName: string
   branchName: string | null
+  articleNumbers?: string
+  effective?: boolean
   cartons: string
   loosePairs: string
   pairs: string
@@ -176,5 +224,6 @@ export type ArticleDispatch = {
   dates: CalendarDates
   customerId: string
   customerName: string
+  effective?: boolean
   colours: { colourId: string; pairs: string }[]
 }

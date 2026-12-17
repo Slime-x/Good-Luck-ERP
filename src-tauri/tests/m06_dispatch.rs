@@ -10,6 +10,7 @@ use good_luck_footwear_erp::{
     },
 };
 use rusqlite::Connection;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use uuid::Uuid;
@@ -27,6 +28,10 @@ fn fresh() -> (TempDir, Database) {
     let dir = tempdir().unwrap();
     let db = Database::open(dir.path()).unwrap();
     (dir, db)
+}
+
+fn decode<T: DeserializeOwned>(value: &Value) -> T {
+    serde_json::from_value(value.clone()).unwrap()
 }
 
 fn master(db: &Database, change: Value) -> MasterRecord {
@@ -367,7 +372,254 @@ fn ac07_four_postings_use_exactly_ten_zero_zero_one_cartons() {
     assert_eq!(material(&db, LOOSE), "5.000000");
     assert_eq!(finished(&db, boxed.1)["packedCartons"], "11");
     assert_eq!(finished(&db, boxed.1)["sellablePairs"], "220");
+    let before = db.status().unwrap().data_revision;
+    let review =
+        serde_json::to_value(db.preview_dispatch_void_stock(dispatch.event_id).unwrap()).unwrap();
+    assert_eq!(
+        review["dispatch"]["posting"]["reference"],
+        dispatch.reference
+    );
+    assert_eq!(review["dataRevision"], before);
+    assert_eq!(
+        review["removedMovements"][0]["before"]["unpackedPairs"],
+        "-10"
+    );
+    let finished_balance = review["stock"]["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["after"]["kind"] == "finished")
+        .unwrap();
+    assert_eq!(finished_balance["after"]["packedPairs"], "220");
+    assert_eq!(finished_balance["after"]["unpackedPairs"], "10");
+    let cartons: Vec<_> = review["stock"]["movements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["after"]["kind"] == "material")
+        .collect();
+    assert_eq!(cartons.len(), 2);
+    assert_eq!(cartons[0]["businessDate"], THIRD);
+    assert_eq!(cartons[0]["before"]["quantity"], "0.000000");
+    assert_eq!(cartons[0]["after"]["quantity"], "-1.000000");
+    assert_eq!(cartons[1]["businessDate"], FOURTH);
+    assert_eq!(cartons[1]["before"]["quantity"], "-1.000000");
+    assert_eq!(cartons[1]["after"]["quantity"], "0.000000");
+    assert_eq!(db.status().unwrap().data_revision, before);
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "220");
+    assert_eq!(material(&db, BOX), "19.000000");
+    let before_void = db.create_snapshot().unwrap();
+    let correction = json!({"dispatchId":dispatch.event_id,"operation":"void","reason":"Synthetic historical entry error"});
+    let review = db
+        .preview_dispatch_cancellation(&decode(&correction))
+        .unwrap();
+    assert_eq!(review.outstanding_before.paisa(), 950_000);
+    assert_eq!(review.outstanding_after.paisa(), 0);
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":review.stock.data_revision,
+        "expectedDispatchRevision":dispatch.revision,"confirmed":true,"draft":correction});
+    let voided = db.write_dispatch_cancellation(&decode(&input)).unwrap();
+    assert_eq!(voided.event_id, dispatch.event_id);
+    assert_eq!(voided.reference, dispatch.reference);
+    assert_eq!(
+        db.write_dispatch_cancellation(&decode(&input)).unwrap(),
+        voided
+    );
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "230");
+    assert_eq!(finished(&db, boxed.1)["quantity"]["unpackedPairs"], "10");
+    assert_eq!(material(&db, BOX), "19.000000");
+    assert!(!db.dispatch_record(dispatch.event_id).unwrap().effective);
+    assert_eq!(
+        db.customer_account(customer).unwrap().outstanding.paisa(),
+        0
+    );
+    let after_void = db.create_snapshot().unwrap();
+    db.restore_snapshot(&before_void.name).unwrap();
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "220");
+    db.restore_snapshot(&after_void.name).unwrap();
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "230");
+}
+
+#[test]
+fn ac07_ac13_m08e_return_preserves_shortage_and_replays_later_carton_use() {
+    return_before_carton_replay("10", "10.000000", "9.000000");
+}
+
+#[test]
+fn ac08_ac13_ac15_m08e_confirmed_return_carton_shortage_survives_restore() {
+    return_before_carton_replay("0", "0.000000", "-1.000000");
+}
+
+fn return_before_carton_replay(
+    opening_cartons: &str,
+    original_balance: &str,
+    replayed_balance: &str,
+) {
+    let (_dir, db) = fresh();
+    let boxed = variant(&db, "boxed");
+    let (buyer, _) = customer(&db, "000000001");
+    open(
+        &db,
+        vec![
+            stock_line(count(boxed, "0", "15", "0")),
+            stock_line(
+                json!({"kind":"material","materialId":BOX,"unitId":UNIT,"quantity":opening_cartons}),
+            ),
+        ],
+    );
+    let mut shipment = request(&db, draft(FIRST, buyer, None, vec![line(boxed, "0", "20")]));
+    shipment["allowStockShortage"] = json!(true);
+    let sale = write(&db, &shipment).unwrap();
+    assert_eq!(finished(&db, boxed.1)["quantity"]["shortagePairs"], "5");
+    let production = produce(&db, THIRD, boxed, "5");
+    assert_eq!(material(&db, BOX), original_balance);
+    let mut intake = request(
+        &db,
+        json!({"customerId":buyer,"businessDate":SECOND,
+        "source":{"kind":"linked","dispatchId":sale.event_id,"lines":[
+            {"position":1,"packedCartons":"0","unpackedPairs":"20","damagedPairs":"0"}
+        ]}}),
+    );
+    intake["confirmed"] = json!(true);
+    if opening_cartons == "0" {
+        let before = db.status().unwrap().data_revision;
+        assert!(matches!(
+            db.write_customer_return(&decode(&intake)),
+            Err(Error::CartonShortage)
+        ));
+        assert_eq!(db.status().unwrap().data_revision, before);
+        assert_eq!(material(&db, BOX), original_balance);
+        intake["allowCartonShortage"] = json!(true);
+    }
+    let posted = db.write_customer_return(&decode(&intake)).unwrap();
+    let at_intake = stock(
+        &db,
+        json!({"kind":"finished","colourId":boxed.1}),
+        Some(SECOND),
+    );
+    assert_eq!(at_intake["packedCartons"], "0");
+    assert_eq!(at_intake["quantity"]["unpackedPairs"], "20");
+    assert_eq!(at_intake["quantity"]["shortagePairs"], "5");
+    let cartons_at_intake = stock(
+        &db,
+        json!({"kind":"material","materialId":BOX}),
+        Some(SECOND),
+    );
+    assert_eq!(cartons_at_intake["quantity"]["quantity"], original_balance);
+    let current = finished(&db, boxed.1);
+    assert_eq!(current["packedCartons"], "1");
+    assert_eq!(current["quantity"]["unpackedPairs"], "0");
+    assert!(current["quantity"].get("shortagePairs").is_none());
+    assert_eq!(material(&db, BOX), replayed_balance);
+    let carton = stock(&db, json!({"kind":"material","materialId":BOX}), None);
+    let movement = carton["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"]["posting"]["eventId"] == production.event_id.to_string())
+        .unwrap();
+    assert_eq!(movement["postedDelta"]["quantity"], "0.000000");
+    assert_eq!(movement["effectiveDelta"]["quantity"], "-1.000000");
+    assert_eq!(movement["reconciliationRevision"], posted.revision);
+    let snapshot = db.create_snapshot().unwrap();
+    db.restore_snapshot(&snapshot.name).unwrap();
+    assert_eq!(finished(&db, boxed.1)["packedCartons"], "1");
+    assert_eq!(material(&db, BOX), replayed_balance);
+}
+
+#[test]
+fn ac13_reversal_creates_linked_reference_and_rolls_back_if_carton_replay_fails() {
+    let (dir, db) = fresh();
+    let boxed = variant(&db, "boxed");
+    let (customer, _) = customer(&db, "000000001");
+    open(&db, vec![stock_line(count(boxed, "1", "10", "0"))]);
+    let sale = write(
+        &db,
+        &request(
+            &db,
+            draft(FIRST, customer, None, vec![line(boxed, "0", "10")]),
+        ),
+    )
+    .unwrap();
+    let correction =
+        json!({"dispatchId":sale.event_id,"operation":"reverse","reason":"Synthetic error"});
+    let review = db
+        .preview_dispatch_cancellation(&decode(&correction))
+        .unwrap();
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":review.stock.data_revision,
+        "expectedDispatchRevision":sale.revision,"confirmed":true,"draft":correction});
+    let sql = Connection::open(dir.path().join("erp.sqlite3")).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER test_fail_reversal BEFORE UPDATE ON data_state
+        BEGIN SELECT RAISE(ABORT, 'synthetic late failure'); END;",
+    )
+    .unwrap();
+    assert!(db.write_dispatch_cancellation(&decode(&input)).is_err());
+    assert!(db.dispatch_record(sale.event_id).unwrap().effective);
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "20");
+    assert_eq!(
+        db.status().unwrap().data_revision,
+        review.stock.data_revision
+    );
+    sql.execute_batch("DROP TRIGGER test_fail_reversal")
+        .unwrap();
+    let reverse = db.write_dispatch_cancellation(&decode(&input)).unwrap();
+    assert_ne!(reverse.event_id, sale.event_id);
+    assert_eq!(reverse.reference, "D-83/0002");
+    let target: String = sql
+        .query_row(
+            "SELECT reverses_event_id FROM posted_events WHERE event_id = ?1",
+            [reverse.event_id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(target, sale.event_id.to_string());
+    assert_eq!(finished(&db, boxed.1)["sellablePairs"], "30");
+    assert!(!db.article_dispatches(boxed.0).unwrap()[0].effective);
+    let ledger = db
+        .customer_ledger(decode(&json!({"customerId": customer})))
+        .unwrap();
+    assert_eq!(ledger.closing_balance.outstanding.paisa(), 0);
+    assert_eq!(ledger.period.dispatch_revenue.paisa(), 0);
+    let row = ledger
+        .rows
+        .iter()
+        .find(|row| row.event_id == reverse.event_id)
+        .unwrap();
+    assert_eq!(row.original.as_ref().unwrap().event_id, sale.event_id);
+    assert_eq!(row.audit.as_ref().unwrap().action, "reverse");
+    assert_eq!(
+        db.dispatch_record(sale.event_id).unwrap().source.posting,
+        sale
+    );
     assert!(db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac13_dispatch_void_stock_preview_rejects_changed_later_dispatch_deduction() {
+    let (_dir, db) = fresh();
+    let boxed = variant(&db, "boxed");
+    let (customer, _) = customer(&db, "000000001");
+    open(&db, vec![stock_line(count(boxed, "1", "1", "0"))]);
+    let ship_loose = |date| {
+        write(
+            &db,
+            &request(
+                &db,
+                draft(date, customer, None, vec![line(boxed, "0", "1")]),
+            ),
+        )
+        .unwrap()
+    };
+    let first = ship_loose(FIRST);
+    ship_loose(SECOND);
+    let before = db.status().unwrap().data_revision;
+    assert!(matches!(
+        db.preview_dispatch_void_stock(first.event_id),
+        Err(Error::StockReconciliation(_))
+    ));
+    assert_eq!(db.status().unwrap().data_revision, before);
+    assert_eq!(finished(&db, boxed.1)["packedCartons"], "0");
+    assert_eq!(finished(&db, boxed.1)["quantity"]["unpackedPairs"], "19");
 }
 
 #[test]
@@ -598,10 +850,15 @@ fn ac02_ac03_invalid_backdated_and_stale_requests_leave_no_effects() {
     input["draft"]["lines"][0]["cartons"] = json!("1");
     assert!(matches!(write(&db, &input), Err(Error::RequestConflict)));
     let during = draft(FIRST, other, None, vec![line(boxed, "0", "1")]);
-    assert!(matches!(
-        preview(&db, &during),
-        Err(Error::StockReconciliation(_))
-    ));
+    for rejected in [
+        preview(&db, &during).map(|_| ()),
+        write(&db, &request(&db, during)).map(|_| ()),
+    ] {
+        assert!(
+            matches!(rejected, Err(Error::StockReconciliation(message)) if message.contains("actual business date") && message.contains("CORR-01"))
+        );
+    }
+    assert_eq!(db.status().unwrap().data_revision, rev);
     let old_ledger = draft(FIRST, buyer, None, vec![line(loose, "0", "1")]);
     assert!(matches!(
         preview(&db, &old_ledger),

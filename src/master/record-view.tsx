@@ -1,3 +1,5 @@
+import { RefundDetail } from '../returns/refunds'
+import { ReturnDetail } from '../returns/workspace'
 import { PaymentDetail } from '../payments/detail'
 import { DispatchDetail } from '../dispatch/detail'
 import { ArticleInventory } from '../inventory/article'
@@ -17,6 +19,18 @@ export function RecordView({
   onOpen: (tab: TabId) => void
 }) {
   const { kind, recordId } = recordTab(tab)
+  if (kind === 'refund')
+    return (
+      <div className="workspace-content mx-auto max-w-[1120px]">
+        <RefundDetail id={recordId} onOpen={onOpen} />
+      </div>
+    )
+  if (kind === 'return')
+    return (
+      <div className="workspace-content mx-auto max-w-[1120px]">
+        <ReturnDetail id={recordId} onOpen={onOpen} />
+      </div>
+    )
   return kind === 'dispatch' || kind === 'payment' ? (
     <div className="workspace-content mx-auto max-w-[1120px]">
       {kind === 'dispatch' ? (

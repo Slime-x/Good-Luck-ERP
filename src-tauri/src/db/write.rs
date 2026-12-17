@@ -201,7 +201,7 @@ impl Database {
         if request_id.is_nil() {
             return Err(Error::InvalidInput("A nonzero request ID is required."));
         }
-        let fingerprint = Sha256::digest(serde_json::to_vec(input)?);
+        let fingerprint = fingerprint(input)?;
         let mut conn = self.connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let request_id = request_id.to_string();
@@ -354,7 +354,15 @@ fn correction_target(
     Ok(prefix)
 }
 
-fn append_event<P>(tx: &Transaction<'_>, revision: i64, request: &EventRequest<P>) -> Result<()> {
+pub(super) fn fingerprint(input: &impl Serialize) -> Result<[u8; 32]> {
+    Ok(Sha256::digest(serde_json::to_vec(input)?).into())
+}
+
+pub(super) fn append_event<P>(
+    tx: &Transaction<'_>,
+    revision: i64,
+    request: &EventRequest<P>,
+) -> Result<()> {
     let date = request.business_date;
     let (event, action, reason) = match &request.action {
         EventAction::Post { prefix } => (
@@ -405,7 +413,7 @@ fn append_event<P>(tx: &Transaction<'_>, revision: i64, request: &EventRequest<P
     Ok(())
 }
 
-fn receipt(conn: &Connection, revision: i64) -> Result<WriteReceipt> {
+pub(super) fn receipt(conn: &Connection, revision: i64) -> Result<WriteReceipt> {
     let (id, sequence, reference, reverses, fiscal_policy_version) = conn.query_row(
         "SELECT p.event_id, p.sequence, p.reference, p.reverses_event_id, a.fiscal_policy_version
          FROM audit_log AS a LEFT JOIN posted_events AS p ON p.event_id = a.event_id

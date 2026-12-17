@@ -112,7 +112,13 @@ export type InventoryState = {
   sellablePairs: string | null
   packedCartons: string | null
   history: {
-    kind: 'opening' | 'openingCorrection' | 'count' | 'production' | 'dispatch'
+    kind:
+      | 'opening'
+      | 'openingCorrection'
+      | 'count'
+      | 'production'
+      | 'dispatch'
+      | 'return'
     counted: StockQuantity | null
     postedDelta: StockQuantity
     effectiveDelta: StockQuantity | null

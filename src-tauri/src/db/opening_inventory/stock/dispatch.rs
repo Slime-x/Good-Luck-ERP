@@ -126,11 +126,12 @@ pub(in crate::db) fn plan(
             let effective = match &row {
                 TimelineMovement::Observed(row) => row.effective,
                 TimelineMovement::Produced(row) => row.effective.is_some(),
-                TimelineMovement::Dispatched(_) => true,
+                TimelineMovement::Dispatched(row) => row.effective,
+                TimelineMovement::Returned(row) => row.effective,
             };
             if effective {
                 return Err(Error::StockReconciliation(
-                    "This date precedes later stock activity for a selected colour. Check the stock history and choose a date on or after its latest effective movement. Historical dispatch reconciliation is planned for M08.",
+                    "This date precedes later stock activity for a selected colour. Check the actual business date and the later movement references in stock history. If the date is correct, keep the dispatch unposted for reconciliation under CORR-01.",
                 ));
             }
         } else {
@@ -165,6 +166,7 @@ pub(super) struct StoredDispatch {
     pub(super) sequence: i64,
     pub(super) target: Uuid,
     pub(super) delta: Quantity,
+    pub(super) effective: bool,
     demand: Demand,
     shortage_confirmed: bool,
 }
@@ -173,7 +175,7 @@ impl StoredDispatch {
     pub(super) fn apply(&self, projection: &mut Projection) -> Result<Quantity> {
         let incompatible = || {
             Error::StockReconciliation(
-                "The change would alter a posted dispatch's physical deductions or shortage approval. Review the dispatch and use a current physical count. Historical dispatch reconciliation is planned for M08.",
+                "The change would alter a posted dispatch's physical deductions or shortage approval. Keep the original movement and record the affected dispatch reference from stock history for reconciliation under CORR-01.",
             )
         };
         let delta = self
@@ -200,18 +202,23 @@ pub(super) fn stored(
     } else {
         ""
     };
+    let effective = if crate::db::migration::version(db)? >= 10 {
+        "NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c WHERE c.dispatch_revision = m.revision AND c.revision <= ?2)"
+    } else {
+        "1"
+    };
     let mut query = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date,
             w.posted_at_utc, a.reason, e.sequence,
             m.colour_id, m.packed_pairs, m.unpacked_pairs, m.shortage_pairs,
             sum(l.cartons), sum(l.loose_pairs), max(l.pairs_per_carton), max(l.archived_variant),
-            d.shortage_confirmed
+            d.shortage_confirmed, {effective}
          FROM dispatch_stock_movements AS m JOIN dispatches AS d USING (revision)
          JOIN audit_log AS a USING (revision) JOIN write_requests AS w USING (revision)
          JOIN posted_events AS e USING (event_id)
          JOIN dispatch_lines AS l USING (revision, colour_id)
          WHERE m.revision <= ?2 {colour_filter}
-         GROUP BY m.revision, m.colour_id",
+         GROUP BY m.revision, m.colour_id ORDER BY m.revision, m.colour_id",
     ))?;
     Ok(query
         .query_map(params![target.map(|id| id.to_string()), as_of], |row| {
@@ -232,6 +239,7 @@ pub(super) fn stored(
                     archived: row.get(15)?,
                 },
                 shortage_confirmed: row.get(16)?,
+                effective: row.get(17)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

@@ -6,14 +6,18 @@ use good_luck_footwear_erp::{
     db::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
         accounting::{
-            CustomerAccount, CustomerLedger, CustomerLedgerQuery, ReceiptDraft,
-            ReceiptHistoryQuery, ReceiptHistoryRow, ReceiptOptions, ReceiptPreview, ReceiptRecord,
-            ReceiptWrite,
+            CustomerAccount, CustomerLedger, CustomerLedgerQuery, ReceiptCashCorrectionDraft,
+            ReceiptCashCorrectionPreview, ReceiptCashCorrectionWrite, ReceiptDraft,
+            ReceiptHistoryQuery, ReceiptHistoryRow, ReceiptMetadataCorrection,
+            ReceiptMetadataDraft, ReceiptMetadataPreview, ReceiptMetadataWrite, ReceiptOptions,
+            ReceiptPreview, ReceiptRecord, ReceiptWrite,
         },
+        correction_history::CorrectionHistoryRow,
         dispatch::{
-            ArticleDispatch, CustomerDispatchView, DispatchDraft, DispatchHistoryRow,
-            DispatchPreview, DispatchPricing, DispatchPricingQuery, DispatchRange, DispatchRecord,
-            DispatchWrite,
+            ArticleDispatch, CustomerDispatchView, DispatchCancellationDraft,
+            DispatchCancellationPreview, DispatchCancellationWrite, DispatchDraft,
+            DispatchHistoryRow, DispatchPreview, DispatchPricing, DispatchPricingQuery,
+            DispatchRange, DispatchRecord, DispatchVoidStockPreview, DispatchWrite,
         },
         master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
         opening_inventory::{
@@ -22,6 +26,12 @@ use good_luck_footwear_erp::{
         },
         production::{
             ProductionDraft, ProductionHistory, ProductionPreview, ProductionQuery, ProductionWrite,
+        },
+        returns::{
+            ArticleReturnRow, CustomerReturnDraft, CustomerReturnPreview, CustomerReturnWrite,
+            LinkedReturnDraft, LinkedReturnQuote, RefundDraft, RefundOption, RefundPreview,
+            RefundRecord, RefundWrite, ReturnHistoryRow, ReturnRecord, ReturnVoidDraft,
+            ReturnVoidPreview, ReturnVoidWrite,
         },
     },
 };
@@ -382,4 +392,189 @@ pub async fn customer_ledger(
     input: CustomerLedgerQuery,
 ) -> CommandResult<CustomerLedger> {
     Ok(storage.database()?.customer_ledger(input)?)
+}
+
+#[tauri::command]
+pub async fn quote_linked_return(
+    storage: State<'_, Storage>,
+    input: LinkedReturnDraft,
+) -> CommandResult<LinkedReturnQuote> {
+    Ok(storage.database()?.quote_linked_return(&input)?)
+}
+
+#[tauri::command]
+pub async fn preview_customer_return(
+    storage: State<'_, Storage>,
+    input: CustomerReturnDraft,
+) -> CommandResult<CustomerReturnPreview> {
+    Ok(storage.database()?.preview_customer_return(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_customer_return(
+    storage: State<'_, Storage>,
+    input: CustomerReturnWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_customer_return(&input)?)
+}
+
+#[tauri::command]
+pub async fn preview_customer_refund(
+    storage: State<'_, Storage>,
+    input: RefundDraft,
+) -> CommandResult<RefundPreview> {
+    Ok(storage.database()?.preview_customer_refund(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_customer_refund(
+    storage: State<'_, Storage>,
+    input: RefundWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_customer_refund(&input)?)
+}
+
+#[tauri::command]
+pub async fn preview_customer_return_void(
+    storage: State<'_, Storage>,
+    input: ReturnVoidDraft,
+) -> CommandResult<ReturnVoidPreview> {
+    Ok(storage.database()?.preview_customer_return_void(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_customer_return_void(
+    storage: State<'_, Storage>,
+    input: ReturnVoidWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_customer_return_void(&input)?)
+}
+
+#[tauri::command]
+pub async fn preview_dispatch_void_stock(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<DispatchVoidStockPreview> {
+    Ok(storage.database()?.preview_dispatch_void_stock(event_id)?)
+}
+
+#[tauri::command]
+pub async fn preview_dispatch_cancellation(
+    storage: State<'_, Storage>,
+    input: DispatchCancellationDraft,
+) -> CommandResult<DispatchCancellationPreview> {
+    Ok(storage.database()?.preview_dispatch_cancellation(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_dispatch_cancellation(
+    storage: State<'_, Storage>,
+    input: DispatchCancellationWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_dispatch_cancellation(&input)?)
+}
+
+#[tauri::command]
+pub async fn preview_receipt_metadata_correction(
+    storage: State<'_, Storage>,
+    input: ReceiptMetadataDraft,
+) -> CommandResult<ReceiptMetadataPreview> {
+    Ok(storage
+        .database()?
+        .preview_receipt_metadata_correction(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_receipt_metadata_correction(
+    storage: State<'_, Storage>,
+    input: ReceiptMetadataWrite,
+) -> CommandResult<Posting> {
+    Ok(storage
+        .database()?
+        .write_receipt_metadata_correction(&input)?)
+}
+
+#[tauri::command]
+pub async fn receipt_metadata_history(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<Vec<ReceiptMetadataCorrection>> {
+    Ok(storage.database()?.receipt_metadata_history(event_id)?)
+}
+
+#[tauri::command]
+pub async fn preview_receipt_cash_correction(
+    storage: State<'_, Storage>,
+    input: ReceiptCashCorrectionDraft,
+) -> CommandResult<ReceiptCashCorrectionPreview> {
+    Ok(storage
+        .database()?
+        .preview_receipt_cash_correction(&input)?)
+}
+
+#[tauri::command]
+pub async fn write_receipt_cash_correction(
+    storage: State<'_, Storage>,
+    input: ReceiptCashCorrectionWrite,
+) -> CommandResult<Posting> {
+    Ok(storage.database()?.write_receipt_cash_correction(&input)?)
+}
+
+#[tauri::command]
+pub async fn return_dispatch_quantities(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<Vec<good_luck_footwear_erp::values::Pairs>> {
+    Ok(storage.database()?.return_dispatch_quantities(event_id)?)
+}
+
+#[tauri::command]
+pub async fn customer_return_history(
+    storage: State<'_, Storage>,
+    customer_id: Option<Uuid>,
+) -> CommandResult<Vec<ReturnHistoryRow>> {
+    Ok(storage.database()?.customer_return_history(customer_id)?)
+}
+
+#[tauri::command]
+pub async fn customer_return_record(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<ReturnRecord> {
+    Ok(storage.database()?.customer_return_record(event_id)?)
+}
+
+#[tauri::command]
+pub async fn refundable_returns(
+    storage: State<'_, Storage>,
+    customer_id: Uuid,
+) -> CommandResult<Vec<RefundOption>> {
+    Ok(storage.database()?.refundable_returns(customer_id)?)
+}
+
+#[tauri::command]
+pub async fn customer_refund_history(
+    storage: State<'_, Storage>,
+    event_id: Option<Uuid>,
+    customer_id: Option<Uuid>,
+) -> CommandResult<Vec<RefundRecord>> {
+    Ok(storage
+        .database()?
+        .customer_refund_history(event_id, customer_id)?)
+}
+
+#[tauri::command]
+pub async fn correction_history(
+    storage: State<'_, Storage>,
+    event_id: Uuid,
+) -> CommandResult<Vec<CorrectionHistoryRow>> {
+    Ok(storage.database()?.correction_history(event_id)?)
+}
+
+#[tauri::command]
+pub async fn article_returns(
+    storage: State<'_, Storage>,
+    article_id: Uuid,
+) -> CommandResult<Vec<ArticleReturnRow>> {
+    Ok(storage.database()?.article_returns(article_id)?)
 }

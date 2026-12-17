@@ -65,10 +65,22 @@ export function PaymentRows({
               </td>
               <td>{row.dates[calendar]}</td>
               {showCustomer && <td>{row.customerName}</td>}
-              <td>{row.settlement ? 'Settlement' : 'Payment'}</td>
+              <td>
+                {row.settlement ? 'Settlement' : 'Payment'}
+                {row.financialStatus && (
+                  <div className="text-xs">
+                    {row.financialStatus === 'voided'
+                      ? 'Voided'
+                      : 'Amount corrected'}
+                  </div>
+                )}
+              </td>
               <td>{row.method ?? '—'}</td>
               <td className="whitespace-nowrap tabular-nums">
-                {npr(row.cash)}
+                {npr(row.effectiveCash ?? row.cash)}
+                {row.effectiveCash && row.effectiveCash !== row.cash && (
+                  <div className="text-xs">Original {npr(row.cash)}</div>
+                )}
               </td>
               <td className="whitespace-nowrap tabular-nums">
                 {npr(row.waived)}

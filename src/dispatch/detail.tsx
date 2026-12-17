@@ -1,15 +1,55 @@
+import { DispatchActions } from '../corrections/actions'
+import { CorrectionHistory, useCorrectionHistory } from '../corrections/review'
 import { PaymentLink } from '../payments/history'
 import { useCallback } from 'react'
 import { Button } from '../components/ui/button'
 import { useList, useQuery } from '../master/data'
 import { Details, Heading, Load, Section, Table } from '../master/ui'
-import { dispatch } from '../native/dispatch'
+import { dispatch, type AdvanceApplication } from '../native/dispatch'
 import { npr } from '../opening/posting'
 import { type TabId } from '../workspace/record-tabs'
 import { sourceLabel } from './editor'
 
 export function useDispatchRecord(id: string) {
   return useQuery(useCallback(() => dispatch.record(id), [id]))
+}
+
+function DispatchAdvanceTable({
+  applications,
+  onOpen,
+}: {
+  applications: AdvanceApplication[]
+  onOpen: (tab: TabId) => void
+}) {
+  return applications.length ? (
+    <Table
+      columns={[
+        'Original receipt',
+        'Receipt date (AD)',
+        'Advance applied',
+        'Estimated realised gross margin',
+      ]}
+    >
+      {applications.map((application) => (
+        <tr key={application.receiptId}>
+          <td>
+            <PaymentLink
+              row={{
+                eventId: application.receiptId,
+                reference: application.receiptReference,
+              }}
+              onOpen={onOpen}
+            />
+          </td>
+          <td>{application.receiptDate}</td>
+          <td>{npr(application.cash)}</td>
+          <td>{npr(application.realisedMargin)}</td>
+        </tr>
+      ))}
+    </Table>
+  ) : (
+    <p className="text-sm text-muted-foreground">No advance applied.</p>
+  )
 }
 
 export function DispatchDetail({
@@ -20,6 +60,7 @@ export function DispatchDetail({
   onOpen: (tab: TabId) => void
 }) {
   const query = useDispatchRecord(id)
+  const history = useCorrectionHistory(id)
   const customers = useList('customer')
   const branches = useList('branch', query.data?.customerId)
   const articles = useList('article')
@@ -38,10 +79,11 @@ export function DispatchDetail({
               <Button variant="outline" onClick={() => onOpen('dispatches')}>
                 Dispatches
               </Button>
+              <DispatchActions record={record} />
             </Heading>
             <Details
               entries={[
-                ['Status', 'Posted'],
+                ['Status', record.effective === false ? 'Cancelled' : 'Posted'],
                 [
                   'Business date',
                   `${record.dates.bs} BS · ${record.dates.ad} AD`,
@@ -75,6 +117,7 @@ export function DispatchDetail({
                   : []),
               ]}
             />
+            <CorrectionHistory query={history} />
             <Section title="Posted line snapshots">
               <Table
                 columns={[
@@ -126,32 +169,30 @@ export function DispatchDetail({
                     ['Current outstanding', npr(record.account.outstanding)],
                   ]}
                 />
-                {record.account.advanceApplications.length > 0 && (
-                  <Table
-                    columns={[
-                      'Original receipt',
-                      'Receipt date (AD)',
-                      'Advance applied',
-                      'Estimated realised gross margin',
-                    ]}
-                  >
-                    {record.account.advanceApplications.map((application) => (
-                      <tr key={application.receiptId}>
-                        <td>
-                          <PaymentLink
-                            row={{
-                              eventId: application.receiptId,
-                              reference: application.receiptReference,
-                            }}
-                            onOpen={onOpen}
-                          />
-                        </td>
-                        <td>{application.receiptDate}</td>
-                        <td>{npr(application.cash)}</td>
-                        <td>{npr(application.realisedMargin)}</td>
-                      </tr>
-                    ))}
-                  </Table>
+                {record.account.advanceApplicationsAtPosting ? (
+                  <>
+                    <Section title="Effective advance applied on dispatch date">
+                      <DispatchAdvanceTable
+                        applications={record.account.advanceApplications}
+                        onOpen={onOpen}
+                      />
+                    </Section>
+                    <Section title="Advance application at posting">
+                      <DispatchAdvanceTable
+                        applications={
+                          record.account.advanceApplicationsAtPosting
+                        }
+                        onOpen={onOpen}
+                      />
+                    </Section>
+                  </>
+                ) : (
+                  record.account.advanceApplications.length > 0 && (
+                    <DispatchAdvanceTable
+                      applications={record.account.advanceApplications}
+                      onOpen={onOpen}
+                    />
+                  )
                 )}
               </Section>
             )}

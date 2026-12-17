@@ -1,3 +1,5 @@
+import { useRefundRecord } from '../returns/refunds'
+import { useReturnRecord } from '../returns/workspace'
 import { usePaymentRecord } from '../payments/detail'
 import { useDispatchRecord } from '../dispatch/detail'
 import { X } from 'lucide-react'
@@ -81,6 +83,10 @@ export function TabStrip({
           <DispatchTabLabel id={recordTab(id).recordId} />
         ) : recordTab(id).kind === 'payment' ? (
           <PaymentTabLabel id={recordTab(id).recordId} />
+        ) : recordTab(id).kind === 'refund' ? (
+          <RefundTabLabel id={recordTab(id).recordId} />
+        ) : recordTab(id).kind === 'return' ? (
+          <ReturnTabLabel id={recordTab(id).recordId} />
         ) : (
           <RecordTabLabel id={id} />
         )
@@ -170,6 +176,24 @@ function PaymentTabLabel({ id }: { id: string }) {
   return (
     <span className="max-w-36 truncate">
       {record.data?.posting.reference ?? 'Payment'}
+    </span>
+  )
+}
+
+function ReturnTabLabel({ id }: { id: string }) {
+  const record = useReturnRecord(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.source.posting.reference ?? 'Return'}
+    </span>
+  )
+}
+
+function RefundTabLabel({ id }: { id: string }) {
+  const record = useRefundRecord(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.source.posting.reference ?? 'Refund'}
     </span>
   )
 }

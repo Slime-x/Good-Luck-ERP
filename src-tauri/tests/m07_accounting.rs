@@ -537,10 +537,15 @@ fn ac02_dates_guard_unsafe_changes_and_references_survive_actual_restore() {
     let correction = json!({"requestId":Uuid::new_v4(),"businessDate":OPEN,"allowBackdate":true,
         "change":{"operation":"correctOpening","eventId":opening.event_id,"expectedRevision":opening.revision,
                   "reason":"Synthetic correction","line":{"kind":"customer","customerId":f.buyer,"amount":"90"}}});
+    let before_opening_correction = f.db.status().unwrap().data_revision;
     assert!(matches!(
         f.db.write_opening_inventory(&decode(&correction)),
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidInput(message)) if message.contains("CORR-01") && message.contains("opening and payment references")
     ));
+    assert_eq!(
+        f.db.status().unwrap().data_revision,
+        before_opening_correction
+    );
 
     let snapshot = f.db.create_snapshot().unwrap();
     let discarded = f.receipt(&f.fifo(FOURTH, "5"));
@@ -972,4 +977,1085 @@ fn ac03_concurrent_receipt_replay_creates_one_cash_entry_and_one_audit_snapshot(
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn ac13_linked_return_quote_uses_original_lines_and_physical_intake() {
+    let f = Fixture::new();
+    let mut sale = f.sale(FIRST, ("5", "0"), "950", "750");
+    sale["lines"].as_array_mut().unwrap().push(json!({
+        "articleId":f.article,"colourId":f.colour,"cartons":"1","loosePairs":"0",
+        "sellingPriceOverride":"1000.01","estimatedCostOverride":"600.01"
+    }));
+    let sale = f.dispatch(&sale);
+    let colour = f.db.read_master(f.colour).unwrap();
+    f.db.write_master(&decode(&json!({
+        "requestId":Uuid::new_v4(),"change":{"operation":"archive","id":colour.id,
+        "expectedRevision":colour.revision}
+    })))
+    .unwrap();
+    let revision = f.db.status().unwrap().data_revision;
+    let draft = json!({
+        "dispatchId":sale.event_id,"customerId":f.buyer,"businessDate":SECOND,
+        "lines":[
+            {"position":1,"packedCartons":"0","unpackedPairs":"20","damagedPairs":"0"},
+            {"position":2,"packedCartons":"0","unpackedPairs":"1","damagedPairs":"1",
+             "priceOverride":{"creditPerPair":"1.01","reason":"  Negotiated credit  "}}
+        ]
+    });
+    let quote = f.db.quote_linked_return(&decode(&draft)).unwrap();
+    assert_eq!(quote.dispatch.posting.reference, sale.reference);
+    assert_eq!(quote.data_revision, revision);
+    assert_eq!(quote.lines[0].original.totals.pairs.pairs(), 100);
+    assert_eq!(quote.lines[0].original.packing.pairs_per_carton, 20);
+    assert_eq!(quote.lines[0].packed_cartons.pairs(), 0);
+    assert_eq!(quote.lines[0].unpacked_pairs.pairs(), 20);
+    assert_eq!(quote.lines[0].requested_credit.paisa(), 1_900_000);
+    assert_eq!(quote.lines[0].sellable_cost_to_reverse.paisa(), 1_500_000);
+    assert_eq!(
+        quote.lines[1].original.selling_price_per_pair.paisa(),
+        100_001
+    );
+    assert_eq!(
+        quote.lines[1].override_reason.as_deref(),
+        Some("Negotiated credit")
+    );
+    assert_eq!(quote.requested_credit.paisa(), 1_900_202);
+    assert_eq!(quote.sellable_cost_to_reverse.paisa(), 1_560_001);
+    assert_eq!(quote.damaged_cost_to_retain.paisa(), 60_001);
+
+    for (field, value) in [
+        ("/lines/0/unpackedPairs", json!("101")),
+        ("/lines/0/damagedPairs", json!("-1")),
+        ("/lines/0/position", json!(2)),
+        ("/lines/1/priceOverride/reason", json!(" ")),
+        ("/customerId", json!(Uuid::new_v4())),
+        ("/businessDate", json!(OPEN)),
+    ] {
+        let mut invalid = draft.clone();
+        *invalid.pointer_mut(field).unwrap() = value;
+        assert!(
+            matches!(
+                f.db.quote_linked_return(&decode(&invalid)),
+                Err(Error::InvalidInput(_))
+            ),
+            "{field}"
+        );
+    }
+    let mut packed = draft;
+    packed["lines"][0]["packedCartons"] = json!("1");
+    packed["lines"][0]["unpackedPairs"] = json!("0");
+    let quote = f.db.quote_linked_return(&decode(&packed)).unwrap();
+    assert_eq!(quote.lines[0].packed_cartons.pairs(), 1);
+    assert_eq!(quote.lines[0].total_pairs.pairs(), 20);
+    assert_eq!(quote.lines[0].sellable_cost_to_reverse.paisa(), 1_500_000);
+    assert_eq!(f.db.status().unwrap().data_revision, revision);
+    assert_eq!(
+        f.db.customer_account(f.buyer).unwrap().outstanding.paisa(),
+        11_500_020
+    );
+}
+
+#[test]
+fn ac03_ac13_receipt_metadata_correction_preserves_manual_allocations_and_cash() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    let original = f.receipt(&receipt_draft(
+        f.buyer,
+        SECOND,
+        "47500",
+        json!({
+            "mode":"manual", "lines":[line(&sale,"47500","0")]
+        }),
+    ));
+    f.receipt(&f.fifo(THIRD, "100"));
+    let original_record = f.db.customer_receipt(original.event_id).unwrap();
+    let account = || serde_json::to_value(f.db.customer_account(f.buyer).unwrap()).unwrap();
+    let prior = account();
+    let draft = json!({"eventId":original.event_id,"reason":"  Correct the payment method  ",
+        "metadata":{"method":"  Synthetic cash  ","notes":"Synthetic supporting note"}});
+    let preview =
+        f.db.preview_receipt_metadata_correction(&decode(&draft))
+            .unwrap();
+    assert_eq!(preview.receipt, original);
+    assert_eq!(preview.actual_cash.paisa(), 4_750_000);
+    assert_eq!(preview.dates.ad, SECOND);
+    assert_eq!(preview.before.method.as_deref(), Some("Synthetic transfer"));
+    assert_eq!(preview.after.method.as_deref(), Some("Synthetic cash"));
+    assert_eq!(f.db.status().unwrap().data_revision, preview.data_revision);
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":preview.data_revision,
+        "expectedReceiptRevision":preview.receipt.revision,"confirmed":true,"draft":draft});
+    let mut unconfirmed = input.clone();
+    unconfirmed["confirmed"] = json!(false);
+    assert!(matches!(
+        f.db.write_receipt_metadata_correction(&decode(&unconfirmed)),
+        Err(Error::InvalidInput(_))
+    ));
+
+    let sql = Connection::open(f.dir.path().join("erp.sqlite3")).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER test_fail_receipt_edit BEFORE UPDATE ON data_state
+                       BEGIN SELECT RAISE(ABORT, 'synthetic late failure'); END;",
+    )
+    .unwrap();
+    assert!(
+        f.db.write_receipt_metadata_correction(&decode(&input))
+            .is_err()
+    );
+    assert_eq!(f.db.status().unwrap().data_revision, preview.data_revision);
+    assert!(
+        f.db.receipt_metadata_history(original.event_id)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(account(), prior);
+    sql.execute_batch("DROP TRIGGER test_fail_receipt_edit")
+        .unwrap();
+
+    let corrected =
+        f.db.write_receipt_metadata_correction(&decode(&input))
+            .unwrap();
+    assert_eq!(corrected.event_id, original.event_id);
+    assert_eq!(corrected.reference, original.reference);
+    assert_eq!(
+        f.db.write_receipt_metadata_correction(&decode(&input))
+            .unwrap(),
+        corrected
+    );
+    let mut conflict = input.clone();
+    conflict["draft"]["metadata"]["notes"] = json!(null);
+    assert!(matches!(
+        f.db.write_receipt_metadata_correction(&decode(&conflict)),
+        Err(Error::RequestConflict)
+    ));
+    conflict["requestId"] = json!(Uuid::new_v4());
+    assert!(matches!(
+        f.db.write_receipt_metadata_correction(&decode(&conflict)),
+        Err(Error::StaleRevision)
+    ));
+    conflict["expectedDataRevision"] = json!(corrected.revision);
+    assert!(matches!(
+        f.db.write_receipt_metadata_correction(&decode(&conflict)),
+        Err(Error::StaleRevision)
+    ));
+    conflict["expectedReceiptRevision"] = json!(corrected.revision);
+    f.db.write_receipt_metadata_correction(&decode(&conflict))
+        .unwrap();
+
+    let record = f.db.customer_receipt(original.event_id).unwrap();
+    assert_eq!(record.posting, original);
+    assert_eq!(record.posted_at_utc, original_record.posted_at_utc);
+    assert_eq!(record.method.as_deref(), Some("Synthetic cash"));
+    assert!(record.notes.is_none());
+    assert_eq!(
+        record.accounting.allocations[0].obligation_id,
+        sale.event_id
+    );
+    assert_eq!(record.accounting.allocations[0].cash.paisa(), 4_750_000);
+    assert_eq!(account(), prior);
+    let history = f.db.receipt_metadata_history(original.event_id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].reason, "Correct the payment method");
+    assert_eq!(history[0].after, history[1].before);
+    assert!(history[1].after.notes.is_none());
+    let history = f.db.customer_receipt_history(Default::default()).unwrap();
+    assert_eq!(history[1].method.as_deref(), Some("Synthetic cash"));
+    assert_eq!(history[1].dates.ad, SECOND);
+    let count = |query| {
+        sql.query_row(query, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT count(*) FROM customer_receipt_audit"), 2);
+    assert_eq!(
+        count("SELECT count(*) FROM posted_events WHERE prefix = 'P'"),
+        2
+    );
+    assert_eq!(count("SELECT count(*) FROM customer_allocations"), 2);
+}
+
+#[test]
+fn ac15_receipt_metadata_snapshot_restores_valid_corrections_and_rejects_tampering() {
+    let f = Fixture::new();
+    let original = f.receipt(&f.fifo(FIRST, "60"));
+    let before = f.db.create_snapshot().unwrap();
+    let draft = json!({"eventId":original.event_id,"reason":"Synthetic correction",
+        "metadata":{"method":"Synthetic cash","notes":null}});
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":original.revision,
+        "expectedReceiptRevision":original.revision,"confirmed":true,"draft":draft});
+    f.db.write_receipt_metadata_correction(&decode(&input))
+        .unwrap();
+    let valid = f.db.create_snapshot().unwrap();
+    let invalid = f.db.create_snapshot().unwrap();
+    let backup = Connection::open(f.dir.path().join("backups").join(&invalid.name)).unwrap();
+    let trigger: String = backup
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name = 'receipt_metadata_correction_no_update'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    backup.execute_batch("DROP TRIGGER receipt_metadata_correction_no_update;
+                         UPDATE customer_receipt_metadata_corrections SET method = 'Modified method';").unwrap();
+    backup.execute_batch(&trigger).unwrap();
+    drop(backup);
+
+    assert!(matches!(
+        f.db.restore_snapshot(&invalid.name),
+        Err(Error::InvalidSnapshot)
+    ));
+    f.db.restore_snapshot(&before.name).unwrap();
+    assert!(
+        f.db.receipt_metadata_history(original.event_id)
+            .unwrap()
+            .is_empty()
+    );
+    f.db.restore_snapshot(&valid.name).unwrap();
+    assert_eq!(
+        f.db.receipt_metadata_history(original.event_id)
+            .unwrap()
+            .len(),
+        1
+    );
+    let Fixture { db, dir, .. } = f;
+    drop(db);
+    let db = Database::open(dir.path()).unwrap();
+    let record = db.customer_receipt(original.event_id).unwrap();
+    assert_eq!(record.method.as_deref(), Some("Synthetic cash"));
+    assert_eq!(record.accounting.actual_cash.paisa(), 6000);
+}
+
+fn linked_return(f: &Fixture, sale: &Posting, date: &str, unpacked: &str, damaged: &str) -> Value {
+    json!({"customerId":f.buyer,"businessDate":date,
+        "source":{"kind":"linked","dispatchId":sale.event_id,"lines":[
+            {"position":1,"packedCartons":"0","unpackedPairs":unpacked,"damagedPairs":damaged}
+        ]}
+    })
+}
+
+fn confirmed(db: &Database, draft: &Value) -> Value {
+    let mut input = request(db, draft);
+    input["confirmed"] = json!(true);
+    input
+}
+
+#[test]
+fn ac13_unpaid_return_restores_stock_and_future_receipt_uses_revised_face_and_cost() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    let draft = linked_return(&f, &sale, SECOND, "20", "0");
+    let preview = f.db.preview_customer_return(&decode(&draft)).unwrap();
+    assert_eq!(preview.credit.paisa(), 1_900_000);
+    assert_eq!(preview.known_sellable_cost_to_reverse.paisa(), 1_500_000);
+    assert_eq!(preview.accounting.outstanding_after.paisa(), 7_600_000);
+    assert_eq!(preview.accounting.advance_created.paisa(), 0);
+    let input = confirmed(&f.db, &draft);
+    let posted = f.db.write_customer_return(&decode(&input)).unwrap();
+    assert_eq!(posted.reference, "RET-83/0001");
+    assert_eq!(f.db.write_customer_return(&decode(&input)).unwrap(), posted);
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.dispatch_revenue.paisa(), 9_500_000);
+    assert_eq!(account.net_sales.paisa(), 7_600_000);
+    assert_eq!(account.net_estimated_gross_margin.paisa(), 1_600_000);
+    assert_eq!(account.actual_cash.paisa(), 0);
+    let stock = f.db.finished_stock_balances(&[f.colour]).unwrap();
+    let variant = stock.iter().find(|row| row.colour_id == f.colour).unwrap();
+    assert_eq!(variant.sellable_pairs.pairs(), 760);
+    assert_eq!(variant.unpacked_pairs.pairs(), 60);
+    assert!(
+        f.db.preview_customer_return(&decode(&linked_return(&f, &sale, THIRD, "81", "0")))
+            .is_err()
+    );
+    f.receipt(&f.fifo(THIRD, "76000"));
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.outstanding.paisa(), 0);
+    assert_eq!(account.realised_margin.known.paisa(), 1_600_000);
+    let snapshot = f.db.create_snapshot().unwrap();
+    f.db.restore_snapshot(&snapshot.name).unwrap();
+}
+
+#[test]
+fn ac13_paid_return_cash_refund_and_excess_claim_reconcile() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    let receipt = f.receipt(&f.fifo(SECOND, "95000"));
+    let cancellation = json!({"dispatchId":sale.event_id,"operation":"void","reason":"Synthetic dispatched quantity error"});
+    let mut cancellation_write = confirmed(&f.db, &cancellation);
+    cancellation_write["expectedDispatchRevision"] = json!(sale.revision);
+    cancellation_write
+        .as_object_mut()
+        .unwrap()
+        .remove("allowBackdate");
+    let paid_revision = f.db.status().unwrap().data_revision;
+    for rejected in [
+        f.db.preview_dispatch_cancellation(&decode(&cancellation))
+            .map(|_| ()),
+        f.db.write_dispatch_cancellation(&decode(&cancellation_write))
+            .map(|_| ()),
+    ] {
+        assert!(
+            matches!(rejected, Err(Error::InvalidInput(message)) if message.contains("linked allocations") && message.contains("CORR-01"))
+        );
+    }
+    assert_eq!(f.db.status().unwrap().data_revision, paid_revision);
+    assert!(f.db.dispatch_record(sale.event_id).unwrap().effective);
+    let before = f.db.create_snapshot().unwrap();
+    let draft = linked_return(&f, &sale, THIRD, "20", "0");
+    let returns =
+        f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+            .unwrap();
+    let eligible = f.db.refundable_returns(f.buyer).unwrap();
+    assert_eq!(eligible[0].return_id, returns.event_id);
+    assert_eq!(eligible[0].available.paisa(), 1_900_000);
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(
+        (account.actual_cash.paisa(), account.actual_refunds.paisa()),
+        (9_500_000, 0)
+    );
+    assert_eq!(account.realised_margin.known.paisa(), 1_600_000);
+    assert_eq!(account.available_advance.paisa(), 1_900_000);
+    let mut refund = json!({"customerId":f.buyer,"returnId":returns.event_id,"businessDate":FOURTH,
+        "amount":"19000.01","method":"Synthetic transfer"});
+    assert!(f.db.preview_customer_refund(&decode(&refund)).is_err());
+    refund["amount"] = json!("19000");
+    let input = confirmed(&f.db, &refund);
+    let review = f.db.preview_customer_refund(&decode(&refund)).unwrap();
+    assert_eq!(review.available_refundable.paisa(), 1_900_000);
+    let external = Connection::open(f.dir.path().join("erp.sqlite3")).unwrap();
+    external
+        .execute_batch(
+            "CREATE TRIGGER test_fail_refund BEFORE UPDATE ON data_state
+        BEGIN SELECT RAISE(ABORT, 'synthetic late refund failure'); END;",
+        )
+        .unwrap();
+    let revision = f.db.status().unwrap().data_revision;
+    assert!(f.db.write_customer_refund(&decode(&input)).is_err());
+    assert_eq!(f.db.status().unwrap().data_revision, revision);
+    assert_eq!(
+        f.db.refundable_returns(f.buyer).unwrap()[0]
+            .available
+            .paisa(),
+        1_900_000
+    );
+    assert!(
+        f.db.customer_refund_history(None, Some(f.buyer))
+            .unwrap()
+            .is_empty()
+    );
+    external
+        .execute_batch("DROP TRIGGER test_fail_refund")
+        .unwrap();
+    let refund = f.db.write_customer_refund(&decode(&input)).unwrap();
+    assert_eq!(refund.reference, "REF-83/0001");
+    assert!(f.db.refundable_returns(f.buyer).unwrap().is_empty());
+    let history =
+        f.db.customer_refund_history(Some(refund.event_id), Some(f.buyer))
+            .unwrap();
+    assert_eq!(history[0].return_id, returns.event_id);
+    assert_eq!(history[0].cash_out.paisa(), 1_900_000);
+    assert_eq!(f.db.write_customer_refund(&decode(&input)).unwrap(), refund);
+    let receipt_edit = json!({"receiptId":receipt.event_id,"reason":"Synthetic receipt correction","correctedCash":"94000"});
+    let mut receipt_edit_write = confirmed(&f.db, &receipt_edit);
+    receipt_edit_write
+        .as_object_mut()
+        .unwrap()
+        .remove("allowBackdate");
+    let return_void = json!({"returnId":returns.event_id,"reason":"Synthetic return correction"});
+    let mut return_void_write = confirmed(&f.db, &return_void);
+    return_void_write["expectedReturnRevision"] = json!(returns.revision);
+    return_void_write
+        .as_object_mut()
+        .unwrap()
+        .remove("allowBackdate");
+    let refunded_revision = f.db.status().unwrap().data_revision;
+    for rejected in [
+        f.db.preview_receipt_cash_correction(&decode(&receipt_edit))
+            .map(|_| ()),
+        f.db.write_receipt_cash_correction(&decode(&receipt_edit_write))
+            .map(|_| ()),
+        f.db.preview_customer_return_void(&decode(&return_void))
+            .map(|_| ()),
+        f.db.write_customer_return_void(&decode(&return_void_write))
+            .map(|_| ()),
+    ] {
+        assert!(
+            matches!(rejected, Err(Error::InvalidInput(message)) if message.contains("CORR-01") && message.contains("refund"))
+        );
+    }
+    assert_eq!(f.db.status().unwrap().data_revision, refunded_revision);
+    assert!(
+        !f.db
+            .customer_return_record(returns.event_id)
+            .unwrap()
+            .header
+            .voided
+    );
+    let after = f.db.create_snapshot().unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.actual_cash.paisa(), 9_500_000);
+    assert_eq!(account.actual_refunds.paisa(), 1_900_000);
+    assert_eq!(account.net_actual_cash.paisa(), 7_600_000);
+    assert_eq!(account.available_advance.paisa(), 0);
+    assert_eq!(account.realised_margin.known.paisa(), 1_600_000);
+    let ledger =
+        f.db.customer_ledger(decode(&json!({"customerId": f.buyer})))
+            .unwrap();
+    assert_eq!(ledger.period.dispatch_revenue.paisa(), 9_500_000);
+    assert_eq!(
+        ledger.period.dispatch_estimated_gross_margin.paisa(),
+        2_000_000
+    );
+    assert_eq!(ledger.period.return_credits.paisa(), 1_900_000);
+    assert_eq!(ledger.period.net_sales.paisa(), 7_600_000);
+    assert_eq!(
+        ledger.period.returned_sellable_estimated_cost.paisa(),
+        1_500_000
+    );
+    assert_eq!(ledger.period.estimated_gross_margin.paisa(), 1_600_000);
+    assert_eq!(ledger.period.known_realised_margin.paisa(), 1_600_000);
+    assert_eq!(ledger.period.actual_cash.paisa(), 9_500_000);
+    assert_eq!(ledger.period.cash_refunds.paisa(), 1_900_000);
+    assert_eq!(ledger.period.net_actual_cash.paisa(), 7_600_000);
+    assert_eq!(ledger.closing_balance.advance.paisa(), 0);
+    assert_eq!(ledger.closing_balance.outstanding.paisa(), 0);
+    let row = ledger
+        .rows
+        .iter()
+        .find(|row| row.event_id == returns.event_id)
+        .unwrap();
+    assert_eq!(row.original.as_ref().unwrap().event_id, sale.event_id);
+    assert_eq!(row.advance_created.paisa(), 1_900_000);
+    assert_eq!(row.cash_received.paisa(), 0);
+    assert_eq!(row.realised_margin_change.paisa(), -400_000);
+    let row = ledger
+        .rows
+        .iter()
+        .find(|row| row.event_id == refund.event_id)
+        .unwrap();
+    assert_eq!(row.original.as_ref().unwrap().event_id, returns.event_id);
+    assert_eq!(row.cash_refunded.paisa(), 1_900_000);
+    assert_eq!(
+        f.db.customer_receipt(receipt.event_id)
+            .unwrap()
+            .accounting
+            .actual_cash
+            .paisa(),
+        9_500_000
+    );
+    assert!(
+        f.db.write_customer_refund(&decode(&confirmed(&f.db, &input["draft"])))
+            .is_err()
+    );
+    f.db.restore_snapshot(&before.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .actual_refunds
+            .paisa(),
+        0
+    );
+    f.db.restore_snapshot(&after.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .actual_refunds
+            .paisa(),
+        1_900_000
+    );
+    reject_changed_snapshot(
+        &f,
+        &after.name,
+        "customer_refund_sources_no_update",
+        "UPDATE customer_refund_sources SET cash_paisa = cash_paisa - 1",
+    );
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .actual_refunds
+            .paisa(),
+        1_900_000
+    );
+}
+
+#[test]
+fn ac13_linked_paid_damaged_and_legacy_returns_follow_approved_routing() {
+    let f = Fixture::new();
+    let older = f.dispatch(&f.sale(FIRST, ("0", "1"), "8000", "6000"));
+    let sale = f.dispatch(&f.sale(SECOND, ("0", "10"), "1000", "700"));
+    f.receipt(&receipt_draft(
+        f.buyer,
+        THIRD,
+        "6000",
+        json!({
+            "mode":"manual", "lines":[line(&sale,"6000","0")]
+        }),
+    ));
+    let draft = linked_return(&f, &sale, FOURTH, "0", "10");
+    let review = f.db.preview_customer_return(&decode(&draft)).unwrap();
+    assert_eq!(review.known_damaged_cost_to_retain.paisa(), 700_000);
+    assert_eq!(review.known_sellable_cost_to_reverse.paisa(), 0);
+    assert_eq!(review.accounting.debt_reduction.paisa(), 1_000_000);
+    assert_eq!(review.accounting.outstanding_after.paisa(), 200_000);
+    assert_eq!(review.accounting.advance_created.paisa(), 0);
+    assert_eq!(
+        review.accounting.cash_reallocations[1].obligation_id,
+        older.event_id
+    );
+    assert_eq!(
+        review.accounting.cash_reallocations[1].cash.paisa(),
+        600_000
+    );
+    f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+        .unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.realised_margin.known.paisa(), -550_000);
+    let legacy = json!({"customerId":f.buyer,"businessDate":FIFTH,
+        "source":{"kind":"legacy","reason":"Synthetic paper sale lost","lines":[
+            {"articleId":f.article,"colourId":f.colour,"packedCartons":"1","unpackedPairs":"0",
+               "damagedPairs":"0","credit":"1000"}
+        ]}
+    });
+    let plan = f.db.preview_customer_return(&decode(&legacy)).unwrap();
+    assert_eq!(plan.pairs_with_unknown_cost.pairs(), 20);
+    assert_eq!(plan.accounting.outstanding_after.paisa(), 100_000);
+    let posted =
+        f.db.write_customer_return(&decode(&confirmed(&f.db, &legacy)))
+            .unwrap();
+    let invalid_refund = json!({"returnId":posted.event_id,"customerId":f.buyer,"businessDate":FIFTH,
+        "amount":"1","method":"Synthetic cash"});
+    assert!(
+        f.db.preview_customer_refund(&decode(&invalid_refund))
+            .is_err()
+    );
+    assert!(f.db.create_snapshot().is_ok());
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.retained_damaged_estimated_cost.paisa(), 700_000);
+    assert_eq!(account.unknown_return_cost_pairs, "20");
+    let intake = f.db.article_returns(f.article).unwrap();
+    assert_eq!(intake.len(), 2);
+    assert_eq!(intake[0].packed_pairs.pairs(), 20);
+    assert_eq!(intake[1].damaged_pairs.pairs(), 10);
+}
+
+#[test]
+fn ac13_m08e_paid_damaged_return_preserves_cost_and_physical_stock() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    f.receipt(&f.fifo(SECOND, "95000"));
+    let draft = linked_return(&f, &sale, THIRD, "0", "20");
+    let review = f.db.preview_customer_return(&decode(&draft)).unwrap();
+    assert_eq!(review.credit.paisa(), 1_900_000);
+    assert_eq!(review.known_damaged_cost_to_retain.paisa(), 1_500_000);
+    assert_eq!(review.known_sellable_cost_to_reverse.paisa(), 0);
+    assert_eq!(
+        review.accounting.known_realised_margin_change.paisa(),
+        -1_900_000
+    );
+    f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+        .unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.net_sales.paisa(), 7_600_000);
+    assert_eq!(account.dispatch_estimated_cost.paisa(), 7_500_000);
+    assert_eq!(account.net_estimated_gross_margin.paisa(), 100_000);
+    assert_eq!(account.realised_margin.known.paisa(), 100_000);
+    assert_eq!(account.available_advance.paisa(), 1_900_000);
+    assert_eq!(account.outstanding.paisa(), 0);
+    assert_eq!(account.actual_cash.paisa(), 9_500_000);
+    assert_eq!(account.actual_refunds.paisa(), 0);
+    let stock = f.db.finished_stock_balances(&[f.colour]).unwrap();
+    assert_eq!(stock[0].packed_cartons.pairs(), 35);
+    assert_eq!(stock[0].unpacked_pairs.pairs(), 40);
+    assert_eq!(stock[0].sellable_pairs.pairs(), 740);
+    assert_eq!(stock[0].damaged_pairs.pairs(), 20);
+}
+
+#[test]
+fn ac13_m08e_split_and_single_mixed_returns_reconcile_exactly() {
+    for split in [false, true] {
+        let f = Fixture::new();
+        let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "1.01", "0.37"));
+        f.receipt(&f.fifo(SECOND, "90"));
+        // 9000 × (10100 − 3700) / 10100 rounds to 5703 paisa.
+        assert_eq!(
+            f.db.customer_account(f.buyer)
+                .unwrap()
+                .realised_margin
+                .known
+                .paisa(),
+            5703
+        );
+        let intakes = if split {
+            vec![(THIRD, "7", "0", 93), (FOURTH, "0", "13", 80)]
+        } else {
+            vec![(FOURTH, "7", "13", 80)]
+        };
+        for (date, unpacked, damaged, remaining) in intakes {
+            let draft = linked_return(&f, &sale, date, unpacked, damaged);
+            f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+                .unwrap();
+            assert_eq!(
+                100 - f.db.return_dispatch_quantities(sale.event_id).unwrap()[0].pairs(),
+                remaining
+            );
+        }
+        let excess = linked_return(&f, &sale, FIFTH, "81", "0");
+        assert!(matches!(
+            f.db.preview_customer_return(&decode(&excess)),
+            Err(Error::InvalidInput(_))
+        ));
+        let ledger =
+            f.db.customer_ledger(decode(&json!({"customerId":f.buyer,"fromDate":THIRD})))
+                .unwrap();
+        assert_eq!(ledger.lifetime.actual_cash.paisa(), 9000);
+        assert_eq!(ledger.lifetime.outstanding.paisa(), 0);
+        assert_eq!(ledger.period.return_credits.paisa(), 20 * 101);
+        assert_eq!(
+            ledger.period.returned_sellable_estimated_cost.paisa(),
+            7 * 37
+        );
+        assert_eq!(
+            ledger.lifetime.retained_damaged_estimated_cost.paisa(),
+            13 * 37
+        );
+        assert_eq!(ledger.lifetime.net_sales.paisa(), 8080);
+        assert_eq!(ledger.lifetime.realised_margin.known.paisa(), 8080 - 3441);
+        assert_eq!(ledger.period.known_realised_margin.paisa(), -1064);
+        assert_eq!(ledger.closing_balance.advance.paisa(), 920);
+        let stock = f.db.finished_stock_balances(&[f.colour]).unwrap();
+        assert_eq!(stock[0].unpacked_pairs.pairs(), 47);
+        assert_eq!(stock[0].damaged_pairs.pairs(), 13);
+        let snapshot = f.db.create_snapshot().unwrap();
+        f.db.restore_snapshot(&snapshot.name).unwrap();
+    }
+}
+
+#[test]
+fn ac13_financial_receipt_replay_requires_specific_manual_replacement_and_confirmation() {
+    let f = Fixture::new();
+    let first = f.dispatch(&f.sale(FIRST, ("0", "1"), "50", "30"));
+    let second = f.dispatch(&f.sale(FIRST, ("0", "1"), "50", "25"));
+    let third = f.dispatch(&f.sale(FIRST, ("0", "1"), "50", "20"));
+    let initial = f.receipt(&f.fifo(SECOND, "60"));
+    let selected = f.receipt(&receipt_draft(
+        f.buyer,
+        THIRD,
+        "40",
+        json!({
+            "mode":"manual", "lines":[line(&second,"40","0")]
+        }),
+    ));
+    let baseline = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(baseline.actual_cash.paisa(), 10_000);
+    assert_eq!(baseline.outstanding.paisa(), 5_000);
+    let before = f.db.create_snapshot().unwrap();
+    let mut draft = json!({"receiptId":initial.event_id,"reason":"Synthetic historic cash correction","correctedCash":"70"});
+    assert!(matches!(
+        f.db.preview_receipt_cash_correction(&decode(&draft)),
+        Err(Error::InvalidInput(_))
+    ));
+    draft["manualReplacements"] = json!([{"receiptId":selected.event_id,"allocations":[
+        line(&second,"30","0"),line(&third,"10","0")
+    ]}]);
+    let review =
+        f.db.preview_receipt_cash_correction(&decode(&draft))
+            .unwrap();
+    assert_eq!(review.affected_manual_receipts, vec![selected.event_id]);
+    assert_eq!(review.outstanding_after.paisa(), 4000);
+    assert_eq!(review.estimated_margin_change.paisa(), 600);
+    let mut input = confirmed(&f.db, &draft);
+    input.as_object_mut().unwrap().remove("allowBackdate");
+    assert!(matches!(
+        f.db.write_receipt_cash_correction(&decode(&input)),
+        Err(Error::InvalidInput(_))
+    ));
+    input["confirmManualChanges"] = json!(true);
+    let posted = f.db.write_receipt_cash_correction(&decode(&input)).unwrap();
+    assert_eq!(posted.reference, "COR-83/0001");
+    let history = f.db.correction_history(initial.event_id).unwrap();
+    assert_eq!(history[0].source.posting, posted);
+    assert_eq!(history[0].effective_cash.unwrap().paisa(), 7000);
+    assert_eq!(
+        f.db.write_receipt_cash_correction(&decode(&input)).unwrap(),
+        posted
+    );
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.actual_cash.paisa(), 11_000);
+    assert_eq!(account.actual_refunds.paisa(), 0);
+    assert_eq!(account.outstanding.paisa(), 4000);
+    assert_eq!(account.realised_margin.known.paisa(), 5100);
+    let ledger =
+        f.db.customer_ledger(decode(&json!({"customerId": f.buyer})))
+            .unwrap();
+    let audit = ledger
+        .rows
+        .iter()
+        .find(|row| row.event_id == posted.event_id)
+        .unwrap();
+    assert_eq!(audit.original.as_ref().unwrap().event_id, initial.event_id);
+    assert_eq!(
+        audit.audit.as_ref().unwrap().reason,
+        "Synthetic historic cash correction"
+    );
+    assert_eq!(audit.cash_received.paisa(), 0);
+    assert_eq!(ledger.period.actual_cash.paisa(), 11_000);
+    assert_eq!(ledger.period.cash_refunds.paisa(), 0);
+    assert_eq!(ledger.closing_balance.outstanding.paisa(), 4000);
+    let receipts =
+        f.db.customer_receipt_history(decode(&json!({"customerId": f.buyer})))
+            .unwrap();
+    let corrected = receipts
+        .iter()
+        .find(|row| row.event_id == initial.event_id)
+        .unwrap();
+    assert_eq!(corrected.cash.paisa(), 6000);
+    assert_eq!(corrected.effective_cash.paisa(), 7000);
+    assert_eq!(corrected.financial_status, Some("corrected"));
+    assert_eq!(
+        account
+            .obligations
+            .iter()
+            .find(|row| row.event_id == first.event_id)
+            .unwrap()
+            .outstanding
+            .paisa(),
+        0
+    );
+    let original = f.db.customer_receipt(initial.event_id).unwrap();
+    assert_eq!(original.posting, initial);
+    assert_eq!(original.accounting.actual_cash.paisa(), 6000);
+    let old_manual = f.db.customer_receipt(selected.event_id).unwrap();
+    assert_eq!(old_manual.accounting.allocations[0].cash.paisa(), 4000);
+    let snapshot = f.db.create_snapshot().unwrap();
+    f.db.restore_snapshot(&before.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer).unwrap().actual_cash.paisa(),
+        10_000
+    );
+    f.db.restore_snapshot(&snapshot.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer).unwrap().actual_cash.paisa(),
+        11_000
+    );
+    reject_changed_snapshot(
+        &f,
+        &snapshot.name,
+        "customer_allocation_replay_no_update",
+        "UPDATE customer_allocation_replay SET realised_margin_paisa = realised_margin_paisa + 1 WHERE position = 1",
+    );
+    let projection = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(projection.realised_margin.known.paisa(), 5100);
+    assert_eq!(projection.actual_cash.paisa(), 11_000);
+}
+
+#[test]
+fn ac13_receipt_replay_recomputes_later_advance_application_and_return_refund_source() {
+    let f = Fixture::new();
+    f.dispatch(&f.sale(FIRST, ("0", "1"), "50", "30"));
+    let receipt = f.receipt(&f.fifo(SECOND, "60"));
+    let sale = f.dispatch(&f.sale(THIRD, ("0", "1"), "30", "20"));
+    let draft =
+        json!({"receiptId":receipt.event_id,"reason":"Synthetic cash count","correctedCash":"70"});
+    let review =
+        f.db.preview_receipt_cash_correction(&decode(&draft))
+            .unwrap();
+    assert_eq!(review.outstanding_before.paisa(), 2000);
+    assert_eq!(review.outstanding_after.paisa(), 1000);
+    assert_eq!(
+        review.allocation_changes[0].affected_event_id,
+        sale.event_id
+    );
+    let mut input = confirmed(&f.db, &draft);
+    input.as_object_mut().unwrap().remove("allowBackdate");
+    f.db.write_receipt_cash_correction(&decode(&input)).unwrap();
+    let dispatch = f.db.dispatch_record(sale.event_id).unwrap();
+    assert_eq!(dispatch.account.allocated_cash.paisa(), 2000);
+    let replayed = &dispatch.account.advance_applications[0];
+    assert_eq!(replayed.receipt_id, receipt.event_id);
+    assert_eq!(replayed.cash.paisa(), 2000);
+    // A 30.00 dispatch with a 20.00 cost earns one third of the applied advance.
+    assert_eq!(replayed.realised_margin.paisa(), 667);
+    let original = &dispatch.account.advance_applications_at_posting.unwrap()[0];
+    assert_eq!(original.receipt_id, receipt.event_id);
+    assert_eq!(original.cash.paisa(), 1000);
+    assert_eq!(original.realised_margin.paisa(), 333);
+    let draft = linked_return(&f, &sale, FOURTH, "1", "0");
+    let posted =
+        f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+            .unwrap();
+    let refund = json!({"returnId":posted.event_id,"customerId":f.buyer,"businessDate":FIFTH,
+        "amount":"20","method":"Synthetic transfer"});
+    let review = f.db.preview_customer_refund(&decode(&refund)).unwrap();
+    assert_eq!(review.available_refundable.paisa(), 2000);
+    f.db.write_customer_refund(&decode(&confirmed(&f.db, &refund)))
+        .unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.actual_cash.paisa(), 7000);
+    assert_eq!(account.actual_refunds.paisa(), 2000);
+    assert_eq!(account.outstanding.paisa(), 0);
+    assert_eq!(account.available_advance.paisa(), 0);
+    assert!(f.db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac03_ac13_split_return_replay_accounts_for_spent_advance_and_rolls_back_once() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "1.01", "0.37"));
+    f.receipt(&f.fifo(SECOND, "101"));
+    let first_return = linked_return(&f, &sale, THIRD, "7", "0");
+    let first_input = confirmed(&f.db, &first_return);
+    let external = Connection::open(f.dir.path().join("erp.sqlite3")).unwrap();
+    external
+        .execute_batch(
+            "CREATE TRIGGER test_fail_return BEFORE UPDATE ON data_state
+        BEGIN SELECT RAISE(ABORT, 'synthetic late failure'); END;",
+        )
+        .unwrap();
+    assert!(f.db.write_customer_return(&decode(&first_input)).is_err());
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .available_advance
+            .paisa(),
+        0
+    );
+    external
+        .execute_batch("DROP TRIGGER test_fail_return")
+        .unwrap();
+    let first = f.db.write_customer_return(&decode(&first_input)).unwrap();
+    assert_eq!(first.reference, "RET-83/0001");
+    let second_return = linked_return(&f, &sale, THIRD, "13", "0");
+    let second =
+        f.db.write_customer_return(&decode(&confirmed(&f.db, &second_return)))
+            .unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.return_credits.paisa(), 2020);
+    assert_eq!(account.returned_sellable_estimated_cost.paisa(), 740);
+    assert_eq!(account.realised_margin.known.paisa(), 5120);
+    f.dispatch(&f.sale(FOURTH, ("0", "9"), "1", "0.50"));
+    let mut refund = json!({"returnId":first.event_id,"customerId":f.buyer,"businessDate":FIFTH,
+        "amount":"0.01","method":"Synthetic transfer"});
+    assert!(f.db.preview_customer_refund(&decode(&refund)).is_err());
+    refund["returnId"] = json!(second.event_id);
+    refund["amount"] = json!("11.20");
+    assert_eq!(
+        f.db.preview_customer_refund(&decode(&refund))
+            .unwrap()
+            .available_refundable
+            .paisa(),
+        1120
+    );
+    f.db.write_customer_refund(&decode(&confirmed(&f.db, &refund)))
+        .unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .available_advance
+            .paisa(),
+        0
+    );
+    assert!(f.db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac13_void_latest_return_restores_eligibility_stock_and_original_cash_allocation() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    f.receipt(&f.fifo(SECOND, "95000"));
+    let before = f.db.finished_stock_balances(&[f.colour]).unwrap()[0].sellable_pairs;
+    let draft = linked_return(&f, &sale, THIRD, "20", "0");
+    let posted =
+        f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+            .unwrap();
+    let history = f.db.customer_return_history(Some(f.buyer)).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0].dispatch_reference.as_deref(),
+        Some(sale.reference.as_str())
+    );
+    assert_eq!(
+        f.db.return_dispatch_quantities(sale.event_id).unwrap()[0].pairs(),
+        20
+    );
+    let snapshot = f.db.create_snapshot().unwrap();
+    let void = json!({"returnId":posted.event_id,"reason":"Synthetic quantities entered in error"});
+    let preview = f.db.preview_customer_return_void(&decode(&void)).unwrap();
+    assert_eq!(preview.advance_before.paisa(), 1_900_000);
+    assert_eq!(preview.advance_after.paisa(), 0);
+    assert_eq!(preview.realised_margin_change.paisa(), 400_000);
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":preview.data_revision,
+        "expectedReturnRevision":posted.revision,"confirmed":true,"draft":void});
+    let voided = f.db.write_customer_return_void(&decode(&input)).unwrap();
+    assert_eq!(voided.event_id, posted.event_id);
+    assert_eq!(voided.reference, posted.reference);
+    let record = f.db.customer_return_record(posted.event_id).unwrap();
+    assert!(record.header.voided);
+    assert_eq!(record.lines[0].unpacked_pairs.pairs(), 20);
+    assert_eq!(record.accounting.advance_created.paisa(), 1_900_000);
+    assert_eq!(
+        f.db.return_dispatch_quantities(sale.event_id).unwrap()[0].pairs(),
+        0
+    );
+    assert_eq!(
+        f.db.write_customer_return_void(&decode(&input)).unwrap(),
+        voided
+    );
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.actual_cash.paisa(), 9_500_000);
+    assert_eq!(account.return_credits.paisa(), 0);
+    assert_eq!(account.available_advance.paisa(), 0);
+    assert_eq!(account.realised_margin.known.paisa(), 2_000_000);
+    let intake = f.db.article_returns(f.article).unwrap();
+    assert!(intake[0].voided);
+    assert_eq!(intake[0].unpacked_pairs.pairs(), 20);
+    let ledger =
+        f.db.customer_ledger(decode(&json!({"customerId": f.buyer})))
+            .unwrap();
+    let row = ledger
+        .rows
+        .iter()
+        .find(|row| row.revision == voided.revision)
+        .unwrap();
+    assert_eq!(row.original.as_ref().unwrap().event_id, posted.event_id);
+    assert_eq!(row.audit.as_ref().unwrap().action, "void");
+    assert_eq!(ledger.period.return_credits.paisa(), 0);
+    assert_eq!(
+        f.db.finished_stock_balances(&[f.colour]).unwrap()[0].sellable_pairs,
+        before
+    );
+    assert!(
+        f.db.preview_customer_return(&decode(&linked_return(&f, &sale, FOURTH, "100", "0")))
+            .is_ok()
+    );
+    let after = f.db.create_snapshot().unwrap();
+    f.db.restore_snapshot(&snapshot.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .available_advance
+            .paisa(),
+        1_900_000
+    );
+    f.db.restore_snapshot(&after.name).unwrap();
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .available_advance
+            .paisa(),
+        0
+    );
+}
+
+#[test]
+fn ac12_ac13_zero_value_dispatch_sellable_return_reverses_cost_without_manufacturing_credit() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("0", "2"), "0", "0.37"));
+    assert_eq!(
+        f.db.customer_account(f.buyer)
+            .unwrap()
+            .realised_margin
+            .known
+            .paisa(),
+        -74
+    );
+    let mut draft = linked_return(&f, &sale, SECOND, "1", "0");
+    draft["source"]["lines"][0]["priceOverride"] =
+        json!({"creditPerPair":"0.01","reason":"Synthetic excess credit"});
+    assert!(f.db.preview_customer_return(&decode(&draft)).is_err());
+    draft["source"]["lines"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("priceOverride");
+    let review = f.db.preview_customer_return(&decode(&draft)).unwrap();
+    assert_eq!(review.credit.paisa(), 0);
+    assert_eq!(review.known_sellable_cost_to_reverse.paisa(), 37);
+    assert_eq!(review.accounting.known_realised_margin_change.paisa(), 37);
+    f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+        .unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.realised_margin.known.paisa(), -37);
+    assert_eq!(account.actual_cash.paisa(), 0);
+    assert_eq!(account.available_advance.paisa(), 0);
+    assert!(f.db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac15_restore_rejects_a_plausible_change_to_return_intake() {
+    let f = Fixture::new();
+    let sale = f.dispatch(&f.sale(FIRST, ("5", "0"), "950", "750"));
+    let draft = linked_return(&f, &sale, SECOND, "20", "0");
+    f.db.write_customer_return(&decode(&confirmed(&f.db, &draft)))
+        .unwrap();
+    let snapshot = f.db.create_snapshot().unwrap();
+    reject_changed_snapshot(
+        &f,
+        &snapshot.name,
+        "customer_return_lines_no_update",
+        "UPDATE customer_return_lines SET unpacked_pairs = 19, damaged_pairs = 1",
+    );
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.outstanding.paisa(), 7_600_000);
+    assert_eq!(account.returned_sellable_estimated_cost.paisa(), 1_500_000);
+}
+
+fn reject_changed_snapshot(f: &Fixture, snapshot: &str, immutable_trigger: &str, edit: &str) {
+    let backup = Connection::open(f.dir.path().join("backups").join(snapshot)).unwrap();
+    let trigger: String = backup
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+            [immutable_trigger],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(backup.execute(edit, []).is_err());
+    backup
+        .execute_batch(&format!("DROP TRIGGER {immutable_trigger}"))
+        .unwrap();
+    assert!(backup.execute(edit, []).unwrap() > 0);
+    backup.execute_batch(&trigger).unwrap();
+    let integrity: String = backup
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    assert!(
+        !backup
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    drop(backup);
+    assert!(matches!(
+        f.db.restore_snapshot(snapshot),
+        Err(Error::InvalidSnapshot)
+    ));
+}
+
+#[test]
+fn ac13_void_erroneous_cash_receipt_removes_effect_without_a_cash_refund() {
+    let f = Fixture::new();
+    f.dispatch(&f.sale(FIRST, ("0", "1"), "100", "75"));
+    let receipt = f.receipt(&f.fifo(SECOND, "75"));
+    let draft = json!({"receiptId":receipt.event_id,"reason":"Duplicate synthetic receipt",
+        "correctedCash":"0","voidReceipt":true});
+    let review =
+        f.db.preview_receipt_cash_correction(&decode(&draft))
+            .unwrap();
+    assert_eq!(review.outstanding_before.paisa(), 2500);
+    assert_eq!(review.outstanding_after.paisa(), 10_000);
+    let input = json!({"requestId":Uuid::new_v4(),"expectedDataRevision":review.data_revision,
+        "confirmed":true,"draft":draft});
+    f.db.write_receipt_cash_correction(&decode(&input)).unwrap();
+    let account = f.db.customer_account(f.buyer).unwrap();
+    assert_eq!(account.actual_cash.paisa(), 0);
+    assert_eq!(account.actual_refunds.paisa(), 0);
+    assert_eq!(account.outstanding.paisa(), 10_000);
+    assert_eq!(account.realised_margin.known.paisa(), 0);
+    assert_eq!(
+        f.db.customer_receipt(receipt.event_id)
+            .unwrap()
+            .accounting
+            .actual_cash
+            .paisa(),
+        7500
+    );
+    assert!(f.db.create_snapshot().is_ok());
 }

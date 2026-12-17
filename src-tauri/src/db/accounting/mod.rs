@@ -1,6 +1,9 @@
 mod activity;
+mod corrections;
+mod financial_corrections;
 mod history;
 mod ledger;
+pub(super) mod return_effects;
 mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -21,13 +24,20 @@ use crate::{
 
 pub(in crate::db) use activity::dispatch_effects;
 pub use activity::{CustomerLedger, CustomerLedgerQuery, DispatchAccountEffects};
+pub use corrections::{
+    ReceiptMetadataCorrection, ReceiptMetadataDraft, ReceiptMetadataPreview, ReceiptMetadataWrite,
+};
+pub(super) use financial_corrections::verify as verify_financial_corrections;
+pub use financial_corrections::{
+    ReceiptCashCorrectionDraft, ReceiptCashCorrectionPreview, ReceiptCashCorrectionWrite,
+};
 pub use history::{ReceiptHistoryQuery, ReceiptHistoryRow};
 pub use ledger::{CustomerAccount, Obligation, ObligationKind};
 pub(super) use verify::verify_state;
 
 const PREFIX: &str = "P";
 const ZERO: Money = Money::from_paisa(0);
-const RECONCILE_DATE: &str = "This date would affect later customer accounting. Review the customer's dispatch and receipt dates and choose a date on or after the affected activity. Historical reallocation is planned for M08.";
+const RECONCILE_DATE: &str = "This date would affect later customer accounting. Check the actual business date and the later dispatch, receipt, return and refund references. If the date is correct, keep the entry unposted for reconciliation under CORR-01.";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -249,7 +259,11 @@ impl Database {
             )
             .optional()?
             .ok_or(Error::EventUnavailable)?;
-        verify::read_receipt(&db, revision)
+        let mut record = verify::read_receipt(&db, revision)?;
+        let metadata = corrections::effective(&db, revision)?;
+        record.method = metadata.method;
+        record.notes = metadata.notes;
+        Ok(record)
     }
 }
 
@@ -262,7 +276,7 @@ fn posting(receipt: WriteReceipt) -> Result<Posting> {
     })
 }
 
-fn validate_customer(db: &Connection, customer: Uuid) -> Result<()> {
+pub(super) fn validate_customer(db: &Connection, customer: Uuid) -> Result<()> {
     let exists: bool = db.query_row(
         "SELECT EXISTS (SELECT 1 FROM customers WHERE id = ?1)",
         [customer.to_string()],
@@ -274,7 +288,7 @@ fn validate_customer(db: &Connection, customer: Uuid) -> Result<()> {
     Ok(())
 }
 
-fn normalized_text(value: Option<&str>, max: usize) -> Result<Option<&str>> {
+pub(super) fn normalized_text(value: Option<&str>, max: usize) -> Result<Option<&str>> {
     let value = value.map(str::trim).filter(|value| !value.is_empty());
     if value.is_some_and(|value| value.chars().count() > max || value.contains('\0')) {
         return Err(Error::InvalidInput(
@@ -437,6 +451,21 @@ fn summarize(allocations: &[Allocation]) -> Result<(Money, Money, Margin)> {
 }
 
 fn later_accounting(db: &Connection, customer: Uuid, revision: i64, date: &str) -> Result<bool> {
+    if crate::db::migration::version(db)? >= 10 {
+        let later: bool = db.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM customer_returns AS r JOIN audit_log AS a USING (revision)
+                WHERE r.customer_id = ?1 AND r.revision < ?2 AND a.business_date > ?3
+             ) OR EXISTS (
+                SELECT 1 FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
+                JOIN audit_log AS a ON a.revision = f.revision
+                WHERE r.customer_id = ?1 AND f.revision < ?2 AND a.business_date > ?3
+             )", params![customer.to_string(), revision, date], |row| row.get(0),
+        )?;
+        if later {
+            return Ok(true);
+        }
+    }
     Ok(db.query_row(
         "SELECT EXISTS (
             SELECT 1 FROM customer_receipts AS r JOIN audit_log AS a USING (revision)
@@ -511,7 +540,7 @@ fn save_allocations(
     Ok(())
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdvanceApplication {
     pub receipt_id: Uuid,
@@ -603,13 +632,25 @@ pub(super) fn dispatch_account(
 }
 
 pub(super) fn guard_opening(db: &Connection, customer: Uuid) -> Result<()> {
+    if crate::db::migration::version(db)? >= 10
+        && db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM customer_return_obligation_effects
+          WHERE customer_id = ?1 AND opening_revision IS NOT NULL)",
+            [customer.to_string()],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Err(Error::InvalidInput(
+            "Return credits depend on this opening balance. Keep the opening as posted and record the opening and return references for reconciliation under CORR-01.",
+        ));
+    }
     if db.query_row(
         "SELECT EXISTS (SELECT 1 FROM customer_receipts WHERE customer_id = ?1)",
         [customer.to_string()],
         |row| row.get::<_, bool>(0),
     )? {
         return Err(Error::InvalidInput(
-            "This customer already has receipts or waivers. Review the opening and receipt history. Changing the opening requires M08 reconciliation.",
+            "This customer already has receipts or waivers. Keep the opening as posted and record the opening and payment references for reconciliation under CORR-01.",
         ));
     }
     Ok(())

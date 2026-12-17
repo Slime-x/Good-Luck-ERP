@@ -1,3 +1,4 @@
+mod corrections;
 mod history;
 
 use std::collections::BTreeMap;
@@ -11,10 +12,13 @@ use super::{
     accounting::{self, AdvanceApplication, DispatchAdvances, Obligation, ObligationKind},
     master::Packing,
     opening_inventory::{
-        Posting,
-        stock::{InventoryTarget, StockItem, dispatch as stock},
+        Posting, Source,
+        stock::{
+            InventoryTarget, MovementChange, ProductionImpact, StockItem, dispatch as stock,
+            preview_dispatch_removal,
+        },
     },
-    parse_revision,
+    parse_revision, revision,
 };
 use crate::{
     Error, Result,
@@ -22,6 +26,11 @@ use crate::{
     values::{Money, MoneyTotal, Pairs, cumulative_estimated_margin},
 };
 
+pub(super) use corrections::verify as verify_cancellations;
+pub use corrections::{
+    DispatchCancellationDraft, DispatchCancellationPreview, DispatchCancellationWrite,
+};
+pub(super) use history::read;
 pub use history::{
     ArticleDispatch, ArticleDispatchColour, DispatchHistoryRow, DispatchRange, DispatchRecord,
     DispatchSale,
@@ -123,6 +132,15 @@ pub struct DispatchTotals {
     pub revenue: Money,
     pub estimated_cost: Money,
     pub estimated_gross_margin: Money,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchVoidStockPreview {
+    pub data_revision: String,
+    pub dispatch: Source,
+    pub removed_movements: Vec<MovementChange>,
+    pub stock: ProductionImpact,
 }
 
 impl DispatchTotals {
@@ -269,6 +287,23 @@ impl Database {
         history::read(&db, event_id)
     }
 
+    pub fn preview_dispatch_void_stock(&self, event_id: Uuid) -> Result<DispatchVoidStockPreview> {
+        let db = self.connection()?;
+        let original = history::read(&db, event_id)?;
+        if !original.effective {
+            return Err(Error::EventUnavailable);
+        }
+        let dispatch = original.source;
+        let revision = revision(&db)?;
+        let (removed_movements, stock) = preview_dispatch_removal(&db, revision, event_id)?;
+        Ok(DispatchVoidStockPreview {
+            data_revision: revision.to_string(),
+            dispatch,
+            removed_movements,
+            stock,
+        })
+    }
+
     pub fn customer_dispatch_account(&self, customer_id: Uuid) -> Result<CustomerDispatchAccount> {
         let db = self.connection()?;
         read_customer_account(&db, customer_id)
@@ -288,6 +323,16 @@ impl Database {
         let db = self.connection()?;
         history::article(&db, article_id)
     }
+}
+
+pub(super) fn is_effective(db: &Connection, original: i64, before: i64) -> Result<bool> {
+    if super::migration::version(db)? < 10 {
+        return Ok(true);
+    }
+    Ok(db.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM dispatch_cancellations WHERE dispatch_revision = ?1 AND revision < ?2)",
+        params![original, before], |row| row.get(0),
+    )?)
 }
 
 fn read_customer_account(db: &Connection, customer_id: Uuid) -> Result<CustomerDispatchAccount> {

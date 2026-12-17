@@ -134,7 +134,9 @@ check_dispatch_integration() {
     SELECT reference FROM dispatches JOIN audit_log USING (revision)
     JOIN posted_events USING (event_id) ORDER BY revision DESC LIMIT 1;')
   expect_window "button $latest"
-  click_named "$latest"
+  click_named 'Combined ledger'
+  focus_review_control "$latest\$"
+  click_named "$latest" button
   selected "$latest"
   expect_window 'NPR 19,800.00'
   "$xapp" close

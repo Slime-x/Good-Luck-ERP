@@ -43,29 +43,33 @@ export type ProductionWrite = {
 export type ProductionPreview = {
   dataRevision: string
   totalPairs: string
-  stock: {
-    movements: {
-      item: StockItem
-      eventId: string
-      reference: string
-      businessDate: string
-      before: StockQuantity
-      after: StockQuantity
-    }[]
-    balances: {
-      item: StockItem
-      before: StockQuantity
-      after: StockQuantity
-      belowMinimum: boolean
-    }[]
-    shortages: {
-      materialId: string
-      reference: string
-      businessDate: string
-      cartonsUsed: string
-      resultingQuantity: string
-    }[]
-  } | null
+  stock: ProductionImpact | null
+}
+
+export type StockMovementChange = {
+  item: StockItem
+  eventId: string
+  reference: string
+  businessDate: string
+  before: StockQuantity
+  after: StockQuantity
+}
+
+export type ProductionImpact = {
+  movements: StockMovementChange[]
+  balances: {
+    item: StockItem
+    before: StockQuantity
+    after: StockQuantity
+    belowMinimum: boolean
+  }[]
+  shortages: {
+    materialId: string
+    reference: string
+    businessDate: string
+    cartonsUsed: string
+    resultingQuantity: string
+  }[]
 }
 
 export type ProductionQuery = {

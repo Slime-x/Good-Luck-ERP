@@ -1,6 +1,111 @@
 # Persistent project status
 
-Last updated 15 December 2026. **M00–M06 are published. M07 is technically verified and approved for continued development. Final owner-operated acceptance is deferred to M15.**
+Last updated 17 December 2026. **M00–M07 are published. The owner approved the verified M08 subset for continued development and publication. CORR-01 remains open and blocks final production release and real-data migration. Final owner-operated acceptance is deferred to M15.**
+
+## M08 publication and CORR-01
+
+The owner authorized the development checkpoint `Verify M08 returns, refunds and supported correction replay` for GitHub `main` on 17 December 2026. Full historical-correction acceptance remains open. The [CORR-01 register](CORR-01.md) records the five limitations, the supported subset, technical reasons, required implementation and open acceptance tests. The [roadmap checkpoint](ROADMAP.md#corr-01--mandatory-historical-correction-checkpoint) requires technical resolution and owner sign-off before final production release and real-data migration. Waived-obligation returns and damaged-stock disposition remain separately deferred under M08-01 and M08-04. M09 awaits separate authorization.
+
+The publication check reviewed the M08e evidence and added CORR-01 reference and business-date guidance to existing refusals. The database guards retain their rejection rules. Tests now check unchanged revisions when a paid dispatch, dependent opening or refunded return is challenged, when receipt cash is corrected after a refund, and when a backdated dispatch conflicts with later inventory. The rebuilt release displays a CORR-01 refusal when the operator attempts to void the refunded return and leaves the original revision intact. The backup and migration schema stays at version 10. [Open acceptance cases](TEST_CASES.md#corr-01-open-acceptance-cases)
+
+The publication rerun of `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 with 47 frontend and 117 Rust tests, lint, format, type checking, Clippy and both Linux builds. `bash scripts/check-m02-native.sh --m08d`, `bash scripts/check-m02-native.sh --m08e-receipt` and `bash scripts/check-m02-native.sh --m07e` all exited 0 on the rebuilt release, with the Linux environment variables shown in the M08e section below. The full rerun covered prior desktop and IPC workflows, the audit baselines, SQLite integrity and foreign keys, and the M07 independent live and snapshot reconciliation. Documentation links, whitespace and shell syntax passed. Local logs are under `src-tauri/target/m08-publication/`.
+
+## M08e · Independent financial and inventory review
+
+The owner authorized M08e only. Work from schema 10 and the verified M08d workspace. The seven approved return and correction treatments govern the review. The documented unsupported histories and deferred accounting treatments remain explicit acceptance boundaries.
+
+1. Calculate the expected cash, credit, due, advance, margin and physical balances for protocol fixtures A–G from their synthetic inputs. Compare the results with the Rust account, ledger and stock projections and the persisted allocation and audit rows. Extend `src-tauri/tests/{m06_dispatch,m07_accounting}.rs` and the reproducible native fixtures for missing coverage under AC03 and AC06–13.
+2. Check migration from schema 8, atomic rollback, stale and duplicate requests, snapshot and actual restore, and accepted versus unapproved changes to accounting or stock history. Inspect `src-tauri/src/db/{accounting,dispatch,returns,opening_inventory}/` under AC02–03 and AC15–16. Preserve the original fiscal references, records and allocation snapshots. Fix defects within the approved rules and capture their regressions.
+3. Run the complete automated suite and full Linux desktop regression. Exercise the correction and manual-confirmation path in a synthetic native profile. Record exact commands, results, open cases, the isolated launch command and the deferred M15 owner acceptance.
+
+The focused regressions reproduced two defects. Dispatch detail used the original advance after receipt replay. It now reads the signed replay effects and shows the effective application alongside the original when they differ. Stock snapshot verification rejected a legitimately confirmed return that caused a later carton shortage. It now checks the originating return, return void or dispatch cancellation request for the specific shortage approval, with the existing request and fingerprint verification retained. The new fixture verified that the unconfirmed write rolls back and the confirmed balance of −1 carton survives actual restore. No migration was added. [Independent calculations and coverage](TEST_CASES.md#m08e-independent-financial-and-inventory-checks).
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 on the final source. The first command ran 47 frontend tests, 117 Rust tests, format, lint, type checking, calendar and theme checks, Clippy and the unbundled Linux release build. The schema 8 migration and restore fixture preserved the original receipt and ordered allocation baseline byte for byte. Snapshot fixtures rejected altered return quantities, refund sources and replay margin, with the active records intact. They also exercised fiscal references, stale and repeat submissions and forced late rollback.
+
+These native runs exited 0 on CachyOS Linux with WebKitGTK 2.54.4. The first legacy rerun was stopped when the carton verification fix superseded its build. The commands below use the final build and isolated synthetic profiles.
+
+```sh
+export GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+bash scripts/check-m02-native.sh --m08e-receipt
+bash scripts/check-m02-native.sh --m08d
+bash scripts/check-m02-native.sh --m07e
+```
+
+`--m08e-receipt` required a replacement and separate confirmation, compared the original and effective advance after a second correction, and preserved all three original receipt audit snapshots byte for byte. Read-only SQLite reconciliation after both corrections gave NPR 111,500 effective cash, NPR 2,500 waived, NPR 21,300 realised estimated margin and zero refunds. `--m08d` covered linked and legacy returns, unpacked and damaged intake, consent and refund, return void, dispatch reversal, ledger and stock refresh, history navigation, restart and the M08a IPC checks. `--m07e` passed the full earlier desktop and IPC regression, including both themes, mouse side buttons, keyboard navigation, opening accounts, carton and production workflows, and the independent M07 live and snapshot reconciliation. The local logs are in `src-tauri/target/m08e-verification/`.
+
+`python3 scripts/check-doc-links.py`, shell syntax, `git diff --check` and the new-file whitespace check passed. The published migrations `0001`–`0008` still match `252ff05`. Schema 10 uses `0009_receipt_metadata_corrections.sql` and `0010_customer_returns.sql`. M08e changes are in the Rust accounting and stock projections and verifier, dispatch detail, the existing M06 and M07 Rust fixtures and the native runner.
+
+Run `bash scripts/launch-m02-isolated.sh` from the repository root to inspect the supported workflows in a fresh Linux profile. With system Xvfb, omit `GLF_M02_XVFB` for the native tests. macOS, Windows and installer bundles remain untested. CAL-01 remains tracked. Waived returns and damage disposition remain deferred under M08-01 and M08-04. The [publication checkpoint and remaining release blockers](#m08-publication-and-corr-01) follow this review. Personal end-to-end acceptance remains at M15.
+
+## M08b–M08d · Authorized sequence
+
+The owner authorized M08b, M08c and M08d in sequence from the uncommitted M08a checkpoint. The existing service guards define which histories can be changed. The subsequent M08e review has a separate authorization and checkpoint above.
+
+1. M08b uses schema 10, return read commands, `src/returns/` and existing workspace tabs to enter, review and inspect linked and legacy returns. AC04, AC09–10 and AC13 cover saved prices, archived variants, physical quantities and distinct credit effects.
+2. M08c adds correction reviews to posted record tabs and adds cash refund entry and history. AC03 and AC11–13 cover current balances, explicit confirmation, immutable originals, manual replacements and rejected dependencies.
+3. M08d extends current inventory and customer views with return and correction activity, using the existing Rust projections and refresh provider. AC07–08 and AC11–13 cover stock, margin, original references, audit and restart.
+
+### M08b · Returns workspace
+
+`src/returns/` adds linked and legacy entry, dispatch selection by reference, BS/AD date or article, archived variants, original and previously returned quantities, exact physical counts and separate cost and credit previews. Return history opens persistent read-only detail tabs. The native read commands use the existing schema 10 records and effective return quantities. Posting reuses the M08a transaction and revision-bound review.
+
+The first frontend run caught the shell regression that still treated Returns as an upcoming module. The test now checks that Returns opens its real editor while preserving the future-module assertions. Two dispatch tests also caught a projection selecting article numbers from the wrong query. The final run of `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 47 frontend and 113 Rust tests, lint, format, TypeScript, Clippy, Vite and the unbundled Linux release. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` built the native IPC test executable.
+
+`GLF_M02_WINDOW_ATTEMPTS=75 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB="$(cat /tmp/glf-m08-native-xvfb.path)" bash scripts/check-m02-native.sh --m08b` exited 0 on CachyOS Linux. The fixture posted a linked damaged return and a legacy sellable return with unknown cost, checked that refunds remained at zero, and verified return search, original-reference detail tabs, draft protection and restart. Earlier native attempts resolved the missing Xvfb package and accessibility label differences. The successful run used a signature-verified Arch Xvfb package extracted under `/tmp`. The next subtask is M08c.
+
+### M08c · Corrections and refunds
+
+`src/corrections/` exposes the supported dispatch void and reversal, receipt method and note corrections, receipt cash corrections and voids, and eligible return voids. Previews show original references, stock or carton movement where applicable, balances, receipt cash, estimated realised margin and affected manual allocations. The correction history query reads the append-only records. The refund editor under Payments uses available amounts returned by the existing cash-source allocation logic and records the confirmed cash outflow separately. Searchable refund records link to the source return. Schema 10 remains the persisted format. The documented M08a replay limits still apply.
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 with 47 frontend and 113 Rust tests, formatting, lint, type checking, Clippy and both Linux builds. `GLF_M02_WINDOW_ATTEMPTS=75 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB="$(cat /tmp/glf-m08-native-xvfb.path)" bash scripts/check-m02-native.sh --m08c` exited 0. It confirmed a return void, searched its audit history, recorded the NPR 20,000 cash refund, reopened the refund detail, and reversed a historical dispatch under a new linked reference. SQLite confirmed the original receipt totals throughout. M08d follows under the existing authorization.
+
+### M08d · Inventory, ledger and audit integration
+
+`src/inventory/article.tsx`, `src/opening/stock-adjustment.tsx` and the dispatch article view show effective returned and dispatched totals, split physical stock, and historical movements with original references and cancelled or voided status. The combined customer ledger and receipt history use the existing effective accounting projections. They show return credits, actual refunds, linked reversals and corrections, advances, due, known and unknown costs, and signed changes in estimated realised margin. Audit rows include the reason, business date and recorded UTC timestamp. Rust read contracts and regressions are in `src-tauri/src/db/{accounting,dispatch,returns}/` and `src-tauri/tests/{m06_dispatch,m07_accounting}.rs`. Schema 10 remains current and all seven approved treatments still apply.
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 47 frontend and 113 Rust tests, formatting, lint, TypeScript, Clippy, calendar and theme checks, and the Linux release build. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0.
+
+`GLF_M02_WINDOW_ATTEMPTS=75 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB="$(cat /tmp/glf-m08-native-xvfb.path)" bash scripts/check-m02-native.sh --m08d` passed on CachyOS Linux in isolated synthetic profiles. The return fixture confirmed NPR 30,000 in credits, NPR 110,000 in original receipts, NPR 20,000 in actual refunds and NPR 90,000 in cash retained. It checked effective physical totals, the voided intake and its reason, original references, the reversal in the combined ledger, the corrected NPR 6 receipt beside its NPR 10 original and persisted data after restart. The same run passed the M08a native IPC fixture and SQLite integrity and foreign-key checks. Earlier runs needed the AT-SPI assertions adjusted for table roles and NPR digit grouping, then explicit window activation for the post-restart interaction. [Workspace verification fixtures](TEST_CASES.md#m08bm08d-workspace-checks).
+
+The `--m07e` regression at 75 window attempts reached the M04 stock-tab reopen and timed out waiting for the accessibility tree. The captured screen showed the restored article and a separate reopen of its synthetic profile confirmed the heading and SQLite integrity. The resumed verification on 17 December passed the automated suite and both builds again. At 150 window attempts, the native regression passed the stock-tab reopen and reached the M06 customer ledger test. That test attempted to click a dispatch reference below the visible area after the M08d summary expanded. `scripts/fixtures/m06-workspace.sh` now focuses that reference before clicking it and retains the linked-record and restart assertions.
+
+The 17 December runs below all exited 0 on CachyOS Linux with WebKitGTK 2.54.4. The full regression exercised the existing M01–M07 workflows, both themes, side-button navigation, keyboard and mouse entry, and restart. It reconciled all six M07 accounting cases in the live synthetic database and its snapshot and checked SQLite integrity and foreign keys. The local run logs are under `src-tauri/target/m08-verification/`.
+
+```sh
+export GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+bash scripts/check-m02-native.sh --m06e-only
+bash scripts/check-m02-native.sh --m08d
+bash scripts/check-m02-native.sh --m07e
+```
+
+Omit `GLF_M02_XVFB` when Xvfb is already installed in `PATH`. Run `bash scripts/launch-m02-isolated.sh` to inspect the Linux release in a fresh profile. The supported workflows are verified on Linux. macOS, Windows and installer bundles remain untested. The M08a limits on in-place dispatch edits and dependent historical replay still apply, along with the approved deferrals for waived obligations and damage disposition.
+
+## M08a · Returns and correction service foundation
+
+GitHub `main` and local `HEAD` both matched `252ff05ef99df2dfe264030fad46e5efa4afc195` at preflight. The published M07 migration `0008_receipt_audit.sql` seals original receipt and ordered allocation data. M08a retains those records and verification checks. The owner approved all seven preflight recommendations. [Approved M08 decisions](DECISIONS.md#m08a-owner-approval--2026-12-15).
+
+1. For AC04, AC09–10 and AC13, use the immutable dispatch read in `src-tauri/src/db/dispatch/` for a typed linked-return preview of quantities, physical intake, original-price credit and estimated cost. Exercise archived variants and multiple lines with historical pricing.
+2. For AC01–03, AC11–13 and AC15, add an append-only receipt method and note correction with a reason, revision-bound review, original reference and request replay. Use `src-tauri/src/db/accounting/`, migration `0009_receipt_metadata_corrections.sql`, and the existing local Tauri command boundary. Preserve the original cash, settlement and allocation data and carry them into snapshot verification.
+3. For AC07–09, AC13 and AC16, use the existing physical replay to preview how suppressing a dispatch affects later shoe production and carton deductions. Check the D02 four-posting fixture and preserve downstream dispatch safeguards.
+4. Extend the existing stock and accounting projections for approved linked and legacy returns and cash refunds. Replay affected historical corrections against their approved allocation policies and guard dependent movements. Verify AC06–13 and AC16 with isolated synthetic fixtures. Run native IPC, migration, snapshot and restore, rollback and regression checks. M08b–M08d require separate authorization after M08a is verified.
+
+### Implementation checkpoint
+
+The uncommitted checkpoint includes schema 10 via `0009_receipt_metadata_corrections.sql` and `0010_customer_returns.sql`. The published migrations 0001–0008 match the M07 checkpoint. `src-tauri/src/db/returns/` posts both approved intake paths, keeps unused return advances traceable to original receipts, and posts actual refunds separately. It also supports an original-reference return void when later customer activity has yet to depend on that return. `src-tauri/src/db/dispatch/corrections.rs` supports cancellation and linked reversal of an unallocated dispatch. The stock replay recomputes production and carton effects while retaining the original dispatch source. `src-tauri/src/db/accounting/` replays same-date historical receipt cash corrections and voids with manual allocation confirmation. The original M07 receipt and allocation snapshots survive these changes. [Schema and IPC](DATABASE.md#m08a-return-refund-and-replay-write-contracts) · [AC13 fixtures](TEST_CASES.md#m08a-service-checkpoint-checks).
+
+Open acceptance work includes in-place dispatch edits, posted dispatch corrections that must reconcile existing allocations or returns, and changing opening balances after dependent customer activity. Receipt edits that alter the original effective date or involve earlier return or refund events need extended financial replay. Return voids after dependent customer events and corrections to a previously posted cash refund also need replay. The current service rejects histories whose dependent transactions it cannot reconcile. M08-01 and M08-04 deliberately defer waived-obligation returns and damaged recovery and write-off. CAL-01 remains open and final owner-operated acceptance remains deferred to M15.
+
+### Verification of the implementation checkpoint
+
+- `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 47 frontend tests and 111 Rust tests, calendar and Obsidian checks, formatting, lint, type checking, Clippy, the Vite build and the unbundled Linux release. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` built the development app. The final regression additions cover rejection of tampered return quantities in a structurally valid SQLite backup and voiding an erroneous cash receipt as an accounting correction. The final rerun of `cargo fmt --manifest-path src-tauri/Cargo.toml --all --check`, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 with 113 Rust tests.
+- `GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07-publish-xvfb.IoZFzdJ8/usr/bin/Xvfb bash scripts/check-m02-native.sh --m08a-ipc` exited 0 on CachyOS Linux. It exercised a linked quote, a blocked waived-obligation return, damaged and legacy return posting, a separate cash refund, receipt metadata and cash corrections, dispatch reversal, return void, snapshots and restart. The fixture reconciled all effects in an isolated profile with SQLite integrity and foreign-key checks. The initial sandboxed native attempt could not create the X11 socket. The successful run used the locally approved execution outside that sandbox with isolated data.
+- `GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe GLF_M02_XVFB=/tmp/glf-m07-publish-xvfb.IoZFzdJ8/usr/bin/Xvfb bash scripts/check-m02-native.sh --m07e` exited 0 on the same release. Native regressions passed through M07, including both Obsidian themes, mouse side buttons, keyboard navigation, draft protection, restarts, and prior data workflows. The independent M07 reconciliation passed against the live synthetic image and its snapshot. Omit `GLF_M02_XVFB` when `Xvfb` is installed in `PATH`.
+- The numeric acceptance fixtures verify the Rs. 19,000 paid and unpaid return credit, Rs. 15,000 cost reversal, Rs. 16,000 realised margin after full payment and Rs. 76,000 net retained cash after the separate refund. A stock replay void moved the one-carton deduction to the earlier production event and left 11 cartons and 10 unpacked pairs. The manual allocation fixture required a specific replacement plus confirmation, and restore preserved the original receipt and complete correction audit. The M07 schema 8 migration and restore tests compare the original sealed record and allocation snapshot byte for byte.
+- `python3 scripts/check-doc-links.py` verified 138 links and anchors. `bash -n scripts/check-m02-native.sh`, `git diff --check`, the whitespace check for new files and `git diff --exit-code HEAD -- src-tauri/migrations/000[1-8]*` passed. The staging area is empty.
+
+Run `bash scripts/launch-m02-isolated.sh` from the repository root for a fresh Linux profile. macOS, Windows and installer bundles remain untested. The M08a work was based on `252ff05`. Extending allocation replay to a historical dispatch replacement with dependent cash remains open under [CORR-01](CORR-01.md). The owner subsequently authorized M08b–M08d for the supported workflows.
 
 ## M07 · Owner approval and publication
 
@@ -637,7 +742,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-The owner approved the verified M07 checkpoint for continued development and publication on GitHub `main`. M08 awaits separate authorization. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
+Continue the authorized M08a stage from the [current checkpoint](#m08a--returns-and-correction-service-foundation). The [approved owner decisions](DECISIONS.md#m08a-owner-approval--2026-12-15) govern return posting and historical financial reconciliation. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

@@ -1,3 +1,4 @@
+import { ReturnWorkspace } from '../returns/workspace'
 import { PaymentWorkspace } from '../payments/workspace'
 import { DispatchWorkspace } from '../dispatch/workspace'
 import { ProductionWorkspace } from '../production/ledger'
@@ -43,6 +44,7 @@ export function ModuleView({
     inventory: <InventoryCatalogue onOpen={onOpenModule} />,
     production: <ProductionWorkspace />,
     dispatches: <DispatchWorkspace onOpen={onOpenModule} />,
+    returns: <ReturnWorkspace onOpen={onOpenModule} />,
     payments: <PaymentWorkspace onOpen={onOpenModule} />,
   }
   if (Object.hasOwn(masterModules, active)) {

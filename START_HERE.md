@@ -12,7 +12,7 @@ The first four steps below are for initializing a fresh copy of the planning pac
 4. Open PROMPTS.md and use Prompt 0. Review and explicitly approve any required decisions. Only then ask Codex to implement M01. Follow ROADMAP.md milestone order using Prompt 1.
 5. After each milestone, personally test a synthetic workflow, review the diff, use Prompt 3 in a fresh review session if useful, then approve fixes with Prompt 4. Commit a stable checkpoint with owner approval. Do not merge a failing milestone into the baseline.
 6. Before stopping for the day use Prompt 5. On a new session use Prompt 2, not a full rewrite prompt. If Codex runs out of context unexpectedly, Prompt 2 reconstructs state from actual files and tests; missing handover does not mean recreate the project.
-7. Only after release audit and pilot (Prompt 6) should you migrate opening customer/supplier dues and finished/material stock into a verified release. Do not mix dummy and live data. Keep your paper records until reconciled.
+7. Before using a production release or migrating real opening dues and stock, complete the release audit, the synthetic owner pilot, and the mandatory [CORR-01 historical correction checkpoint](docs/ROADMAP.md#corr-01--mandatory-historical-correction-checkpoint). Keep synthetic and live data in separate profiles and retain paper records until reconciled.
 
 ## Minimum things YOU should check
 - Exact expected business totals in test cases, especially stock, cash, due, advances and estimated profit. Confirm no double-counted wages or cartons.

@@ -10,6 +10,7 @@ import {
   type OpeningLine,
 } from '../native/opening-inventory'
 import { exact, npr, PostingEditor } from './posting'
+import type { TabId } from '../workspace/record-tabs'
 import {
   materialText,
   readCost,
@@ -27,9 +28,11 @@ import {
 export function StockWorkspace({
   kind,
   article,
+  onOpen,
 }: {
   kind: StockKind
   article?: RecordOf<'article'>
+  onOpen?: (tab: TabId) => void
 }) {
   const articles = useList('article')
   const colours = useList('colour', article?.id)
@@ -96,6 +99,7 @@ export function StockWorkspace({
                   key={stockId(selection)}
                   selection={selection}
                   showSummary={!article}
+                  onOpen={onOpen}
                 />
               ) : (
                 <Message>
@@ -129,9 +133,11 @@ export function StockWorkspace({
 function StockDetail({
   selection,
   showSummary,
+  onOpen,
 }: {
   selection: StockSelection
   showSummary: boolean
+  onOpen?: (tab: TabId) => void
 }) {
   const query = useQuery(
     useCallback(
@@ -186,7 +192,11 @@ function StockDetail({
                 {notice}
               </p>
             )}
-            <MovementHistory state={state} selection={selection} />
+            <MovementHistory
+              state={state}
+              selection={selection}
+              onOpen={onOpen}
+            />
             {editing && (
               <StockAdjustment
                 selection={selection}

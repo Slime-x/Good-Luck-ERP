@@ -1,3 +1,4 @@
+import { RefundEditor, RefundHistory } from '../returns/refunds'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { useList } from '../master/data'
@@ -9,7 +10,7 @@ import { type Posting } from '../native/opening-inventory'
 
 export function PaymentWorkspace({ onOpen }: { onOpen: (tab: TabId) => void }) {
   const customers = useList('customer')
-  const [editing, setEditing] = useState<'payment' | 'settlement'>()
+  const [editing, setEditing] = useState<'payment' | 'settlement' | 'refund'>()
   const [posted, setPosted] = useState<{
     receipt: Posting
     settlement: boolean
@@ -31,6 +32,13 @@ export function PaymentWorkspace({ onOpen }: { onOpen: (tab: TabId) => void }) {
         >
           New settlement
         </Button>
+        <Button
+          variant="outline"
+          disabled={!customers.data?.length}
+          onClick={() => setEditing('refund')}
+        >
+          New cash refund
+        </Button>
       </Heading>
       <Load queries={[customers]}>
         {() =>
@@ -48,7 +56,14 @@ export function PaymentWorkspace({ onOpen }: { onOpen: (tab: TabId) => void }) {
         </p>
       )}
       <PaymentHistory onOpen={onOpen} />
-      {editing && customers.data && (
+      <RefundHistory onOpen={onOpen} />
+      {editing === 'refund' && (
+        <RefundEditor
+          onDismiss={() => setEditing(undefined)}
+          onPosted={(row) => onOpen(`refund:${row.eventId}`)}
+        />
+      )}
+      {editing && editing !== 'refund' && customers.data && (
         <PaymentEditor
           customers={customers.data}
           settlement={editing === 'settlement'}
