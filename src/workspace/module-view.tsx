@@ -1,10 +1,12 @@
+import { FinancialOverview } from '../wages/financial'
+import { WagesWorkspace } from '../wages/workspace'
 import { ReturnWorkspace } from '../returns/workspace'
 import { PaymentWorkspace } from '../payments/workspace'
 import { DispatchWorkspace } from '../dispatch/workspace'
 import { ProductionWorkspace } from '../production/ledger'
 import { InventoryCatalogue } from '../inventory/catalogue'
 import { OpeningAccounts } from '../opening/accounts'
-import { ArrowRight, ChevronRight, Layers3 } from 'lucide-react'
+import { ArrowRight, ChevronRight } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { EmptyState } from '../components/ui/empty-state'
 import { modules, type ModuleId } from './modules'
@@ -42,10 +44,11 @@ export function ModuleView({
     suppliers: <Suppliers onOpen={onOpenModule} />,
     data: <OpeningAccounts />,
     inventory: <InventoryCatalogue onOpen={onOpenModule} />,
-    production: <ProductionWorkspace />,
+    production: <ProductionWorkspace onOpen={onOpenModule} />,
     dispatches: <DispatchWorkspace onOpen={onOpenModule} />,
     returns: <ReturnWorkspace onOpen={onOpenModule} />,
     payments: <PaymentWorkspace onOpen={onOpenModule} />,
+    wages: <WagesWorkspace onOpen={onOpenModule} />,
   }
   if (Object.hasOwn(masterModules, active)) {
     return (
@@ -75,17 +78,11 @@ export function ModuleView({
 
       {isOverview ? (
         <>
-          <EmptyState
-            featured
-            icon={Layers3}
-            title="Your workspace is ready"
-            description="Stock, collections and factory activity will appear here as the corresponding modules become available."
-          >
-            <Button variant="primary" onClick={onBrowse}>
-              Browse modules
-              <ArrowRight size={15} aria-hidden="true" />
-            </Button>
-          </EmptyState>
+          <FinancialOverview />
+          <Button variant="outline" className="mt-4" onClick={onBrowse}>
+            Browse modules
+            <ArrowRight size={15} aria-hidden="true" />
+          </Button>
           <section aria-labelledby="quick-modules" className="mt-8">
             <h2
               id="quick-modules"

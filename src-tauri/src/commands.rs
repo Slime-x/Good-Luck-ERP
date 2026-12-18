@@ -33,6 +33,11 @@ use good_luck_footwear_erp::{
             RefundRecord, RefundWrite, ReturnHistoryRow, ReturnRecord, ReturnVoidDraft,
             ReturnVoidPreview, ReturnVoidWrite,
         },
+        wages::{
+            DepartmentSummary, FinancialSummary, PaymentHistoryQuery, PaymentHistoryRow,
+            PaymentRecord, SettlementRecord, SettlementSummary, WageDraft, WagePeriod,
+            WagePeriodQuery, WagePreview, WageWrite,
+        },
     },
 };
 use serde::{Deserialize, Serialize};
@@ -577,4 +582,105 @@ pub async fn article_returns(
     article_id: Uuid,
 ) -> CommandResult<Vec<ArticleReturnRow>> {
     Ok(storage.database()?.article_returns(article_id)?)
+}
+
+#[tauri::command]
+pub async fn preview_wage(
+    storage: State<'_, Storage>,
+    input: WageDraft,
+) -> CommandResult<WagePreview> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.preview_wage(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn write_wage(storage: State<'_, Storage>, input: WageWrite) -> CommandResult<Posting> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.write_wage(&input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_payment_history(
+    storage: State<'_, Storage>,
+    input: PaymentHistoryQuery,
+) -> CommandResult<Vec<PaymentHistoryRow>> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_payment_history(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_payment_record(
+    storage: State<'_, Storage>,
+    input: Uuid,
+) -> CommandResult<PaymentRecord> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_payment_record(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_settlement_record(
+    storage: State<'_, Storage>,
+    input: Uuid,
+) -> CommandResult<SettlementRecord> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_settlement_record(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_settlement_history(
+    storage: State<'_, Storage>,
+    input: WagePeriodQuery,
+) -> CommandResult<Vec<SettlementSummary>> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_settlement_history(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_department_summary(
+    storage: State<'_, Storage>,
+    input: WagePeriodQuery,
+) -> CommandResult<DepartmentSummary> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_department_summary(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn wage_financial_summary(
+    storage: State<'_, Storage>,
+    input: WagePeriod,
+) -> CommandResult<FinancialSummary> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.wage_financial_summary(input))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
 }

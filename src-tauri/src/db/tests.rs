@@ -68,7 +68,7 @@ fn v1(dir: &Path) -> Connection {
 #[test]
 fn ac01_clean_open_foreign_keys_and_second_instance() {
     let (dir, db) = fresh();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     let conn = db.connection().unwrap();
     assert_eq!(scalar(&conn, "PRAGMA foreign_keys"), 1);
     assert_eq!(scalar(&conn, "PRAGMA synchronous"), 2);
@@ -76,7 +76,7 @@ fn ac01_clean_open_foreign_keys_and_second_instance() {
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .unwrap();
     assert_eq!(journal, "wal");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 10);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migrations"), 11);
     assert!(
         conn.execute(
             "INSERT INTO audit_log (revision, action, fiscal_policy_version)
@@ -106,7 +106,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     let dir = tempdir().unwrap();
     drop(v1(dir.path()));
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(db.status().unwrap().data_revision, "1");
     let next = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(next.event.unwrap().reference, "D-83/0002");
@@ -122,7 +122,7 @@ fn ac01_ac15_old_fixture_upgrades_with_recoverable_backup() {
     drop(old_conn);
     let recovery = db.restore_snapshot(&old).unwrap();
     assert_eq!(recovery.data_revision, "2");
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(db.status().unwrap().data_revision, "1");
 }
 
@@ -156,7 +156,7 @@ fn ac01_failed_migration_rolls_back_ddl_and_data() {
             .status()
             .unwrap()
             .schema_version,
-        10
+        11
     );
 }
 
@@ -532,7 +532,7 @@ fn ac15_snapshot_during_uncommitted_write_restores_committed_state() {
     assert_eq!(recovery.data_revision, "2");
     {
         let conn = db.connection().unwrap();
-        assert_eq!(migration::verify_image(&conn).unwrap(), 10);
+        assert_eq!(migration::verify_image(&conn).unwrap(), 11);
         assert_eq!(
             scalar(&conn, "SELECT sum(reference_number) FROM posted_events"),
             1
@@ -648,11 +648,11 @@ fn ac15_failed_live_replacement_keeps_active_image_and_recovery_copy() {
     assert!(
         names(dir.path())
             .iter()
-            .any(|name| name.starts_with("erp-v0010-r1-"))
+            .any(|name| name.starts_with("erp-v0011-r1-"))
     );
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        10
+        11
     );
 }
 
@@ -816,7 +816,7 @@ fn ac01_m03_upgrades_v2_with_existing_audit_and_recovers_v2_backup() {
     drop(connection);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(db.status().unwrap().data_revision, "1");
     let legacy = names(dir.path())
         .into_iter()
@@ -831,7 +831,7 @@ fn ac01_m03_upgrades_v2_with_existing_audit_and_recovers_v2_backup() {
     assert_eq!(scalar(&backup, "SELECT count(*) FROM audit_log"), 1);
     drop(backup);
     let recovery = db.restore_snapshot(&legacy).unwrap();
-    assert_eq!(recovery.schema_version, 10);
+    assert_eq!(recovery.schema_version, 11);
     let (variants, audit) = db.connection().unwrap().query_row(
         "SELECT (SELECT count(*) FROM materials WHERE carton_mode IS NOT NULL), count(*) FROM audit_log WHERE master_id IS NULL",
         [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
@@ -927,7 +927,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(db.status().unwrap().data_revision, "2");
     assert_eq!(db.read_master(article.id).unwrap(), article);
     assert_eq!(db.write_master(&master_request).unwrap(), article);
@@ -951,7 +951,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
     let later = run(&db, &request("2026-07-17", "D")).unwrap();
     assert_eq!(later.event.unwrap().reference, "D-83/0002");
     let recovery = db.restore_snapshot(&backup).unwrap();
-    assert_eq!(recovery.schema_version, 10);
+    assert_eq!(recovery.schema_version, 11);
     assert_eq!(db.status().unwrap().data_revision, "2");
     assert_eq!(db.read_master(article.id).unwrap(), article);
     assert_eq!(
@@ -959,7 +959,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
         photo
     );
     let conn = db.connection().unwrap();
-    assert_eq!(migration::verify_image(&conn).unwrap(), 10);
+    assert_eq!(migration::verify_image(&conn).unwrap(), 11);
     let reference: String = conn
         .query_row("SELECT reference FROM posted_events", [], |row| row.get(0))
         .unwrap();
@@ -1076,7 +1076,7 @@ fn ac01_ac15_m05_migrates_populated_schema_4_and_recovers_after_failed_ddl() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(view(&db), prior);
     assert_eq!(write(&db, &input), corrected);
     let backup = names(dir.path())
@@ -1090,7 +1090,7 @@ fn ac01_ac15_m05_migrates_populated_schema_4_and_recovers_after_failed_ddl() {
     assert_eq!(view(&db), prior);
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        10
+        11
     );
 }
 
@@ -1187,7 +1187,7 @@ fn ac01_ac15_m06_upgrades_and_restores_populated_m05_database() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(view(&db), before);
     assert_eq!(db.write_production(&produce).unwrap(), receipt);
     let backup = names(dir.path())
@@ -1201,7 +1201,7 @@ fn ac01_ac15_m06_upgrades_and_restores_populated_m05_database() {
     assert_eq!(view(&db), before);
     assert_eq!(
         migration::verify_image(&db.connection().unwrap()).unwrap(),
-        10
+        11
     );
 }
 
@@ -1321,7 +1321,7 @@ fn ac01_ac15_m07_upgrades_populated_m06_and_replays_legacy_dispatch() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     let replay = db.write_dispatch(&payload).unwrap();
     assert_eq!(replay.event_id, original.event_id);
     assert_eq!(replay.reference, original.reference);
@@ -1354,7 +1354,7 @@ fn ac01_ac15_m07_upgrades_populated_m06_and_replays_legacy_dispatch() {
         6
     );
     db.restore_snapshot(&old).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(
         db.customer_account(customer).unwrap().outstanding.paisa(),
         105_000
@@ -1427,7 +1427,7 @@ fn ac01_ac15_m07e_upgrades_and_restores_schema_7_receipt_history() {
     drop(legacy);
 
     let db = Database::open(dir.path()).unwrap();
-    assert_eq!(db.status().unwrap().schema_version, 10);
+    assert_eq!(db.status().unwrap().schema_version, 11);
     assert_eq!(
         db.write_customer_receipt(&input).unwrap().event_id,
         original.event_id
@@ -1445,7 +1445,7 @@ fn ac01_ac15_m07e_upgrades_and_restores_schema_7_receipt_history() {
             ),
             6000
         );
-        assert_eq!(migration::verify_image(&connection).unwrap(), 10);
+        assert_eq!(migration::verify_image(&connection).unwrap(), 11);
     };
     check(&db);
     let old = names(dir.path())
@@ -1453,7 +1453,7 @@ fn ac01_ac15_m07e_upgrades_and_restores_schema_7_receipt_history() {
         .find(|name| name.starts_with("erp-v0007-r3-"))
         .unwrap();
     let recovery = db.restore_snapshot(&old).unwrap();
-    assert_eq!(recovery.schema_version, 10);
+    assert_eq!(recovery.schema_version, 11);
     check(&db);
     assert_eq!(
         db.write_customer_receipt(&input).unwrap().reference,
@@ -1531,7 +1531,7 @@ fn ac01_ac15_m08a_upgrades_and_restores_sealed_schema_8_receipt_and_allocation()
 
     let db = Database::open(dir.path()).unwrap();
     let check = || {
-        assert_eq!(db.status().unwrap().schema_version, 10);
+        assert_eq!(db.status().unwrap().schema_version, 11);
         assert_eq!(baseline(&db), original);
         let record = db.customer_receipt(posted.event_id).unwrap();
         assert_eq!(record.posting, posted);
@@ -1555,6 +1555,144 @@ fn ac01_ac15_m08a_upgrades_and_restores_sealed_schema_8_receipt_and_allocation()
         .find(|name| name.starts_with("erp-v0008-r4-"))
         .unwrap();
     let recovery = db.restore_snapshot(&snapshot).unwrap();
-    assert_eq!(recovery.schema_version, 10);
+    assert_eq!(recovery.schema_version, 11);
     check();
+}
+
+#[test]
+fn ac01_ac14_m09a_preserves_schema_10_on_rollback_and_upgrade() {
+    use serde_json::json;
+
+    let dir = tempdir().unwrap();
+    let backups = dir.path().join("backups");
+    fs::create_dir(&backups).unwrap();
+    let mut connection =
+        configure(Connection::open(dir.path().join(DATABASE_FILE)).unwrap()).unwrap();
+    migration::upgrade(&mut connection, &backups, &MIGRATIONS[..10]).unwrap();
+    let legacy = Database {
+        connection: Mutex::new(connection),
+        directory: dir.path().to_owned(),
+        _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
+    };
+    let create = |data| {
+        legacy
+            .write_master(
+                &serde_json::from_value(json!({
+                    "requestId": Uuid::new_v4(), "change": { "operation": "create", "data": data }
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+            .id
+    };
+    let article = create(json!({
+        "kind": "article", "articleNumber": "Synthetic M08 article", "sizeRange": "39–43",
+        "productionCost": "750", "sellingPrice": "950"
+    }));
+    let colour = create(json!({"kind": "colour", "articleId": article, "name": "Blue"}));
+    let posted = legacy
+        .write_production(
+            &serde_json::from_value(json!({
+                "requestId": Uuid::new_v4(), "expectedDataRevision": "2", "allowBackdate": true,
+                "draft": {
+                    "department": "upper", "businessDate": "2026-07-18",
+                    "change": { "operation": "post", "lines": [
+                        {"articleId": article, "colourId": colour, "pairs": "12"}
+                    ]}
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let posted_revision = parse_revision(&posted.revision).unwrap();
+    let original = |db: &Database| {
+        serde_json::to_value(
+            db.production_history(
+                serde_json::from_value(json!({
+                    "department": "upper", "eventId": posted.event_id, "includeHistory": true
+                }))
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let preserved = original(&legacy);
+    let mut connection = legacy.connection.into_inner().unwrap();
+    let broken_sql = concat!(
+        include_str!("../../migrations/0011_department_wages.sql"),
+        "\nINSERT INTO missing_table VALUES (1);",
+    );
+    let mut broken = MIGRATIONS[..10]
+        .iter()
+        .map(|migration| Migration {
+            name: migration.name,
+            sql: migration.sql,
+        })
+        .collect::<Vec<_>>();
+    broken.push(Migration {
+        name: MIGRATIONS[10].name,
+        sql: broken_sql,
+    });
+    assert!(matches!(
+        migration::upgrade(&mut connection, &backups, &broken),
+        Err(Error::MigrationFailed(_))
+    ));
+    assert_eq!(migration::verify_image(&connection).unwrap(), 10);
+    assert_eq!(revision(&connection).unwrap(), posted_revision);
+    assert_eq!(
+        scalar(
+            &connection,
+            "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'wage_%'"
+        ),
+        0
+    );
+    assert_eq!(
+        write::receipt(&connection, posted_revision)
+            .unwrap()
+            .event
+            .unwrap()
+            .event_id,
+        posted.event_id
+    );
+    let prior = names(dir.path())
+        .into_iter()
+        .find(|name| name.starts_with("erp-v0010-r3-"))
+        .unwrap();
+    drop(connection);
+    drop(legacy._instance_lock);
+
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 11);
+    assert_eq!(original(&db), preserved);
+    let read_wages = |db: &Database| {
+        db.wage_department_summary(
+            serde_json::from_value(json!({
+                "department": "upper", "period": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(read_wages(&db).unsettled_pairs.pairs(), 12);
+    let settlement = db
+        .write_wage(
+            &serde_json::from_value(json!({
+                "requestId": Uuid::new_v4(), "expectedDataRevision": "3", "allowBackdate": true,
+                "confirmed": true,
+                "draft": { "businessDate": "2026-07-18", "change": {
+                    "operation": "settle", "department": "upper",
+                    "selection": { "mode": "records", "eventIds": [posted.event_id] }
+                }}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(read_wages(&db).settled_pairs.pairs(), 12);
+    let restored = db.restore_snapshot(&prior).unwrap();
+    assert_eq!(restored.schema_version, 11);
+    assert_eq!(db.status().unwrap().data_revision, "3");
+    assert_eq!(original(&db), preserved);
+    assert_eq!(read_wages(&db).unsettled_pairs.pairs(), 12);
+    assert!(db.wage_settlement_record(settlement.event_id).is_err());
 }

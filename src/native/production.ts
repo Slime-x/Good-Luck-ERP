@@ -7,6 +7,8 @@ import type {
   StockQuantity,
 } from './opening-inventory'
 
+import type { SettlementSummary, SettlementWarning } from './wages'
+
 export type Department = 'shoe' | 'upper'
 
 export type ProductionLine = {
@@ -37,6 +39,7 @@ export type ProductionWrite = {
   expectedDataRevision: string
   allowBackdate?: boolean
   allowCartonShortage?: boolean
+  confirmSettledCorrection?: boolean
   draft: ProductionDraft
 }
 
@@ -44,6 +47,7 @@ export type ProductionPreview = {
   dataRevision: string
   totalPairs: string
   stock: ProductionImpact | null
+  settlementWarning?: SettlementWarning | null
 }
 
 export type StockMovementChange = {
@@ -95,10 +99,12 @@ export type ProductionRecord = {
   matchingPairs: string
   shortageConfirmed: boolean
   lines: RecordedLine[]
+  settlement?: SettlementSummary | null
 }
 
 export type ProductionHistory = {
   totalPairs: string
+  unsettledPairs?: string
   records: ProductionRecord[]
 }
 

@@ -1,3 +1,4 @@
+import type { TabId } from '../workspace/record-tabs'
 import { Fragment, useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
 import { Dialog } from '../components/ui/dialog'
@@ -47,16 +48,45 @@ function Line({
   )
 }
 
+function Coverage({
+  row,
+  onOpen,
+}: {
+  row: ProductionRecord
+  onOpen: (tab: TabId) => void
+}) {
+  const settlement = row.settlement
+  if (!settlement) return row.effective ? 'Unpaid' : '—'
+  return (
+    <div>
+      <div>{row.effective ? 'Paid' : 'Historical coverage'}</div>
+      <Button
+        className="h-auto px-0 text-foreground underline underline-offset-4"
+        onClick={() =>
+          onOpen(`wageSettlement:${settlement.source.posting.eventId}`)
+        }
+      >
+        {settlement.source.posting.reference}
+      </Button>
+      <div className="whitespace-nowrap text-xs text-muted-foreground">
+        {settlement.dates.bs} BS
+      </div>
+    </div>
+  )
+}
+
 function Audit({
   department,
   record,
   names,
   onDismiss,
+  onOpen,
 }: {
   department: Department
   record: ProductionRecord
   names: ProductionNames
   onDismiss: () => void
+  onOpen: (tab: TabId) => void
 }) {
   const eventId = record.source.posting.eventId
   const history = useQuery(
@@ -85,6 +115,7 @@ function Audit({
                 'Action',
                 'Pairs and lines',
                 'Reason',
+                'Settlement',
               ]}
             >
               {revisions.map((entry) => (
@@ -104,6 +135,15 @@ function Audit({
                     ))}
                   </td>
                   <td>{entry.source.reason ?? '—'}</td>
+                  <td>
+                    <Coverage
+                      row={entry}
+                      onOpen={(tab) => {
+                        onDismiss()
+                        onOpen(tab)
+                      }}
+                    />
+                  </td>
                 </tr>
               ))}
             </Table>
@@ -114,7 +154,11 @@ function Audit({
   )
 }
 
-export function ProductionWorkspace() {
+export function ProductionWorkspace({
+  onOpen = () => {},
+}: {
+  onOpen?: (tab: TabId) => void
+}) {
   const [department, setDepartment] = useState<Department>('shoe')
   return (
     <>
@@ -139,16 +183,27 @@ export function ProductionWorkspace() {
           Uppers
         </Button>
       </div>
-      <ProductionLedger key={department} department={department} />
+      <ProductionLedger
+        key={department}
+        department={department}
+        onOpen={onOpen}
+      />
     </>
   )
 }
 
-function ProductionLedger({ department }: { department: Department }) {
+function ProductionLedger({
+  department,
+  onOpen,
+}: {
+  department: Department
+  onOpen: (tab: TabId) => void
+}) {
   const [calendar, setCalendar] = useState<'bs' | 'ad'>('bs')
   const [range, setRange] = useState<DateRange>({})
   const [search, setSearch] = useState('')
   const [order, setOrder] = useState('new')
+  const [coverageStatus, setCoverageStatus] = useState('all')
   const [edit, setEdit] = useState<ProductionEdit>()
   const [audit, setAudit] = useState<ProductionRecord>()
   const [expanded, setExpanded] = useState<string[]>([])
@@ -182,6 +237,9 @@ function ProductionLedger({ department }: { department: Department }) {
   const records = (ledger.data?.records ?? []).filter(
     (row) =>
       (row.effective || row.action === 'void') &&
+      (coverageStatus === 'all' ||
+        (row.effective &&
+          (coverageStatus === 'paid' ? row.settlement : !row.settlement))) &&
       (searchMatches(
         search,
         row.source.posting.reference,
@@ -226,6 +284,16 @@ function ProductionLedger({ department }: { department: Department }) {
             onChange={(event) => setSearch(event.target.value)}
           />
         </Field>
+        <Field label="Production settlement status">
+          <Select
+            value={coverageStatus}
+            onChange={(event) => setCoverageStatus(event.target.value)}
+          >
+            <option value="all">All statuses</option>
+            <option value="paid">Paid</option>
+            <option value="unpaid">Unpaid</option>
+          </Select>
+        </Field>
         <Field label="Sort production">
           <Select
             value={order}
@@ -255,10 +323,18 @@ function ProductionLedger({ department }: { department: Department }) {
             <p className="font-medium tabular-nums">
               Period total · {ledger.data?.totalPairs ?? '0'} pairs
             </p>
+            {ledger.data?.unsettledPairs !== undefined && (
+              <p className="text-sm tabular-nums">
+                Unpaid production · {ledger.data.unsettledPairs} pairs
+              </p>
+            )}
             {records.length === 0 ? (
               <Message>No production records match this view.</Message>
             ) : (
-              <Page key={JSON.stringify([search, range, order])} rows={records}>
+              <Page
+                key={JSON.stringify([search, range, order, coverageStatus])}
+                rows={records}
+              >
                 {(page) => (
                   <Table
                     columns={[
@@ -266,6 +342,7 @@ function ProductionLedger({ department }: { department: Department }) {
                       'Total pairs',
                       'First line',
                       'Second line',
+                      'Settlement',
                       'Actions',
                     ]}
                   >
@@ -293,6 +370,9 @@ function ProductionLedger({ department }: { department: Department }) {
                             </td>
                             <td>
                               <Line line={row.lines[1]} names={names} />
+                            </td>
+                            <td>
+                              <Coverage row={row} onOpen={onOpen} />
                             </td>
                             <td>
                               <div className="flex flex-wrap gap-1">
@@ -354,7 +434,7 @@ function ProductionLedger({ department }: { department: Department }) {
                           </tr>
                           {isExpanded && row.lines.length > 2 && (
                             <tr>
-                              <td colSpan={5}>
+                              <td colSpan={6}>
                                 <ul className="grid gap-3 sm:grid-cols-3">
                                   {row.lines.slice(2).map((line, index) => (
                                     <li key={index}>
@@ -393,6 +473,7 @@ function ProductionLedger({ department }: { department: Department }) {
           department={department}
           record={audit}
           names={names}
+          onOpen={onOpen}
           onDismiss={() => setAudit(undefined)}
         />
       )}

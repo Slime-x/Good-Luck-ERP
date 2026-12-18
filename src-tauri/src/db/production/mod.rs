@@ -11,6 +11,7 @@ use super::{
         stock::{InventoryTarget, StockItem, reconcile_production},
     },
     parse_revision,
+    wages::{SettlementWarning, settlement_warning},
     write::correction_reason,
 };
 use crate::{Error, Result, values::Pairs};
@@ -26,7 +27,7 @@ pub enum Department {
 }
 
 impl Department {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Shoe => "shoe",
             Self::Upper => "upper",
@@ -166,6 +167,8 @@ pub struct ProductionWrite {
     pub allow_backdate: bool,
     #[serde(default)]
     pub allow_carton_shortage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_settled_correction: bool,
     pub draft: ProductionDraft,
 }
 
@@ -175,12 +178,15 @@ pub struct ProductionPreview {
     pub data_revision: String,
     pub total_pairs: Pairs,
     pub stock: Option<ProductionImpact>,
+    pub settlement_warning: Option<SettlementWarning>,
 }
 
 impl Database {
     pub fn preview_production(&self, draft: &ProductionDraft) -> Result<ProductionPreview> {
         let request = draft.request(Uuid::nil(), true, ())?;
-        self.preview_event(&request, |tx, receipt| save(tx, receipt, draft, None))
+        self.preview_event(&request, |tx, receipt| {
+            save(tx, receipt, draft, None, false)
+        })
     }
 
     pub fn write_production(&self, input: &ProductionWrite) -> Result<Posting> {
@@ -192,7 +198,13 @@ impl Database {
             if receipt.revision - 1 != expected {
                 return Err(Error::StaleRevision);
             }
-            save(tx, receipt, &input.draft, Some(input.allow_carton_shortage))?;
+            save(
+                tx,
+                receipt,
+                &input.draft,
+                Some(input.allow_carton_shortage),
+                input.confirm_settled_correction,
+            )?;
             Ok(())
         })?;
         let event = receipt.event.ok_or(Error::Storage)?;
@@ -214,6 +226,7 @@ fn save(
     receipt: &WriteReceipt,
     draft: &ProductionDraft,
     confirm: Option<bool>,
+    confirm_settled: bool,
 ) -> Result<ProductionPreview> {
     let event = receipt.event.as_ref().ok_or(Error::Storage)?;
     let (total, lines) = draft.change.lines()?;
@@ -242,6 +255,15 @@ fn save(
             Some(expected)
         }
     };
+    let settlement_warning = previous
+        .map(|revision| settlement_warning(db, revision))
+        .transpose()?
+        .flatten();
+    if confirm.is_some() && settlement_warning.is_some() && !confirm_settled {
+        return Err(Error::InvalidInput(
+            "Review and confirm the effect on production settlement coverage.",
+        ));
+    }
     if !lines.is_empty() && db.query_row(
         "SELECT EXISTS (
             SELECT 1 FROM production_writes AS p JOIN audit_log AS a USING (revision)
@@ -310,6 +332,7 @@ fn save(
         data_revision: (revision - 1).to_string(),
         total_pairs: total,
         stock,
+        settlement_warning,
     })
 }
 

@@ -185,6 +185,26 @@ function Review({
           </li>
         ))}
       </ul>
+      {preview.settlementWarning && (
+        <div
+          role="alert"
+          className="rounded-md border border-border bg-accent p-3 text-sm"
+        >
+          <strong>Settled production</strong>
+          <p>
+            {preview.settlementWarning.settlement.source.posting.reference}{' '}
+            covers {preview.settlementWarning.coveredPairs} pairs on{' '}
+            {preview.settlementWarning.coveredProductionDate.bs} BS (
+            {preview.settlementWarning.coveredProductionDate.ad} AD).
+          </p>
+          <p>
+            {operation === 'void'
+              ? 'Voiding removes this record from current production totals.'
+              : 'The edited record will require explicit settlement coverage.'}{' '}
+            The original coverage and cash payment history are retained.
+          </p>
+        </div>
+      )}
       {stock && (
         <>
           {stock.shortages.length > 0 && (
@@ -403,6 +423,8 @@ export function ProductionEditor({
           allowBackdate,
           draft,
         }
+        const shortage = Boolean(preview.stock?.shortages.length)
+        const settled = Boolean(preview.settlementWarning)
         return {
           summary: (
             <Review
@@ -416,11 +438,22 @@ export function ProductionEditor({
               }
             />
           ),
-          confirmation: preview.stock?.shortages.length
-            ? 'I confirm posting with negative carton stock.'
+          confirmation: settled
+            ? shortage
+              ? 'I confirm the settlement change and negative carton stock.'
+              : 'I confirm the change to settlement coverage.'
+            : shortage
+              ? 'I confirm posting with negative carton stock.'
+              : undefined,
+          confirmationError: settled
+            ? 'Confirm the settlement change before posting.'
             : undefined,
-          commit: (allowCartonShortage) =>
-            production.write({ ...request, allowCartonShortage }),
+          commit: (confirmed) =>
+            production.write({
+              ...request,
+              allowCartonShortage: shortage && confirmed,
+              ...(settled && { confirmSettledCorrection: confirmed }),
+            }),
         }
       }}
     />

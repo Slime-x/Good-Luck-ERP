@@ -7,6 +7,7 @@ pub mod opening_inventory;
 pub mod production;
 pub mod returns;
 mod snapshot;
+pub mod wages;
 mod write;
 
 use std::{

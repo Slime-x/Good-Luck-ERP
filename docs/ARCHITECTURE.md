@@ -136,7 +136,7 @@ Date switching converts a typed value through Rust before changing its calendar 
 
 The production service uses the same event, audit and request transaction as M04. The effective shoe production revision contributes one additive finished movement per article-colour and a material movement for each carton SKU used. The shared stock projection applies those effects between physical observations. Replaying a correction derives new packing from the effective unpacked stock at each production event. The service appends changed downstream effects and preserves their original source. Preview and posting perform the same reconciliation under the database lock. Preview rolls back the staged transaction. Posting checks the reviewed data revision before committing the production, stock effects and audit together.
 
-The stock delta operation checks the physical buckets independently. The M06 dispatch service can use this same timeline to apply unpacked removals before subsequent production and validate earlier corrections against later commitments. M09 can link settlement coverage to the stable department and production event identity and use the last audit revision to detect production changes. [Production schema and IPC contract](DATABASE.md#m05a-production-and-stock-reconciliation).
+The stock delta operation checks the physical buckets independently. The M06 dispatch service can use this same timeline to apply unpacked removals before subsequent production and validate earlier corrections against later commitments. M09 links settlement coverage to the reviewed revision of the stable production event and uses the latest audit revision to distinguish current production from historical coverage. [Production schema and IPC contract](DATABASE.md#m05a-production-and-stock-reconciliation).
 
 ## M05 production and inventory workspaces
 
@@ -169,3 +169,17 @@ Run these commands from the repository root. Cargo selects the pinned project to
 | Build the selected packages, after platform prerequisites are verified | `npm run tauri -- build` at M14 |
 
 For M01, use the [Linux launch and walkthrough](../README.md#launch-on-linux). Later manual checks cover synthetic transaction totals, customer-safe print, export/viewer parity and a restore into a separate test copy. Record each observed result in [project status](STATUS.md).
+
+## M09a department wage projections
+
+The Rust wage service issues wage cash and coverage as separate audited events. Exact payment versions and production revisions let payment periods, production periods and settlement activity answer different questions. The existing production review renders the affected coverage before edit or void. Its write retains the same stock and carton reconciliation and requires explicit acknowledgment of the settlement effect. [Wage schema and correction contracts](DATABASE.md#m09a-department-wage-payments-and-settlements)
+
+The date-filtered financial projection uses the same accounting activity calculation as the customer period ledger for sales-based and realised estimated margin. It reports shoe, upper and packing cash outflows separately and identifies returned pairs with missing historical cost in the period. The packing-adjusted realised estimate subtracts only effective packing payments within the selected payment dates and carries the original unknown-cash and unknown-waiver amounts. Dispatch cost snapshots remain the source for estimated production cost. [D10](DECISIONS.md#owner-approval-and-corrections--2026-12-01)
+
+## M09b–M09d wage workspaces
+
+Shoes and Uppers use one workspace with separate payment and coverage reviews. A payment can be linked from a later confirmed settlement. Packing uses that same payment service and adds an optional covered period. Payment detail tabs show effective cash, original versions, corrections and the relevant settlement links.
+
+Production reads include the settlement recorded against each displayed revision and the unpaid quantity for the queried production period. The ledger shows current status beside the existing compact production lines. Audit views retain the coverage of superseded revisions. Settlement history filters by the settlement event date and the cash summaries filter by the effective payment date.
+
+Overview reads the Rust period financial projection, including the separate actual wage payments and the packing-adjusted realised estimate. The same data-refresh provider reloads production, wage, audit and financial reads after an accepted write. Both production and finance reuse the existing BS/AD period filter. [Wage schema and semantics](DATABASE.md#m09a-department-wage-payments-and-settlements)

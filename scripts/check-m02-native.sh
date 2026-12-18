@@ -54,7 +54,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections) IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -80,6 +80,8 @@ source scripts/fixtures/m05-workspace.sh
 source scripts/fixtures/m06-workspace.sh
 source scripts/fixtures/m07-workspace.sh
 source scripts/fixtures/m08-workspace.sh
+source scripts/fixtures/m09-workspace.sh
+source scripts/fixtures/m09e-workspace.sh
 
 seed_native_ipc() {
   if [[ -z ${server_pid:-} ]]; then
@@ -170,7 +172,7 @@ seed_accounting_review() {
   wait "$app_pid" 2>/dev/null || true
   local review_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
   python3 scripts/check-m07-reconciliation.py "$review_dir/erp.sqlite3"
-  local -a snapshots=("$review_dir"/backups/erp-v0010-*.sqlite3)
+  local -a snapshots=("$review_dir"/backups/erp-v0011-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m07-reconciliation.py "${snapshots[0]}"
 }
@@ -207,6 +209,113 @@ check_m08a_ipc() {
   wait "$app_pid" 2>/dev/null || true
   printf 'M08a return quote and posting, cash refund, receipt corrections, dispatch reversal, return void and release reopen passed.\n'
 }
+
+if [[ ${1:-} == --m09e ]]; then
+  seed_native_ipc
+  profile m09e-review
+  ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+  cp scripts/fixtures/m09e-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m09e-ipc.js/' -e 's/M02 IPC/M09 review IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" m09e-seed
+  expect_window '^heading M09 review IPC seed checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  check_m09e_workspaces
+
+  sed -i 's/<body>/<body data-snapshot>/' "$probe/www/index.html"
+  launch "$development" m09e-snapshot
+  expect_window '^heading M09 review IPC snapshot checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0011-*.sqlite3)
+  test "${#snapshots[@]}" -eq 1
+  python3 scripts/check-m09-reconciliation.py "${snapshots[0]}" final
+  exit
+fi
+
+if [[ ${1:-} == --m09b || ${1:-} == --m09c || ${1:-} == --m09d ]]; then
+  seed_native_ipc "${1#--}"
+  if [[ $1 == --m09c ]]; then
+    launch "$release" packing-workspace
+    expect_window '^heading Overview$'
+    "$xapp" activate
+    "$xapp" resize 1360 860
+    open_wages
+    check_packing_wages
+  else
+    check_production_wages
+    if [[ $1 == --m09d ]]; then
+      check_packing_wages
+      check_wage_integration
+    fi
+  fi
+  "$xapp" close
+  wait "$app_pid"
+  exit
+fi
+
+if [[ ${1:-} == --m09a ]]; then
+  seed_native_ipc m09a
+  cp scripts/fixtures/m09a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m09a-ipc.js/' -e 's/M02 IPC/Wage and settlement IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" wages-ipc
+  expect_window '^heading Wage and settlement IPC checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+
+  launch "$release" settled-production
+  expect_window '^heading Overview$'
+  "$xapp" activate
+  "$xapp" resize 1360 860
+  m04_open_module p r o d u c t i o n
+  selected Production
+  click_named Uppers
+  expect_window 'Period total · 10 pairs'
+
+  click_named Void
+  expect_window 'dialog Void upper production'
+  click_named 'Correction reason'
+  type_keys a u d i t
+  click_named 'Review entry'
+  expect_window 'WSET-82/0001 covers 10 pairs'
+  expect_window 'Voiding removes this record from current production totals'
+  click_named Cancel
+  expect_window 'Discard unsaved changes'
+  click_named 'Discard changes'
+  expect_window 'Period total · 10 pairs'
+
+  click_named Edit
+  expect_window 'dialog Edit upper production'
+  m04_replace 'Pairs 1' 2 0
+  click_named 'Correction reason'
+  type_keys r e c o u n t
+  click_named 'Review entry'
+  expect_window 'WSET-82/0001 covers 10 pairs'
+  expect_window 'The edited record will require explicit settlement coverage'
+  focus_review_control 'I confirm this backdated entry'
+  type_keys space
+  focus_review_control 'I confirm the change to settlement coverage'
+  type_keys space
+  focus_review_control 'Confirm and post'
+  type_keys Return
+  expect_window 'Period total · 20 pairs'
+  test "$(sqlite3 -readonly "$ipc_db" "
+    PRAGMA integrity_check;
+    PRAGMA foreign_key_check;
+    SELECT department, amount_paisa FROM current_wage_payments ORDER BY revision;
+    SELECT p.total_pairs, a.action FROM wage_settlement_coverage AS c
+      JOIN production_writes AS p ON p.revision = c.production_revision
+      JOIN audit_log AS a ON a.revision = p.revision;
+    SELECT p.total_pairs, a.action FROM production_writes AS p JOIN audit_log AS a USING (revision)
+      WHERE p.department = 'upper' ORDER BY revision DESC LIMIT 1;
+  ")" = $'ok\nshoe|3002\nupper|2003\npacking|1501\n10|post\n20|edit'
+  "$xapp" close
+  wait "$app_pid"
+  printf 'M09a wage IPC, settled-production edit and void warnings, draft cancellation, and cash and coverage reconciliation passed.\n'
+  exit
+fi
 
 if [[ ${1:-} == --m08b || ${1:-} == --m08c || ${1:-} == --m08d ]]; then
   seed_native_ipc
@@ -332,7 +441,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'10\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'11\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'

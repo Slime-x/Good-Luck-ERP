@@ -1,10 +1,96 @@
 # Persistent project status
 
-Last updated 17 December 2026. **M00–M07 are published. The owner approved the verified M08 subset for continued development and publication. CORR-01 remains open and blocks final production release and real-data migration. Final owner-operated acceptance is deferred to M15.**
+Last updated 18 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 is an owner-approved, verified development checkpoint. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+
+## M09 checkpoint approval
+
+The owner approved the verified M09 development checkpoint for publication to GitHub `main` as `Verify M09 department wages and production settlement`. This approval covers the 0011 development schema and the supported M09e evidence. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) and [CORR-01](CORR-01.md) remain open release requirements. Personal end-to-end acceptance remains at M15.
+
+## M09e · Independent verification
+
+**Verified.** The owner authorized only M09e from the uncommitted M09d checkpoint on `main` at `9a98397`. The scope is AC14, R04, R07 and D10, with AC01, AC03 and AC15 for migration, write integrity and snapshot checks.
+
+1. Reconcile fixtures A–E from fixed quantities, unit costs, receipts and wage cash in `scripts/check-m09-reconciliation.py`. Drive the native release through `scripts/fixtures/m09e-workspace.sh` and check the live database, the reopened native projections and a verified snapshot.
+2. Review and test `src-tauri/src/db/{wages,production,accounting}/` and the wage, production and Overview interfaces. Verify distinct business dates, exact paisa, immutable review coverage, M08 migration, request replay, restore and CORR-01 safe refusals. Preserve the original dispatch snapshots and separate packing deduction.
+3. Run the complete automated and Linux regression suites. Record defects, remaining blockers and reproducible commands. Stop for owner review after M09e.
+
+Two focused regressions reproduced an omitted period indicator for unknown historical return cost and a snapshot check that skipped wage data attached to an audit entry without a posting identity. Both pass after the fixes. The existing 0011 schema is unchanged.
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0. The full suite passed 51 frontend and 125 Rust tests, including rollback and restoration of populated schema 10 production, stale and concurrent requests, exact paisa, and safe CORR-01 refusals. It also passed formatting, lint, type checking, Clippy, the frontend build and the unbundled Linux build.
+
+`bash scripts/check-m02-native.sh --m09e` passed on the rebuilt Linux release. The independent checker agreed on the live database and verified snapshot. Partial payment left 750 shoe pairs unpaid over three dates. After coverage and edit, current shoe output was 770, of which 300 remained covered and 470 were unpaid over two dates. The 400 upper pairs remained covered after the void review was canceled. July cash was NPR 60,000 for Shoes, NPR 30,000 for Uppers and NPR 15,000 for Packing. July sales-based and realised estimates remained NPR 150,000 and NPR 100,000. July was NPR 85,000 less Packing and August was negative NPR 700.03. [Expected and actual reconciliation](TEST_CASES.md#m09e-independent-reconciliation)
+
+All six native commands below exited 0 on Linux x86_64 with WebKitGTK 2.54.4. The earlier supported M08 return, refund, dispatch reversal and receipt-replay cases passed. The M07e desktop rerun covered both themes, tab history, mouse side buttons, keyboard and draft protection, resize, restart, stock and dispatch workflows, and live and snapshot accounting reconciliation. The M09e replay preserves the original covered revisions and cash history. Both snapshot publication in the native run and actual staged restoration in Rust passed. The populated schema 10 test verified rollback, upgrade, an explicitly settled pre-upgrade production record, and restoration to its original unpaid state.
+
+```sh
+export GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+bash scripts/check-m02-native.sh --m09e
+bash scripts/check-m02-native.sh --m09d
+bash scripts/check-m02-native.sh --m09a
+bash scripts/check-m02-native.sh --m08d
+bash scripts/check-m02-native.sh --m08e-receipt
+bash scripts/check-m02-native.sh --m07e
+```
+
+The native commands use synthetic profiles. Omit `GLF_M02_XVFB` when Xvfb is installed on the path. Logs and the initial failing regression output are under `src-tauri/target/m09e-verification/`. Documentation links, shell and JavaScript syntax, Git diff checks, and whitespace checks on added files passed. Schema 11 uses `0011_department_wages.sql` and M09e adds no migration. M00–M08 migration files match the published checkpoint. M09e changes the wage snapshot verifier, period accounting and Overview projections, the Rust and frontend tests, and the native fixture and SQLite oracle. At the end of M09e the worktree had 32 modified tracked paths and 18 new source paths, with an empty index.
+
+Run `bash scripts/launch-m02-isolated.sh` from the repository root to open the built release with a fresh Linux profile. macOS, Windows and installer bundles remain untested. CAL-01, CORR-01 and the M08-01 and M08-04 business deferrals remain tracked. Personal end-to-end acceptance belongs to M15. Proposed checkpoint commit message is `Verify M09 department wages and production settlement`.
+
+## M09b–M09d · Authorized sequence
+
+The owner authorized M09b, M09c and M09d in order from the verified, uncommitted M09a schema 11 checkpoint. Each stage uses AC14, R04, R07 and D10. M09e has a separate authorization.
+
+1. M09b adds the shared Shoes and Uppers workspace, BS/AD period and paid-status filters, separate cash and coverage reviews, and searchable histories with detail tabs. It reads M09a projections and keeps payment linkage optional.
+2. M09c extends the same workspace and payment review for Packing. Covered dates are descriptive and payment business dates govern period cash.
+3. M09d integrates current coverage into the production ledger and the authoritative period margin projection into the overview. Existing correction safeguards and historical cost snapshots govern the writes.
+
+### M09b · Shoes and Uppers
+
+**Verified.** `src/wages/` and the existing shell record tabs support department-specific cash and coverage reviews, active coverage selection, paid-status and BS/AD period filters and searchable payment history. The history read includes linked coverage counts. Schema remains 11.
+
+`npm run typecheck`, `npm run lint`, `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000` (48 tests), `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --test m09_wages` (five tests), and `npm run tauri -- build --no-bundle` passed. `bash scripts/check-m02-native.sh --m09b` passed with the isolated display settings listed below. The final Linux run independently found one NPR 123.01 outflow and 10 covered upper pairs. Fixture reruns corrected ambiguous accessibility locators. Changes are uncommitted. M09c is next under the existing authorization.
+
+### M09c · Packing
+
+**Verified.** The Packing view shares the wage payment editor and searchable history and adds optional BS/AD covered dates. The amount summary uses the Rust projection by payment business date. Payment detail supports reviewed, reasoned corrections and erroneous-entry reversals. `npm run typecheck`, `npm run lint`, `VITEST_MAX_WORKERS=2 npm test -- --testTimeout=20000` (49 tests), and `CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true npm run tauri -- build --no-bundle` passed. `bash scripts/check-m02-native.sh --m09c` passed with the isolated display settings below. The native check read the original NPR 55.01 and its effective NPR 60.02 correction on the same reference. Both versions retain the 17 July–15 August covered period. A fixture rerun stabilized native input focus. Schema remains 11. Changes are uncommitted. M09d is next under the existing authorization.
+
+### M09d · Production and financial integration
+
+**Verified.** The existing compact production ledger reads each record's revision-specific settlement and a Rust-calculated unpaid period total. Settlement detail and audit links retain the historical coverage. Overview uses the Rust financial projection and shared period filter. Wage histories separate settlement event dates from payment and production dates. Schema remains 11. The full automated suite passed with 51 frontend and 123 Rust tests and built the unbundled Linux release. The first integrated Linux run reached the verified coverage link, corrected Packing amount, separate upper cash, packing-adjusted estimate and restart. Its final window-close operation missed focus, so the fixture now activates the restarted window before closing. The integrated rerun, M09a, both M08 release regressions and the full M07e desktop regression exited 0 on Linux x86_64 with WebKitGTK 2.54.4. The M07e run covered both themes, mouse side buttons, keyboard workflows, draft protection, earlier operational workflows, restart and independent SQLite reconciliation.
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` and `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0. Test logs are under `src-tauri/target/m09d-verification/`. The Linux commands are `bash scripts/check-m02-native.sh --m09d`, `--m09a`, `--m08d`, `--m08e-receipt` and `--m07e` with the display settings below. The integrated fixture observed a negative NPR 60.02 packing-adjusted estimate, unchanged unadjusted margins and NPR 123.01 shown separately as actual upper wage cash. The production and finance focused tests checked paid and unpaid filter navigation, the period request and historical unknown margin. Documentation links, shell syntax and tracked and untracked whitespace checks passed. The changes are uncommitted. macOS, Windows and installer bundles remain untested. [Workspace acceptance cases](TEST_CASES.md#m09b-through-m09d-workspace-checks-for-ac14)
+
+## M09a · Wage payment and settlement foundation
+
+**Verified.** The owner authorized M09a only. The baseline was a clean `main` at `9a98397`, matching `origin/main`. The GitHub compare returned identical for the published M08 checkpoint and remote `main`. [M08 checkpoint](https://github.com/Slime-x/Good-Luck-ERP/commit/9a983977abd0c860d7f4b9719b966839d95554ee)
+
+1. Implement AC14, R04, R07 and D10 in migration 0011 and the Rust and typed IPC wage services. Reuse M05 production revisions, fiscal reference issuance, atomic audited writes and replay. Keep cash, production quantities and explicit settlement coverage independent.
+2. Integrate the settlement warning into the existing production correction preview and preserve its stock and CORR-01 gates. Reuse customer period activity for the packing-adjusted estimate and retain unknown historical amounts.
+3. Verify migration and rollback, domain and snapshot behavior, Linux IPC and production warnings, and all supported M01–M08 regressions. Stop after updating this checkpoint.
+
+Implementation paths include `src-tauri/migrations/0011_department_wages.sql`, `src-tauri/src/db/wages/`, the production and accounting services, `src/native/wages.ts`, and the existing production editor. Synthetic verification uses `src-tauri/tests/m09_wages.rs` and `scripts/check-m02-native.sh --m09a`. [Schema and semantics](DATABASE.md#m09a-department-wage-payments-and-settlements)
+
+`VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 47 frontend and 123 Rust tests. Calendar and palette checks, formatting, lint, type checking, Clippy, the frontend build and the unbundled Linux release build passed. `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline` exited 0 for the debug executable. The first runs exposed a test-fixture lifetime issue, a Clippy finding and earlier tests that still expected active schema 10. The final suite preserves the historical schema 10 assertions and checks the new active schema 11.
+
+```sh
+export GLF_M02_WINDOW_ATTEMPTS=150 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+bash scripts/check-m02-native.sh --m09a
+bash scripts/check-m02-native.sh --m08d
+bash scripts/check-m02-native.sh --m08e-receipt
+bash scripts/check-m02-native.sh --m07e
+```
+
+All four native runs exited 0 on Linux x86_64 with WebKitGTK 2.54.4. The earlier release checks covered both themes, mouse side buttons, keyboard navigation, restart, draft protection, independent SQLite reconciliation, and the supported stock and customer-account workflows. The first native launch hit the sandbox's X11 socket restriction. An elevated isolated rerun reached the expected warning and exposed a mismatch in the fixture's accessibility lookup and fiscal suffix. The corrected run verified the warning text for both edit and void, draft cancellation, production correction consent, IPC and SQLite reconciliation. With a system Xvfb, omit `GLF_M02_XVFB`. Local logs are under `src-tauri/target/m09a-verification/`.
+
+The AC14 fixtures verified 750 shoe pairs split into 500 settled and 250 unpaid, with one unpaid day and NPR 20,000.01 paid exactly once. They also verified separate upper coverage, the effect of a backdated row inside a previously covered range, supported corrections and the dependent-dispatch CORR-01 guard. July's known realised estimate of NPR 10,000.00 less NPR 5,100.02 in actual packing payments yielded NPR 4,899.98 known, retaining NPR 500 in cash with unknown margin. August used only August payments even when they cited July as their covered period. The suite exercised a negative result and confirmed that shoe and upper cash leaves both estimated margins unchanged. Migration rollback, duplicate request replay and duplicate coverage rejection, corrupted snapshot rejection and actual restoration passed. [AC14 figures and script](TEST_CASES.md#m09a-service-checks-for-ac14)
+
+`python3 scripts/check-doc-links.py`, `bash -n scripts/check-m02-native.sh`, `git diff --check` and a whitespace scan of new files passed. Migration files 0001–0010 match the M08 checkpoint byte for byte. Schema 11 and the M09a changes are uncommitted. Run `bash scripts/launch-m02-isolated.sh` for a fresh Linux review profile. macOS, Windows and installer bundles remain untested.
 
 ## M08 publication and CORR-01
 
-The owner authorized the development checkpoint `Verify M08 returns, refunds and supported correction replay` for GitHub `main` on 17 December 2026. Full historical-correction acceptance remains open. The [CORR-01 register](CORR-01.md) records the five limitations, the supported subset, technical reasons, required implementation and open acceptance tests. The [roadmap checkpoint](ROADMAP.md#corr-01--mandatory-historical-correction-checkpoint) requires technical resolution and owner sign-off before final production release and real-data migration. Waived-obligation returns and damaged-stock disposition remain separately deferred under M08-01 and M08-04. M09 awaits separate authorization.
+The owner authorized the development checkpoint `Verify M08 returns, refunds and supported correction replay` for GitHub `main` on 17 December 2026. Full historical-correction acceptance remains open. The [CORR-01 register](CORR-01.md) records the five limitations, the supported subset, technical reasons, required implementation and open acceptance tests. The [roadmap checkpoint](ROADMAP.md#corr-01--mandatory-historical-correction-checkpoint) requires technical resolution and owner sign-off before final production release and real-data migration. Waived-obligation returns and damaged-stock disposition remain separately deferred under M08-01 and M08-04. The owner subsequently authorized M09a only.
 
 The publication check reviewed the M08e evidence and added CORR-01 reference and business-date guidance to existing refusals. The database guards retain their rejection rules. Tests now check unchanged revisions when a paid dispatch, dependent opening or refunded return is challenged, when receipt cash is corrected after a refund, and when a backdated dispatch conflicts with later inventory. The rebuilt release displays a CORR-01 refusal when the operator attempts to void the refunded return and leaves the original revision intact. The backup and migration schema stays at version 10. [Open acceptance cases](TEST_CASES.md#corr-01-open-acceptance-cases)
 
@@ -742,7 +828,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-Continue the authorized M08a stage from the [current checkpoint](#m08a--returns-and-correction-service-foundation). The [approved owner decisions](DECISIONS.md#m08a-owner-approval--2026-12-15) govern return posting and historical financial reconciliation. Final owner-operated acceptance belongs to M15. [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) remains open for M14 and applies before production deployment.
+[M09e is verified](#m09e--independent-verification). The owner approved publication of the M09 checkpoint to GitHub `main`. M10 awaits separate authorization. [CORR-01](CORR-01.md), [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) and the M08 business deferrals remain open. Personal end-to-end acceptance remains at M15.
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

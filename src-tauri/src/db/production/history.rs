@@ -9,6 +9,7 @@ use crate::{
     db::{
         master::Packing,
         opening_inventory::{Source, source, uuid_column},
+        wages::{SettlementSummary, settlement_warning},
     },
     values::Pairs,
 };
@@ -30,6 +31,7 @@ pub struct ProductionQuery {
 #[serde(rename_all = "camelCase")]
 pub struct ProductionHistory {
     pub total_pairs: Pairs,
+    pub unsettled_pairs: Pairs,
     pub records: Vec<ProductionRecord>,
 }
 
@@ -44,6 +46,7 @@ pub struct ProductionRecord {
     pub matching_pairs: Pairs,
     pub shortage_confirmed: bool,
     pub lines: Vec<RecordedLine>,
+    pub settlement: Option<SettlementSummary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -102,6 +105,7 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
         input.event_id.map(|id| id.to_string()),
         input.include_history
     ])?;
+    let coverage_available = crate::db::migration::version(db)? >= 11;
     let mut records: Vec<ProductionRecord> = Vec::new();
     let mut current = 0;
     while let Some(row) = rows.next()? {
@@ -119,6 +123,11 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
                 shortage_confirmed: row.get(10)?,
                 matching_pairs: Pairs::from_pairs(0),
                 lines: Vec::new(),
+                settlement: if coverage_available {
+                    settlement_warning(db, revision)?.map(|coverage| coverage.settlement)
+                } else {
+                    None
+                },
             });
         }
         if row.get::<_, Option<i64>>(11)?.is_some() {
@@ -147,8 +156,15 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
         .try_fold(Pairs::from_pairs(0), |total, record| {
             total.checked_add(record.matching_pairs)
         })?;
+    let unsettled = records
+        .iter()
+        .filter(|record| record.effective && record.settlement.is_none())
+        .try_fold(Pairs::from_pairs(0), |total, record| {
+            total.checked_add(record.matching_pairs)
+        })?;
     Ok(ProductionHistory {
         total_pairs: total,
+        unsettled_pairs: unsettled,
         records,
     })
 }

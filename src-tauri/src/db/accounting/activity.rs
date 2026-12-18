@@ -196,6 +196,28 @@ fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Ef
 pub(super) fn read(db: &Connection, input: CustomerLedgerQuery) -> Result<CustomerLedger> {
     super::history::validate_range(input.from_date.as_deref(), input.through_date.as_deref())?;
     let lifetime = ledger::account(db, input.customer_id, None)?;
+    let activity = period_activity(db, input, true)?;
+    Ok(CustomerLedger {
+        lifetime,
+        brought_forward: activity.brought_forward,
+        closing_balance: activity.closing_balance,
+        period: activity.period,
+        rows: activity.rows,
+    })
+}
+
+struct PeriodActivity {
+    brought_forward: Balance,
+    closing_balance: Balance,
+    period: PeriodTotals,
+    rows: Vec<ActivityRow>,
+}
+
+fn period_activity(
+    db: &Connection,
+    input: CustomerLedgerQuery,
+    include_rows: bool,
+) -> Result<PeriodActivity> {
     let customer = input.customer_id.to_string();
     let mut effects = allocation_effects(db, &customer)?;
     let effective_dispatch = if crate::db::migration::version(db)? >= 10 {
@@ -334,6 +356,9 @@ pub(super) fn read(db: &Connection, input: CustomerLedgerQuery) -> Result<Custom
         known += effect.known_margin;
         unknown_cash += effect.unknown_cash;
         unknown_waiver += effect.unknown_waiver;
+        if !include_rows {
+            continue;
+        }
         visible.push(ActivityRow {
             revision: revision.to_string(),
             event_id: uuid_column(row, 6)?,
@@ -391,8 +416,7 @@ pub(super) fn read(db: &Connection, input: CustomerLedgerQuery) -> Result<Custom
             balance,
         });
     }
-    Ok(CustomerLedger {
-        lifetime,
+    Ok(PeriodActivity {
         brought_forward,
         closing_balance: Balance::from_paisa(outstanding, advance),
         period: PeriodTotals {
@@ -415,6 +439,67 @@ pub(super) fn read(db: &Connection, input: CustomerLedgerQuery) -> Result<Custom
         },
         rows: visible,
     })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodMargin {
+    pub known: MoneyTotal,
+    pub unknown_cash: MoneyTotal,
+    pub unknown_waiver: MoneyTotal,
+}
+
+pub(in crate::db) fn period_margins(
+    db: &Connection,
+    from_date: Option<String>,
+    through_date: Option<String>,
+) -> Result<(MoneyTotal, PeriodMargin, i128)> {
+    let mut customers = db.prepare(
+        "SELECT customer_id FROM dispatches
+         UNION SELECT customer_id FROM customer_receipts
+         UNION SELECT customer_id FROM customer_returns",
+    )?;
+    let mut rows = customers.query([])?;
+    let (mut sales, mut realised, mut unknown_cash, mut unknown_waiver) =
+        (0_i128, 0_i128, 0_i128, 0_i128);
+    while let Some(row) = rows.next()? {
+        let period = period_activity(
+            db,
+            CustomerLedgerQuery {
+                customer_id: uuid_column(row, 0)?,
+                from_date: from_date.clone(),
+                through_date: through_date.clone(),
+            },
+            false,
+        )?
+        .period;
+        sales += period.estimated_gross_margin.paisa();
+        realised += period.known_realised_margin.paisa();
+        unknown_cash += period.unknown_cash.paisa();
+        unknown_waiver += period.unknown_waiver.paisa();
+    }
+    let mut returns = db.prepare(
+        "SELECT l.packed_pairs + l.unpacked_pairs + l.damaged_pairs
+         FROM customer_return_lines AS l JOIN audit_log AS a USING (revision)
+         WHERE l.cost_per_pair_paisa IS NULL
+           AND (?1 IS NULL OR a.business_date >= ?1)
+           AND (?2 IS NULL OR a.business_date <= ?2)
+           AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = l.revision)",
+    )?;
+    let unknown_return_pairs = returns
+        .query_map(params![from_date, through_date], |row| row.get::<_, i64>(0))?
+        .try_fold(0_i128, |total, pairs| {
+            Ok::<_, rusqlite::Error>(total + i128::from(pairs?))
+        })?;
+    Ok((
+        MoneyTotal::from_paisa(sales),
+        PeriodMargin {
+            known: MoneyTotal::from_paisa(realised),
+            unknown_cash: MoneyTotal::from_paisa(unknown_cash),
+            unknown_waiver: MoneyTotal::from_paisa(unknown_waiver),
+        },
+        unknown_return_pairs,
+    ))
 }
 
 #[derive(Debug, Serialize)]

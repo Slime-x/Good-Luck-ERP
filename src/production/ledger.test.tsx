@@ -231,3 +231,48 @@ it('opens a separate upper ledger and posts without carton confirmation', async 
     }),
   )
 })
+
+it('filters current paid production and opens its settlement from the compact ledger', async () => {
+  const settlement = {
+    source: {
+      ...record.source,
+      posting: {
+        eventId: 'settlement',
+        reference: 'WSET-83/0001',
+        revision: '6',
+      },
+    },
+    dates: { ad: '2026-07-19', bs: '2083-04-03' },
+  }
+  const paid = { ...record, settlement }
+  const unpaid = {
+    ...record,
+    source: {
+      ...record.source,
+      posting: { eventId: 'day-2', reference: 'SHOE-83/0002', revision: '5' },
+    },
+  }
+  const { history } = fixtures()
+  history.mockResolvedValue({
+    records: [paid, unpaid],
+    totalPairs: '60',
+    unsettledPairs: '30',
+  })
+  const open = vi.fn()
+  render(<ProductionWorkspace onOpen={open} />)
+  const user = userEvent.setup()
+  expect(await screen.findByText('Unpaid production · 30 pairs')).toBeVisible()
+  await user.selectOptions(
+    screen.getByLabelText('Production settlement status'),
+    'paid',
+  )
+  expect(screen.queryByText('SHOE-83/0002')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'WSET-83/0001' }))
+  expect(open).toHaveBeenCalledWith('wageSettlement:settlement')
+  await user.selectOptions(
+    screen.getByLabelText('Production settlement status'),
+    'unpaid',
+  )
+  expect(screen.getByText('SHOE-83/0002')).toBeVisible()
+  expect(screen.queryByText('SHOE-83/0001')).toBeNull()
+})

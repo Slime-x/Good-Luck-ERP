@@ -49,6 +49,7 @@ describe('M01 shell · AC05', () => {
         dispatches: 'New dispatch',
         returns: 'New customer return',
         payments: 'New payment',
+        wages: 'Record wage payment',
       }
       if (id in actions) {
         expect(

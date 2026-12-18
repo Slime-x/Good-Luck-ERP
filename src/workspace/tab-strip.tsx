@@ -1,3 +1,4 @@
+import { useSettlement, useWagePayment } from '../wages/history'
 import { useRefundRecord } from '../returns/refunds'
 import { useReturnRecord } from '../returns/workspace'
 import { usePaymentRecord } from '../payments/detail'
@@ -85,6 +86,10 @@ export function TabStrip({
           <PaymentTabLabel id={recordTab(id).recordId} />
         ) : recordTab(id).kind === 'refund' ? (
           <RefundTabLabel id={recordTab(id).recordId} />
+        ) : recordTab(id).kind === 'wagePayment' ? (
+          <WagePaymentTabLabel id={recordTab(id).recordId} />
+        ) : recordTab(id).kind === 'wageSettlement' ? (
+          <WageSettlementTabLabel id={recordTab(id).recordId} />
         ) : recordTab(id).kind === 'return' ? (
           <ReturnTabLabel id={recordTab(id).recordId} />
         ) : (
@@ -194,6 +199,25 @@ function RefundTabLabel({ id }: { id: string }) {
   return (
     <span className="max-w-36 truncate">
       {record.data?.source.posting.reference ?? 'Refund'}
+    </span>
+  )
+}
+
+function WagePaymentTabLabel({ id }: { id: string }) {
+  const record = useWagePayment(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.current.source.posting.reference ?? 'Wage payment'}
+    </span>
+  )
+}
+
+function WageSettlementTabLabel({ id }: { id: string }) {
+  const record = useSettlement(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.settlement.source.posting.reference ??
+        'Production settlement'}
     </span>
   )
 }

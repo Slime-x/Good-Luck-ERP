@@ -1,0 +1,13 @@
+[[permission]]
+identifier = "allow-department-wages"
+description = "Preview, post and read local department wages and production settlement coverage."
+commands.allow = [
+    "preview_wage",
+    "write_wage",
+    "wage_payment_history",
+    "wage_payment_record",
+    "wage_settlement_record",
+    "wage_settlement_history",
+    "wage_department_summary",
+    "wage_financial_summary",
+]

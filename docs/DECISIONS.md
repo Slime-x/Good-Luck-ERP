@@ -194,4 +194,19 @@ M08a uses separate `RET`, `REF` and `COR` fiscal reference sequences for returns
 
 ## M08 development checkpoint approval · 2026-12-17
 
-The owner approved the verified M08 functionality for continued development and publication to GitHub `main`. Full historical-correction acceptance remains open. [CORR-01](CORR-01.md) records five release-blocking limitations and must be resolved before final production release and real-data migration. Waived-obligation returns and damaged-stock disposition remain the separate approved business deferrals under M08-01 and M08-04. Personal end-to-end acceptance remains deferred to M15. M09 awaits separate authorization.
+The owner approved the verified M08 functionality for continued development and publication to GitHub `main`. Full historical-correction acceptance remains open. [CORR-01](CORR-01.md) records five release-blocking limitations and must be resolved before final production release and real-data migration. Waived-obligation returns and damaged-stock disposition remain the separate approved business deferrals under M08-01 and M08-04. Personal end-to-end acceptance remains deferred to M15. The owner subsequently authorized M09a under the staged M09 protocol.
+
+## M09a authorization and D10 implementation · 2026-12-18
+
+The owner authorized the wage payment and settlement foundation only. M09b–M09d require explicit authorization and High reasoning. M09e requires separate authorization and Very High reasoning. Owner-operated end-to-end acceptance remains at M15.
+
+M09a records actual cash with `WAGE` references and explicit production coverage with `WSET` references. The coverage is evidence for the reviewed version of each production record. Changing that version requires acknowledging the affected coverage. The replacement needs its own confirmation of coverage. An erroneous payment correction or reversal preserves the original reference and audit and changes the effective payment projection. A linked payment version stays visible in the historical settlement, which records a separate production decision. [Database contract](DATABASE.md#m09a-department-wage-payments-and-settlements)
+
+## M09b–M09d authorization
+
+The owner authorized the Shoes and Uppers wage workspace, then Packing, then production and financial integration. The approved treatment in D10 still governs all projections. Current coverage appears with effective production. Historical coverage and corrections retain their reviewed records. M09e requires separate owner authorization.
+
+
+## M09 development checkpoint approval
+
+The owner approved M09 as a verified development checkpoint and authorized publication to GitHub `main` with commit message `Verify M09 department wages and production settlement`. CAL-01 and CORR-01 remain mandatory production release requirements. Personal end-to-end acceptance remains at M15. M10 awaits separate authorization.

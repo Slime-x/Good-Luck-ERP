@@ -33,6 +33,7 @@
             "allow-master-data",
             "allow-opening-inventory",
             "allow-production",
+            "allow-department-wages",
             "allow-dispatch",
             "allow-customer-accounting",
             "allow-return-corrections",

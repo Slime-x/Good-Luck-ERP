@@ -210,6 +210,16 @@ impl fmt::Display for BusinessDate {
     }
 }
 
+impl<'de> Deserialize<'de> for BusinessDate {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 impl Serialize for BusinessDate {
     fn serialize<S: serde::Serializer>(
         &self,

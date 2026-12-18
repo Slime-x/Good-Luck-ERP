@@ -1,3 +1,4 @@
+import { WagePaymentDetail, WageSettlementDetail } from '../wages/history'
 import { RefundDetail } from '../returns/refunds'
 import { ReturnDetail } from '../returns/workspace'
 import { PaymentDetail } from '../payments/detail'
@@ -19,6 +20,16 @@ export function RecordView({
   onOpen: (tab: TabId) => void
 }) {
   const { kind, recordId } = recordTab(tab)
+  if (kind === 'wagePayment' || kind === 'wageSettlement')
+    return (
+      <div className="workspace-content mx-auto max-w-[1120px]">
+        {kind === 'wagePayment' ? (
+          <WagePaymentDetail id={recordId} onOpen={onOpen} />
+        ) : (
+          <WageSettlementDetail id={recordId} onOpen={onOpen} />
+        )}
+      </div>
+    )
   if (kind === 'refund')
     return (
       <div className="workspace-content mx-auto max-w-[1120px]">

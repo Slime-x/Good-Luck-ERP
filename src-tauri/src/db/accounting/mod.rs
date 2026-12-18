@@ -1,4 +1,6 @@
 mod activity;
+pub use activity::PeriodMargin;
+pub(super) use activity::period_margins;
 mod corrections;
 mod financial_corrections;
 mod history;
@@ -267,7 +269,7 @@ impl Database {
     }
 }
 
-fn posting(receipt: WriteReceipt) -> Result<Posting> {
+pub(super) fn posting(receipt: WriteReceipt) -> Result<Posting> {
     let event = receipt.event.ok_or(Error::Storage)?;
     Ok(Posting {
         event_id: event.event_id,
