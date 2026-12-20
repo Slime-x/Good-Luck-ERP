@@ -258,6 +258,7 @@ check_manual_receipt_correction() {
   expect_window 'NPR 50,000\.00'
   test "$audit_before" = "$(sqlite3 -readonly "$accounting_db" 'SELECT snapshot FROM customer_receipt_audit ORDER BY revision')"
   test "$(sqlite3 -readonly "$accounting_db" '
+    PRAGMA user_version;
     PRAGMA integrity_check;
     PRAGMA foreign_key_check;
     SELECT revision FROM data_state;
@@ -265,7 +266,7 @@ check_manual_receipt_correction() {
     SELECT cash_paisa FROM customer_receipt_financial_corrections;
     SELECT sum(cash_paisa), sum(waiver_paisa), sum(realised_margin_paisa) FROM effective_customer_allocations;
     SELECT count(*) FROM customer_refunds;
-  ')" = $'ok\n11\n11000000\n5000000\n11250000|250000|2150000\n0'
+  ')" = $'12\nok\n11\n11000000\n5000000\n11250000|250000|2150000\n0'
   click_named 'Synthetic M07 buyer' button
   click_named 'View account'
   expect_window '^heading Combined account ledger$'

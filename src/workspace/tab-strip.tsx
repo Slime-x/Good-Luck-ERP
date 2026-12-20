@@ -1,3 +1,4 @@
+import { useSupplierTransaction } from '../suppliers/history'
 import { useSettlement, useWagePayment } from '../wages/history'
 import { useRefundRecord } from '../returns/refunds'
 import { useReturnRecord } from '../returns/workspace'
@@ -80,6 +81,13 @@ export function TabStrip({
           modules[module ? id : recordTab(id).module]
         const title = module ? (
           label
+        ) : [
+            'purchase',
+            'supplierPayment',
+            'advanceApplication',
+            'consumption',
+          ].includes(recordTab(id).kind) ? (
+          <SupplierTransactionTabLabel id={recordTab(id).recordId} />
         ) : recordTab(id).kind === 'dispatch' ? (
           <DispatchTabLabel id={recordTab(id).recordId} />
         ) : recordTab(id).kind === 'payment' ? (
@@ -152,6 +160,8 @@ export function TabStrip({
 function RecordTabLabel({ id }: { id: RecordTab }) {
   const { kind, recordId } = recordTab(id)
   const record = useRecord(recordId)
+  if (kind === 'materialStock' && record.data?.kind === 'material')
+    return <span className="max-w-36 truncate">{record.data.name} stock</span>
   if (kind === 'stock' && record.data?.kind === 'article')
     return (
       <span className="max-w-36 truncate">
@@ -218,6 +228,16 @@ function WageSettlementTabLabel({ id }: { id: string }) {
     <span className="max-w-36 truncate">
       {record.data?.settlement.source.posting.reference ??
         'Production settlement'}
+    </span>
+  )
+}
+
+function SupplierTransactionTabLabel({ id }: { id: string }) {
+  const record = useSupplierTransaction(id)
+  return (
+    <span className="max-w-36 truncate">
+      {record.data?.[0]?.source.posting.reference ??
+        'Supplier or material transaction'}
     </span>
   )
 }

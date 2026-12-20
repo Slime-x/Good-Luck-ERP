@@ -72,7 +72,7 @@ try {
     'Packing adjustment applied the wrong payments',
   )
   check(
-    (await invoke('create_database_snapshot')).schemaVersion === 11,
+    (await invoke('create_database_snapshot')).schemaVersion === 12,
     'Wage snapshot failed verification',
   )
   result.textContent = 'Wage and settlement IPC checks passed'

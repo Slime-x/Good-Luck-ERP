@@ -280,6 +280,8 @@ export function StockAdjustment({
 }
 
 const movementNames = {
+  materialPurchase: 'Material purchase',
+  manualConsumption: 'Manual consumption',
   opening: 'Opening stock',
   openingCorrection: 'Opening correction',
   count: 'Physical count',
@@ -342,9 +344,13 @@ export function MovementHistory({
             const cost = movement.historicalCostPerPair
             const { eventId, reference } = movement.source.posting
             const related =
-              movement.kind === 'dispatch' || movement.kind === 'return'
-                ? (`${movement.kind}:${eventId}` as const)
-                : undefined
+              movement.kind === 'materialPurchase'
+                ? (`purchase:${eventId}` as const)
+                : movement.kind === 'manualConsumption'
+                  ? (`consumption:${eventId}` as const)
+                  : movement.kind === 'dispatch' || movement.kind === 'return'
+                    ? (`${movement.kind}:${eventId}` as const)
+                    : undefined
             return (
               <tr key={movement.source.posting.revision}>
                 <td>{movement.source.businessDate}</td>

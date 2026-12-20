@@ -9,7 +9,7 @@ import sqlite3
 def check(db, stage):
     assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert db.execute("PRAGMA user_version").fetchone() == (11,)
+    assert db.execute("PRAGMA user_version").fetchone() in ((11,), (12,))
 
     # Inputs specified by the protocol and this fixture, expressed in paisa.
     made = [200, 300, 250]

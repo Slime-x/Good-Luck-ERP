@@ -478,7 +478,7 @@ fn ac14_replay_stale_preview_atomic_failure_and_verified_restore() {
     assert_eq!(coverage.reference, "WSET-83/0001");
 
     let snapshot = db.create_snapshot().unwrap();
-    assert_eq!(snapshot.schema_version, 11);
+    assert_eq!(snapshot.schema_version, 12);
     let corrupt = db.create_snapshot().unwrap();
     let altered = Connection::open(f.dir.path().join("backups").join(&corrupt.name)).unwrap();
     let trigger: String = altered

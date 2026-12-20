@@ -52,10 +52,15 @@ pub(super) fn data(
                 ));
             }
             let unchanged = matches!(previous, Some(MasterData::Material { unit_id: old, .. }) if old == unit_id);
+            let material_transactions = if crate::db::migration::version(db)? >= 12 {
+                "OR EXISTS (SELECT 1 FROM material_transaction_lines WHERE material_id = ?1)"
+            } else {
+                ""
+            };
             if previous.is_some()
                 && !unchanged
                 && db.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM inventory_movements WHERE target_id = ?1)",
+                    &format!("SELECT EXISTS (SELECT 1 FROM inventory_movements WHERE target_id = ?1) {material_transactions}"),
                     [&id_text],
                     |row| row.get::<_, bool>(0),
                 )?

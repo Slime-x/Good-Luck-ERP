@@ -14,7 +14,7 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 | M07 | Receipts, FIFO/manual allocations, advance application (including dispatch integration), combined ledger, settlement/waiver, realised margin and opening balance handling. Follow the M07 stage gates below. | AC11–12; financial invariants, exact rounding, unknown cost, no double cash. |
 | M08 | Returns and corrections: sellable/damaged, linked original costs/prices, paid/unpaid scenarios, refund/advance, edits/voids/reversals and backdating across production/dispatch/payments. Replay packing, stock and ledgers together. Resolve exceptional return rules before implementing the affected cases. | Verified subset approved for continued development. The original AC13 historical scope remains open in [CORR-01](CORR-01.md). |
 | M09 | Department wages (manual cash and explicit settlement coverage), upper/shoe unpaid filters, packing monthly payments. | AC14; no wage rates calculated or double deduction. |
-| M10 | Material purchases, supplier payables, partial payments and advances, manual consumption, explicit material-shortage confirmation, independent low-stock alerts, and opening data linkage. Confirm advance allocation details and defer complex supplier returns and unsupported adjustments. | AC16; purchase modes, decimal quantities, unknown costs in total-only mode, and consistent payable, advance and actual cash amounts. |
+| M10 | Material purchases, supplier payables, partial payments and advances, manual consumption, explicit material-shortage confirmation, independent low-stock alerts, and opening data linkage. Use the approved D09 allocation rules and defer complex supplier returns and unsupported adjustments. | AC16; purchase modes, decimal quantities, unknown costs in total-only mode, and consistent payable, advance and actual cash amounts. |
 | M11 | Reporting/dashboard: global ledgers, regional balances, filters, BS/AD, “To current”, internal/customer-safe report models, PDF/PNG A4. | AC17–18; actual exported outputs inspected; no sensitive info leaks. |
 | M12 | XLSX raw+readable exports, debounced post-commit revisions, snapshot export, locked file retry, backup scheduling/external drive and restore UI. | AC19–20; export failure independent from DB, stable snapshots, actual restore drill. |
 | M13 | Separate static viewer (local XLSX/SQLite import, validation, shared golden read projections, mobile responsive tables/cards, offline if supported). No app editing API or server. | AC21; same totals both formats, no network uploads, test mobile separately. |
@@ -22,6 +22,11 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 | M15 | Owner-operated pilot with dummy data, manual paper reconciliation, then controlled opening-data migration after explicit approval. | AC23, all blocking bugs fixed, verified backups, rollback/export plan and owner sign-off. The [CORR-01 checkpoint](#corr-01--mandatory-historical-correction-checkpoint) must be signed off before any real-data migration. |
 
 M01 is the first implementation milestone and requires separate owner authorization after M00 verification. Do not implement future phases simply because their tables might be needed. Add extension points only when justified; migrate without breaking earlier data. Every phase includes integration checks as applicable.
+
+
+### M10 staged checkpoints
+
+M10a delivers migration 0012, the transactional domain and typed IPC. M10b covers purchase entry and history. M10c covers supplier accounts, payments, applications and their corrections. M10d covers material consumption, stock movements, alerts and Overview integration. M10e independently reconciles the complete implementation across Linux desktop and restored synthetic data. Stop after M10a for owner review and separate authorization at High reasoning, and after M10d for separate M10e authorization at Very High reasoning. [M10 handover](STATUS.md#m10e--independent-verification) · [M10e report](M10E_VERIFICATION.md)
 
 ## M03 stage gates
 

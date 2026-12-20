@@ -1,3 +1,4 @@
+import { MaterialsOverview } from '../suppliers/stock-levels'
 import { FinancialOverview } from '../wages/financial'
 import { WagesWorkspace } from '../wages/workspace'
 import { ReturnWorkspace } from '../returns/workspace'
@@ -38,7 +39,7 @@ export function ModuleView({
 
   const masterModules = {
     catalogue: <Catalogue onOpen={onOpenModule} />,
-    materials: <Materials />,
+    materials: <Materials onOpen={onOpenModule} />,
     customers: <Customers onOpen={onOpenModule} />,
     locations: <Locations />,
     suppliers: <Suppliers onOpen={onOpenModule} />,
@@ -79,6 +80,9 @@ export function ModuleView({
       {isOverview ? (
         <>
           <FinancialOverview />
+          <div className="mt-6">
+            <MaterialsOverview onOpen={onOpenModule} />
+          </div>
           <Button variant="outline" className="mt-4" onClick={onBrowse}>
             Browse modules
             <ArrowRight size={15} aria-hidden="true" />

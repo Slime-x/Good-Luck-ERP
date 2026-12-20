@@ -31,6 +31,9 @@ pub(super) fn save(
     if party_kind == "customer" && schema >= 7 {
         crate::db::accounting::guard_opening(db, party)?;
     }
+    if party_kind == "supplier" && schema >= 12 {
+        crate::db::suppliers::guard_opening(db, party, revision)?;
+    }
     let original = opening_revision(read_original(db,
         "SELECT o.revision, a.event_id FROM opening_accounts AS o JOIN audit_log AS a USING (revision)
          WHERE o.party_id = ?1 AND o.original_revision IS NULL", party)?, correction)?;

@@ -5,6 +5,11 @@ export const recordModules = {
   stock: 'inventory',
   customer: 'customers',
   supplier: 'suppliers',
+  purchase: 'materials',
+  consumption: 'materials',
+  materialStock: 'materials',
+  supplierPayment: 'suppliers',
+  advanceApplication: 'suppliers',
   dispatch: 'dispatches',
   payment: 'payments',
   return: 'returns',
@@ -26,7 +31,7 @@ export function isTabId(value: unknown): value is TabId {
   return (
     isModuleId(value) ||
     (typeof value === 'string' &&
-      /^(article|stock|customer|supplier|dispatch|payment|return|refund|wagePayment|wageSettlement):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      /^(article|stock|customer|supplier|purchase|consumption|materialStock|supplierPayment|advanceApplication|dispatch|payment|return|refund|wagePayment|wageSettlement):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
         value,
       ))
   )

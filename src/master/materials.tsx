@@ -1,3 +1,8 @@
+import { ConsumptionEditor } from '../suppliers/consumption'
+import { TransactionHistory } from '../suppliers/history'
+import { MaterialLevels } from '../suppliers/stock-levels'
+import { Purchases } from '../suppliers/purchases'
+import type { TabId } from '../workspace/record-tabs'
 import { StockWorkspace } from '../opening/stock'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
@@ -94,24 +99,64 @@ export function MaterialEditor({
   )
 }
 
-export function Materials() {
+export function Materials({ onOpen }: { onOpen: (tab: TabId) => void }) {
   const units = useList('unit')
   const materials = useList('material')
   const filter = useListFilters()
   const [selection, setSelection] = useState<Selection>()
   const close = () => setSelection(undefined)
-  const [stock, setStock] = useState(false)
+  const [view, setView] = useState<
+    'catalogue' | 'stock' | 'purchases' | 'consumption'
+  >('catalogue')
+  const [using, setUsing] = useState(false)
 
-  if (stock) {
+  if (view === 'purchases')
     return (
-      <>
-        <Heading title="Materials">
-          <Button variant="outline" onClick={() => setStock(false)}>
-            Material catalogue
-          </Button>
+      <Purchases
+        onOpen={onOpen}
+        onCatalogue={() => setView('catalogue')}
+        onStock={() => setView('stock')}
+      />
+    )
+
+  if (view === 'stock' || view === 'consumption') {
+    return (
+      <div className="space-y-5">
+        <Heading
+          title={view === 'stock' ? 'Materials' : 'Material consumption'}
+        >
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setView('catalogue')}>
+              Material catalogue
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
+                setView(view === 'stock' ? 'consumption' : 'stock')
+              }
+            >
+              {view === 'stock' ? 'Consumption history' : 'Stock levels'}
+            </Button>
+            <Button variant="primary" onClick={() => setUsing(true)}>
+              Record consumption
+            </Button>
+          </div>
         </Heading>
-        <StockWorkspace kind="material" />
-      </>
+        {view === 'stock' ? (
+          <>
+            <StockWorkspace kind="material" onOpen={onOpen} />
+            <MaterialLevels onOpen={onOpen} />
+          </>
+        ) : (
+          <TransactionHistory kind="consumption" onOpen={onOpen} />
+        )}
+        {using && (
+          <ConsumptionEditor
+            onDismiss={() => setUsing(false)}
+            onPosted={({ eventId }) => onOpen(`consumption:${eventId}`)}
+          />
+        )}
+      </div>
     )
   }
 
@@ -119,7 +164,10 @@ export function Materials() {
     <>
       <Heading title="Materials">
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setStock(true)}>
+          <Button variant="outline" onClick={() => setView('purchases')}>
+            Purchases
+          </Button>
+          <Button variant="outline" onClick={() => setView('stock')}>
             Stock levels
           </Button>
           <Button

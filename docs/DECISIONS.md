@@ -210,3 +210,22 @@ The owner authorized the Shoes and Uppers wage workspace, then Packing, then pro
 ## M09 development checkpoint approval
 
 The owner approved M09 as a verified development checkpoint and authorized publication to GitHub `main` with commit message `Verify M09 department wages and production settlement`. CAL-01 and CORR-01 remain mandatory production release requirements. Personal end-to-end acceptance remains at M15. M10 awaits separate authorization.
+
+
+## M10a authorization and D09 allocation rules · 2026-12-18
+
+The owner authorized M10a from the published M09 checkpoint. This approval resolves the earlier D09 allocation proposal. Use FIFO against eligible supplier obligations including opening dues, and allow manual selection. Cash above eligible debt creates an advance. Later purchases create their full payable. Apply an advance explicitly with an identified payment, purchase, amount and business date. Preserve original cash, allocation dates and audit history. Keep historical opening advances out of the posting contract. Complex supplier returns, refunds and unsupported historical adjustments remain deferred.
+
+M10a follows the existing nearest-paisa calculation for individual line prices and keeps total-only line costs unknown. Each advance-application posting uses one payment and one purchase so both source revisions remain visible. M10a supports same-date audited replacement and void where stock and supplier dependencies permit. New purchases use active suppliers. Payments and advance applications can settle existing accounts for archived suppliers. New material lines and replacement lines use active materials and the recorded catalogue unit. Existing archived material movements remain available for review and an eligible void. See the recorded historical limitations before any future expansion. [M10a status](STATUS.md#m10a--supplier-and-material-domain-foundation) · [CORR-01 dependencies](CORR-01.md#m10a-supplier-and-material-dependencies)
+
+## M10b–M10d authorization · 2026-12-19
+
+The owner approved the verified M10a foundation and authorized M10b, M10c and M10d in sequence, with verification and documentation before each transition. Stop after M10d for owner review. M10e requires separate authorization and Very High reasoning. The M10 interfaces use the approved D09 accounting and shortage rules. [Workspace checkpoints](STATUS.md#m10bm10d--authorized-sequence)
+
+## M10e authorization · 2026-12-19
+
+The owner authorized independent M10e verification and fixes for defects found during that review. The manual payment editor requires an explicit decision when a date excludes a selected obligation. The supplier ledger uses the selected calendar consistently for its effective dates. The existing D09 allocation, pricing and shortage rules and the CORR-01 refusal rules govern these flows. CAL-01 and CORR-01 remain production release requirements. The authorization ends at M10e and excludes committing, pushing and beginning M11. [Verification report](M10E_VERIFICATION.md)
+
+## M10 development checkpoint approval · 2026-12-20
+
+The owner approved the verified M10 development checkpoint and authorized committing and pushing `Complete M10 suppliers, materials and payable accounting` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements, with CORR-01 also gating real-data migration. Personal end-to-end acceptance remains deferred to M15. M11 awaits separate authorization. [Checkpoint review](STATUS.md#m10-development-checkpoint-approval)

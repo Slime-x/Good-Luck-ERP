@@ -6,7 +6,9 @@ release="$PWD/src-tauri/target/release/good-luck-footwear-erp"
 development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
 xvfb=${GLF_M02_XVFB:-Xvfb}
 registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
-for executable in "$release" "$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon magick; do
+executables=("$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon magick)
+if [[ ${1:-} != --m10a-ipc && ${1:-} != --m10e-seed ]]; then executables+=("$release"); fi
+for executable in "${executables[@]}"; do
   command -v "$executable" >/dev/null || { printf 'Missing %s\n' "$executable" >&2; exit 1; }
 done
 
@@ -54,7 +56,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review) IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -82,6 +84,8 @@ source scripts/fixtures/m07-workspace.sh
 source scripts/fixtures/m08-workspace.sh
 source scripts/fixtures/m09-workspace.sh
 source scripts/fixtures/m09e-workspace.sh
+source scripts/fixtures/m10-workspace.sh
+source scripts/fixtures/m10e-workspace.sh
 
 seed_native_ipc() {
   if [[ -z ${server_pid:-} ]]; then
@@ -172,7 +176,7 @@ seed_accounting_review() {
   wait "$app_pid" 2>/dev/null || true
   local review_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
   python3 scripts/check-m07-reconciliation.py "$review_dir/erp.sqlite3"
-  local -a snapshots=("$review_dir"/backups/erp-v0011-*.sqlite3)
+  local -a snapshots=("$review_dir"/backups/erp-v0012-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m07-reconciliation.py "${snapshots[0]}"
 }
@@ -228,7 +232,7 @@ if [[ ${1:-} == --m09e ]]; then
   expect_window '^heading M09 review IPC snapshot checks passed$'
   kill "$app_pid"
   wait "$app_pid" 2>/dev/null || true
-  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0011-*.sqlite3)
+  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0012-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m09-reconciliation.py "${snapshots[0]}" final
   exit
@@ -250,6 +254,89 @@ if [[ ${1:-} == --m09b || ${1:-} == --m09c || ${1:-} == --m09d ]]; then
       check_wage_integration
     fi
   fi
+  "$xapp" close
+  wait "$app_pid"
+  exit
+fi
+
+if [[ ${1:-} == --m10e || ${1:-} == --m10e-seed ]]; then
+  seed_native_ipc
+  profile m10e-review
+  ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+  cp scripts/fixtures/m10e-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m10e-ipc.js/' -e 's/M02 IPC/M10 review IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" m10e-seed
+  expect_window '^heading M10 review IPC seed checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  python3 scripts/check-m10-reconciliation.py "$ipc_db" seed
+  if [[ $1 == --m10e-seed ]]; then exit; fi
+  check_m10e_workspace
+  python3 scripts/check-m10-reconciliation.py "$ipc_db" final
+
+  sed -i 's/<body>/<body data-snapshot>/' "$probe/www/index.html"
+  launch "$development" m10e-snapshot
+  expect_window '^heading M10 review IPC snapshot checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0012-*.sqlite3)
+  test "${#snapshots[@]}" -eq 1
+  python3 scripts/check-m10-reconciliation.py "${snapshots[0]}" final --same-records-as "$ipc_db"
+  exit
+fi
+
+if [[ ${1:-} == --m10a || ${1:-} == --m10a-ipc || ${1:-} == --m10b || ${1:-} == --m10c || ${1:-} == --m10d ]]; then
+  seed_native_ipc m10a
+  cp scripts/fixtures/m10a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m10a-ipc.js/' -e 's/M02 IPC/Supplier and material IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" supplier-material-ipc
+  expect_window '^heading Supplier and material IPC checks passed$'
+  kill "$app_pid"
+  wait "$app_pid" 2>/dev/null || true
+  ipc_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+  test "$(sqlite3 -readonly "$ipc_db" "
+    PRAGMA integrity_check;
+    SELECT count(*) FROM pragma_foreign_key_check;
+    SELECT sum(amount_paisa) FROM supplier_material_writes WHERE kind = 'payment';
+    SELECT sum(quantity_millionths) FROM material_transaction_lines;
+    SELECT count(*) FROM supplier_allocations;
+  ")" = $'ok\n0\n2000\n-1\n2'
+  printf 'M10a IPC and SQLite reconciliation passed.\n'
+  if [[ $1 == --m10a-ipc ]]; then exit; fi
+  if [[ $1 == --m10b || $1 == --m10c || $1 == --m10d ]]; then
+    if [[ $1 == --m10d ]]; then
+      launch "$release" supplier-material-workspace
+    else
+      cp -r dist/. "$probe/www/"
+      launch "$development" supplier-material-workspace
+    fi
+    expect_window '^heading Overview$'
+    "$xapp" activate
+    "$xapp" resize 1360 860
+    check_material_purchases
+    if [[ $1 == --m10c || $1 == --m10d ]]; then check_supplier_account; fi
+    if [[ $1 == --m10d ]]; then check_material_stock_integration; fi
+    "$xapp" close
+    wait "$app_pid"
+    if [[ $1 == --m10d ]]; then
+      launch "$release" m10d-workspace-restart
+      expect_window '^heading Suppliers and materials$'
+      expect_window 'table cell 1[.]250000 Fixture custom unit'
+      "$xapp" activate
+      "$xapp" resize 1040 740
+      click_named 'Switch to light theme' button
+      expect_window 'Switch to dark theme'
+      "$xapp" close
+      wait "$app_pid"
+      printf 'M10d release restart, compact resize and light theme passed.\n'
+    fi
+    exit
+  fi
+  launch "$release" supplier-material-restart
+  expect_window '^heading Overview$'
+  "$xapp" activate
   "$xapp" close
   wait "$app_pid"
   exit
@@ -441,7 +528,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'11\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'12\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'
@@ -525,6 +612,8 @@ selected 'Data & backups'
 selected Overview
 printf 'Ctrl+K picker, text search, Enter, Escape and Ctrl+W verified\n'
 
+# Focus scrolls the quick link below the Overview summaries into view.
+focus_review_control 'Inventory Finished stock and stock movements$'
 click_named 'Inventory Finished stock and stock movements'
 selected Inventory
 click_named 'Production'

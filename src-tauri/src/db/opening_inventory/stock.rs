@@ -13,11 +13,14 @@ use crate::{
 };
 
 pub(in crate::db) mod dispatch;
+mod material;
 mod production;
+pub(in crate::db) use material::levels;
+pub use material::{MaterialImpact, MaterialStockLevel};
 pub use production::{CartonShortage, MovementChange, ProductionImpact};
 pub(in crate::db) use production::{
-    preview_dispatch_removal, preview_return_removal, reconcile_observation, reconcile_production,
-    verify_reconciliations,
+    preview_dispatch_removal, preview_return_removal, reconcile_material_transaction,
+    reconcile_observation, reconcile_production, verify_reconciliations,
 };
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -164,6 +167,8 @@ pub enum MovementKind {
     Production,
     Dispatch,
     Return,
+    MaterialPurchase,
+    ManualConsumption,
 }
 
 impl MovementKind {
@@ -175,6 +180,8 @@ impl MovementKind {
             Self::Production => "production",
             Self::Dispatch => "dispatch",
             Self::Return => "return",
+            Self::MaterialPurchase => "materialPurchase",
+            Self::ManualConsumption => "manualConsumption",
         }
     }
 }
@@ -546,11 +553,20 @@ fn stock_revision(db: &Connection, id: Uuid) -> Result<i64> {
         } else {
             ""
         };
+        let materials = if version >= 12 {
+            ", coalesce((SELECT max(coalesce((
+                 SELECT min(revision) FROM audit_log WHERE event_id = a.event_id AND revision > a.revision
+               ), a.revision))
+               FROM material_transaction_lines AS l JOIN audit_log AS a USING (revision)
+               WHERE l.material_id = ?1), 0)"
+        } else {
+            ""
+        };
         return Ok(db.query_row(
             &format!("SELECT max(
                 coalesce((SELECT max(revision) FROM inventory_movements WHERE target_id = ?1), 0),
                 coalesce((SELECT max(revision) FROM production_stock_movements WHERE target_id = ?1), 0)
-                {dispatch} {returned}
+                {dispatch} {returned} {materials}
              )"),
             [id.to_string()],
             |row| row.get(0),
@@ -620,6 +636,7 @@ enum TimelineMovement {
     Produced(production::StoredEffect),
     Dispatched(dispatch::StoredDispatch),
     Returned(ReturnMovement),
+    Material(material::StoredMovement),
 }
 
 struct ReturnMovement {
@@ -670,6 +687,7 @@ impl TimelineMovement {
             Self::Produced(row) => (&row.source, row.sequence),
             Self::Dispatched(row) => (&row.source, row.sequence),
             Self::Returned(row) => (&row.source, row.sequence),
+            Self::Material(row) => (&row.source, row.sequence),
         };
         (&source.business_date, sequence, &source.posting.revision)
     }
@@ -691,6 +709,11 @@ impl TimelineMovement {
                 Ok(Some(row.delta))
             }
             Self::Returned(_) => Ok(None),
+            Self::Material(row) if row.effective => {
+                projection.apply(row.delta)?;
+                Ok(Some(row.delta))
+            }
+            Self::Material(_) => Ok(None),
             Self::Observed(_) => Ok(None),
         }
     }
@@ -720,6 +743,11 @@ fn timeline(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<TimelineMov
         stored_returns(db, Some(target), as_of)?
             .into_iter()
             .map(TimelineMovement::Returned),
+    );
+    rows.extend(
+        material::stored(db, Some(target), as_of)?
+            .into_iter()
+            .map(TimelineMovement::Material),
     );
     rows.sort_by(|a, b| {
         let (date_a, sequence_a, revision_a) = a.order();
@@ -791,6 +819,20 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 posted_delta: row.delta.for_item(&item),
                 effective_delta,
                 reconciliation_revision: None,
+                historical_cost_per_pair: None,
+                source: row.source,
+            },
+            TimelineMovement::Material(row) => InventoryMovement {
+                kind: if row.delta.material > 0 {
+                    MovementKind::MaterialPurchase
+                } else {
+                    MovementKind::ManualConsumption
+                },
+                counted: None,
+                posted_delta: row.delta.for_item(&item),
+                effective_delta,
+                reconciliation_revision: (!row.effective)
+                    .then(|| row.source.event_revision.clone()),
                 historical_cost_per_pair: None,
                 source: row.source,
             },

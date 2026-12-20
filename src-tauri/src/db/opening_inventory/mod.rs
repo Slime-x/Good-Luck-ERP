@@ -11,7 +11,9 @@ use super::{
 use crate::{Error, Result, values::Money};
 
 pub use accounts::OpeningAccount;
-pub use stock::{FinishedBalance, InventoryState, InventoryTarget, StockCount, StockQuery};
+pub use stock::{
+    FinishedBalance, InventoryState, InventoryTarget, MaterialStockLevel, StockCount, StockQuery,
+};
 
 const OPENING: &str = "OPEN";
 const COUNT: &str = "COUNT";
@@ -188,6 +190,11 @@ impl Database {
     pub fn inventory_stock(&self, input: StockQuery) -> Result<InventoryState> {
         let db = self.connection()?;
         stock::read(&db, input)
+    }
+
+    pub fn material_stock_levels(&self) -> Result<Vec<MaterialStockLevel>> {
+        let db = self.connection()?;
+        stock::levels(&db)
     }
 
     pub fn finished_stock_balances(&self, colour_ids: &[Uuid]) -> Result<Vec<FinishedBalance>> {

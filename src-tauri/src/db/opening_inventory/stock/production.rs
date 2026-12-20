@@ -4,6 +4,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::material::{self, MaterialBalanceChange, MaterialImpact, MaterialShortage};
 use super::{
     InventoryTarget, Projection, Quantity, StockItem, StockQuantity, dispatch, source, uuid_column,
 };
@@ -80,6 +81,7 @@ enum Step {
     },
     Dispatch(dispatch::StoredDispatch),
     Return(super::ReturnMovement),
+    Material(material::StoredMovement),
 }
 
 type MovementKey = (i64, Uuid);
@@ -96,6 +98,7 @@ struct Effect {
 struct Replay {
     stock: BTreeMap<Uuid, Projection>,
     effects: BTreeMap<MovementKey, Effect>,
+    manual: BTreeMap<MovementKey, Effect>,
 }
 
 impl Replay {
@@ -238,6 +241,16 @@ fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -
             .or_default()
             .push(Step::Return(row));
     }
+    for row in material::stored(db, None, as_of)? {
+        if !row.effective || excluded == Some(row.source.posting.event_id) {
+            continue;
+        }
+        targets.insert(row.target);
+        steps
+            .entry((row.source.business_date.clone(), row.sequence))
+            .or_default()
+            .push(Step::Material(row));
+    }
     for target in targets {
         for anchor in super::stored(db, target, as_of)?
             .into_iter()
@@ -268,6 +281,26 @@ fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -
                     ));
                 }
                 result.stock.entry(target).or_default().observe(quantity)?;
+            }
+            Step::Material(row) => {
+                let stock = result.stock.entry(row.target).or_default();
+                stock.apply(row.delta)?;
+                if row.delta.material < 0 {
+                    result.manual.insert(
+                        (row.revision, row.target),
+                        Effect {
+                            source: ProductionSource {
+                                revision: row.revision,
+                                event_id: row.source.posting.event_id,
+                                reference: row.source.posting.reference,
+                                date: row.source.business_date,
+                            },
+                            delta: row.delta,
+                            ending: stock.quantity,
+                            material: true,
+                        },
+                    );
+                }
             }
             Step::Produce { source, lines } => result.produce(source, lines)?,
             Step::Dispatch(row) => {
@@ -338,6 +371,10 @@ impl Reconciliation {
             }
         }
         warnings
+    }
+
+    fn guard_manual_shortages(&self, revision: i64) -> Result<()> {
+        guard_manual_shortages(&self.before, &self.after, revision)
     }
 
     fn impact(&self, db: &Connection, additional_colours: &[Uuid]) -> Result<ProductionImpact> {
@@ -464,6 +501,7 @@ pub(in crate::db) fn reconcile_production(
     confirmed: Option<bool>,
 ) -> Result<ProductionImpact> {
     let planned = Reconciliation::plan(db, revision)?;
+    planned.guard_manual_shortages(revision)?;
     let impact = planned.impact(db, &[])?;
     if let Some(confirmed) = confirmed {
         if !confirmed && !impact.shortages.is_empty() {
@@ -523,7 +561,9 @@ fn preview_removal(
 ) -> Result<ProductionImpact> {
     let before = replay(db, revision)?;
     let after = replay_excluding_event(db, revision, Some(event_id))?;
-    Reconciliation::between(revision, before, revision, after).impact(db, colours)
+    let planned = Reconciliation::between(revision, before, revision, after);
+    planned.guard_manual_shortages(0)?;
+    planned.impact(db, colours)
 }
 
 pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Result<()> {
@@ -541,12 +581,17 @@ pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Re
     } else {
         ""
     };
+    let materials = if version >= 12 {
+        "OR EXISTS (SELECT 1 FROM material_transaction_lines WHERE material_id = m.target_id)"
+    } else {
+        ""
+    };
     let affects_production: bool = db.query_row(
         &format!(
             "SELECT EXISTS (
             SELECT 1 FROM inventory_movements AS m WHERE m.revision = ?1 AND (
                 EXISTS (SELECT 1 FROM production_lines WHERE colour_id = m.target_id)
-                {dispatches} {returned}
+                {dispatches} {returned} {materials}
                 OR EXISTS (
                     SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL
                 ) AND EXISTS (SELECT 1 FROM production_writes WHERE department = 'shoe')
@@ -565,7 +610,94 @@ pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Re
             "This stock change would create or worsen a later carton shortage. Reconcile the carton count or review the affected production before posting this adjustment.",
         ));
     }
+    planned.guard_manual_shortages(revision)?;
     planned.record(db, revision)
+}
+
+fn guard_manual_shortages(before: &Replay, after: &Replay, revision: i64) -> Result<()> {
+    if after.manual.iter().any(|(key, effect)| {
+        key.0 != revision
+            && effect.ending.material < 0
+            && before
+                .manual
+                .get(key)
+                .is_none_or(|old| effect.ending.material < old.ending.material)
+    }) {
+        return Err(Error::StockReconciliation(
+            "This change would create or worsen a later manual material shortage. Review the affected consumption first.",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::db) fn reconcile_material_transaction(
+    db: &Connection,
+    revision: i64,
+) -> Result<MaterialImpact> {
+    let mut query = db.prepare(
+        "SELECT DISTINCT l.material_id FROM material_transaction_lines AS l
+         JOIN audit_log AS a USING (revision)
+         JOIN audit_log AS current ON current.event_id = a.event_id
+         WHERE current.revision = ?1 AND (
+             l.revision = ?1 OR l.revision = (
+                 SELECT max(revision) FROM audit_log WHERE event_id = a.event_id AND revision < ?1
+             )
+         )
+         ORDER BY l.material_id",
+    )?;
+    let targets = query
+        .query_map([revision], |row| uuid_column(row, 0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if targets.is_empty() {
+        return Ok(MaterialImpact::default());
+    }
+    let planned = Reconciliation::plan(db, revision)?;
+    planned.guard_manual_shortages(revision)?;
+    if !Reconciliation::shortages(&planned.before, &planned.after).is_empty() {
+        return Err(Error::StockReconciliation(
+            "This change would create or worsen a later carton shortage. Review the affected production first.",
+        ));
+    }
+    let mut impact = MaterialImpact::default();
+    for material_id in targets {
+        let (item, _) = InventoryTarget::Material { material_id }.resolve(db)?;
+        let StockItem::Material { minimum_stock, .. } = item else {
+            return Err(Error::Storage);
+        };
+        let projected = |at| {
+            Ok::<_, Error>(MaterialQuantity::from_millionths(
+                super::balance_at(db, material_id, at, "9999-12-31")?.material,
+            ))
+        };
+        let before = projected(revision - 1)?;
+        let after = projected(revision)?;
+        impact.balances.push(MaterialBalanceChange {
+            item,
+            before,
+            after,
+            below_minimum: after < minimum_stock,
+        });
+        if let Some(effect) = planned
+            .after
+            .manual
+            .get(&(revision, material_id))
+            .filter(|effect| effect.ending.material < 0)
+        {
+            impact.shortages.push(MaterialShortage {
+                material_id,
+                required: MaterialQuantity::from_millionths(-effect.delta.material),
+                before: MaterialQuantity::from_millionths(
+                    effect
+                        .ending
+                        .material
+                        .checked_sub(effect.delta.material)
+                        .ok_or(Error::Overflow)?,
+                ),
+                after: MaterialQuantity::from_millionths(effect.ending.material),
+            });
+        }
+    }
+    Ok(impact)
 }
 
 pub(super) struct StoredEffect {
@@ -657,6 +789,14 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
     } else {
         ""
     };
+    let materials = if version >= 12 {
+        "UNION SELECT revision FROM supplier_material_writes WHERE kind IN ('purchase', 'consumption')
+         UNION SELECT m.revision FROM inventory_movements AS m WHERE EXISTS (
+             SELECT 1 FROM material_transaction_lines AS l WHERE l.material_id = m.target_id AND l.revision < m.revision
+         )"
+    } else {
+        ""
+    };
     let mut writes = db.prepare(&format!(
         "SELECT revision FROM production_writes WHERE department = 'shoe'
          UNION SELECT m.revision FROM inventory_movements AS m WHERE m.revision > (
@@ -666,7 +806,7 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
             OR EXISTS (SELECT 1 FROM materials WHERE id = m.target_id AND carton_mode IS NOT NULL)
          )
          UNION SELECT revision FROM production_stock_movements
-         {dispatch_writes} {returned}
+         {dispatch_writes} {returned} {materials}
          ORDER BY revision"
     ))?;
     let mut stored = db.prepare(&format!(
@@ -690,6 +830,14 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
              {correction_approvals}
          )",
     ))?;
+    let mut manual_approval = if version >= 12 {
+        Some(db.prepare(
+            "SELECT EXISTS (SELECT 1 FROM supplier_material_writes
+             WHERE revision = ?1 AND json_type(request, '$.confirmShortage') = 'true')",
+        )?)
+    } else {
+        None
+    };
     let mut previous = Replay::default();
     for revision in writes.query_map([], |row| row.get(0))? {
         let revision = revision?;
@@ -716,6 +864,18 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
         }
         if !Reconciliation::shortages(&previous, &after).is_empty()
             && !shortage_approved.query_row([revision], |row| row.get::<_, bool>(0))?
+        {
+            return Err(Error::InvalidSnapshot);
+        }
+        guard_manual_shortages(&previous, &after, revision).map_err(|_| Error::InvalidSnapshot)?;
+        if after
+            .manual
+            .iter()
+            .any(|(&(source, _), effect)| source == revision && effect.ending.material < 0)
+            && !manual_approval
+                .as_mut()
+                .ok_or(Error::InvalidSnapshot)?
+                .query_row([revision], |row| row.get::<_, bool>(0))?
         {
             return Err(Error::InvalidSnapshot);
         }

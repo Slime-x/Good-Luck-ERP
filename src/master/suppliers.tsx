@@ -1,3 +1,5 @@
+import { PurchaseEditor } from '../suppliers/purchases'
+import { SupplierLedger } from '../suppliers/supplier-ledger'
 import { AccountHistory } from '../opening/accounts'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
@@ -230,7 +232,15 @@ export function Suppliers({ onOpen }: { onOpen: (tab: TabId) => void }) {
   )
 }
 
-export function SupplierDetail({ record }: { record: Supplier }) {
+export function SupplierDetail({
+  record,
+  onOpen,
+}: {
+  record: Supplier
+  onOpen: (tab: TabId) => void
+}) {
+  const [showAccount, setShowAccount] = useState(false)
+  const [buying, setBuying] = useState(false)
   const locations = useList('location')
   const [action, setAction] = useState<'edit' | 'archive'>()
   const place = locationMap(locations.data ?? [])
@@ -254,62 +264,101 @@ export function SupplierDetail({ record }: { record: Supplier }) {
           </div>
         )}
       </Heading>
-      <Load queries={[locations]}>
-        {() => (
-          <div className="space-y-6">
-            <Details
-              entries={[
-                ['Type', types[record.supplierType]],
-                ['PAN', record.pan],
-                ['Phone', record.phone],
-                ['Contact details', record.contactDetails],
-                ['Location', location?.name],
-                ['Region', location ? regions[location.region] : null],
-              ]}
-            />
-            <History
-              id={record.id}
-              describe={(row) =>
-                row.kind === 'supplier'
-                  ? [
-                      ['Supplier name', row.name],
-                      ['Type', types[row.supplierType]],
-                      ['PAN', row.pan],
-                      ['Phone', row.phone],
-                      ['Contact details', row.contactDetails],
-                      [
-                        'Location',
-                        row.locationId
-                          ? (place.get(row.locationId)?.name ?? row.locationId)
-                          : null,
-                      ],
-                    ]
-                  : []
-              }
-            />
-            <AccountHistory
-              key={record.id}
-              party={record}
-              locations={locations.data ?? []}
-            />
-            {action === 'edit' && (
-              <SupplierEditor
-                record={record}
+      <div
+        className="mb-4 flex flex-wrap gap-2"
+        aria-label="Supplier detail views"
+      >
+        <Button
+          variant={showAccount ? 'ghost' : 'outline'}
+          aria-pressed={!showAccount}
+          onClick={() => setShowAccount(false)}
+        >
+          Supplier profile
+        </Button>
+        <Button
+          variant={showAccount ? 'outline' : 'ghost'}
+          aria-pressed={showAccount}
+          onClick={() => setShowAccount(true)}
+        >
+          Supplier account
+        </Button>
+      </div>
+      {showAccount ? (
+        <SupplierLedger
+          id={record.id}
+          onOpen={onOpen}
+          onBuy={record.archived ? undefined : () => setBuying(true)}
+        />
+      ) : (
+        <Load queries={[locations]}>
+          {() => (
+            <div className="space-y-6">
+              <Details
+                entries={[
+                  ['Type', types[record.supplierType]],
+                  ['PAN', record.pan],
+                  ['Phone', record.phone],
+                  ['Contact details', record.contactDetails],
+                  ['Location', location?.name],
+                  ['Region', location ? regions[location.region] : null],
+                ]}
+              />
+              <History
+                id={record.id}
+                describe={(row) =>
+                  row.kind === 'supplier'
+                    ? [
+                        ['Supplier name', row.name],
+                        ['Type', types[row.supplierType]],
+                        ['PAN', row.pan],
+                        ['Phone', row.phone],
+                        ['Contact details', row.contactDetails],
+                        [
+                          'Location',
+                          row.locationId
+                            ? (place.get(row.locationId)?.name ??
+                              row.locationId)
+                            : null,
+                        ],
+                      ]
+                    : []
+                }
+              />
+              <AccountHistory
+                key={record.id}
+                party={record}
                 locations={locations.data ?? []}
-                onDismiss={() => setAction(undefined)}
               />
-            )}
-            {action === 'archive' && (
-              <Archive
-                record={record}
-                title="Archive supplier"
-                description="The profile will leave the active list and remain available in history."
-                onDismiss={() => setAction(undefined)}
-              />
-            )}
-          </div>
-        )}
-      </Load>
+            </div>
+          )}
+        </Load>
+      )}
+      {action === 'edit' && (
+        <Load queries={[locations]}>
+          {() => (
+            <SupplierEditor
+              record={record}
+              locations={locations.data ?? []}
+              onDismiss={() => setAction(undefined)}
+            />
+          )}
+        </Load>
+      )}
+      {action === 'archive' && (
+        <Archive
+          record={record}
+          title="Archive supplier"
+          description="The profile will leave the active list and remain available in history."
+          onDismiss={() => setAction(undefined)}
+        />
+      )}
+      {buying && (
+        <PurchaseEditor
+          supplier={record}
+          onDismiss={() => setBuying(false)}
+          onPosted={({ eventId }) => onOpen(`purchase:${eventId}`)}
+        />
+      )}
     </>
   )
 }

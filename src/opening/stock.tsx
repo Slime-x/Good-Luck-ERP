@@ -1,3 +1,4 @@
+import { ConsumptionEditor } from '../suppliers/consumption'
 import { MovementHistory, StockAdjustment } from './stock-adjustment'
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
@@ -28,9 +29,11 @@ import {
 export function StockWorkspace({
   kind,
   article,
+  material,
   onOpen,
 }: {
   kind: StockKind
+  material?: RecordOf<'material'>
   article?: RecordOf<'article'>
   onOpen?: (tab: TabId) => void
 }) {
@@ -85,19 +88,30 @@ export function StockWorkspace({
             materials: choices.materials.filter((row) => !row.archived),
             units: choices.units,
           }
+          const current: StockSelection | undefined = material
+            ? {
+                kind: 'material',
+                material,
+                unitName:
+                  choices.units.find((unit) => unit.id === material.unitId)
+                    ?.name ?? material.unitId,
+              }
+            : selection
           return (
             <div className="space-y-4">
-              <StockPicker
-                kind={kind}
-                choices={choices}
-                fixedArticle={article}
-                selection={selection}
-                onSelect={setSelection}
-              />
-              {selection ? (
-                <StockDetail
-                  key={stockId(selection)}
+              {!material && (
+                <StockPicker
+                  kind={kind}
+                  choices={choices}
+                  fixedArticle={article}
                   selection={selection}
+                  onSelect={setSelection}
+                />
+              )}
+              {current ? (
+                <StockDetail
+                  key={stockId(current)}
+                  selection={current}
                   showSummary={!article}
                   onOpen={onOpen}
                 />
@@ -114,7 +128,7 @@ export function StockWorkspace({
                 <OpeningStockEditor
                   kind={kind}
                   choices={active}
-                  initial={selection}
+                  initial={current}
                   onDismiss={() => setOpening(false)}
                   onPosted={(reference, item) => {
                     setSelection(item)
@@ -150,6 +164,7 @@ function StockDetail({
     prior?: InventoryState['history'][number]
   }>()
   const [notice, setNotice] = useState('')
+  const [using, setUsing] = useState(false)
   return (
     <Load queries={[query]}>
       {() => {
@@ -175,6 +190,13 @@ function StockDetail({
               >
                 Record physical count
               </Button>
+              {selection.kind === 'material' &&
+                !selection.material.archived &&
+                onOpen && (
+                  <Button variant="outline" onClick={() => setUsing(true)}>
+                    Record material use
+                  </Button>
+                )}
               {prior && (
                 <Button
                   variant="outline"
@@ -197,6 +219,13 @@ function StockDetail({
               selection={selection}
               onOpen={onOpen}
             />
+            {using && selection.kind === 'material' && (
+              <ConsumptionEditor
+                material={selection.material}
+                onDismiss={() => setUsing(false)}
+                onPosted={({ eventId }) => onOpen?.(`consumption:${eventId}`)}
+              />
+            )}
             {editing && (
               <StockAdjustment
                 selection={selection}

@@ -21,8 +21,8 @@ use good_luck_footwear_erp::{
         },
         master::{MasterHistory, MasterList, MasterRecord, MasterWrite, Photograph},
         opening_inventory::{
-            FinishedBalance, InventoryState, OpeningAccount, OpeningInventoryWrite, Posting,
-            StockQuery,
+            FinishedBalance, InventoryState, MaterialStockLevel, OpeningAccount,
+            OpeningInventoryWrite, Posting, StockQuery,
         },
         production::{
             ProductionDraft, ProductionHistory, ProductionPreview, ProductionQuery, ProductionWrite,
@@ -32,6 +32,11 @@ use good_luck_footwear_erp::{
             LinkedReturnDraft, LinkedReturnQuote, RefundDraft, RefundOption, RefundPreview,
             RefundRecord, RefundWrite, ReturnHistoryRow, ReturnRecord, ReturnVoidDraft,
             ReturnVoidPreview, ReturnVoidWrite,
+        },
+        suppliers::{
+            MaterialsOverview, Preview as SupplierMaterialPreview, SupplierBalance,
+            SupplierMaterialDraft, SupplierMaterialRecord, SupplierMaterialWrite, SupplierQuery,
+            TransactionQuery,
         },
         wages::{
             DepartmentSummary, FinancialSummary, PaymentHistoryQuery, PaymentHistoryRow,
@@ -683,4 +688,72 @@ pub async fn wage_financial_summary(
             .await
             .map_err(|_| Error::Storage)??,
     )
+}
+
+#[tauri::command]
+pub async fn preview_supplier_material(
+    storage: State<'_, Storage>,
+    input: SupplierMaterialDraft,
+) -> CommandResult<SupplierMaterialPreview> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.preview_supplier_material(&input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn write_supplier_material(
+    storage: State<'_, Storage>,
+    input: SupplierMaterialWrite,
+) -> CommandResult<Posting> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.write_supplier_material(&input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn supplier_balance(
+    storage: State<'_, Storage>,
+    input: SupplierQuery,
+) -> CommandResult<SupplierBalance> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.supplier_balance(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn supplier_material_history(
+    storage: State<'_, Storage>,
+    input: TransactionQuery,
+) -> CommandResult<Vec<SupplierMaterialRecord>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.supplier_material_history(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn material_stock_levels(
+    storage: State<'_, Storage>,
+) -> CommandResult<Vec<MaterialStockLevel>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.material_stock_levels())
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn materials_overview(storage: State<'_, Storage>) -> CommandResult<MaterialsOverview> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.materials_overview())
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
 }

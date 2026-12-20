@@ -9,14 +9,15 @@ review_wage_payment() {
   "$xapp" type "$amount"
   m04_replace 'Business date' 2 0 8 3 minus 0 4 minus "${day:0:1}" "${day:1:1}"
   if [[ $kind != ordinary ]]; then
-    click_named 'Payment type' 'combo box'
-    if [[ $kind == partial ]]; then type_keys Home Down Return; else type_keys End Return; fi
+    focus_review_control 'Payment type'
+    type_keys "${kind:0:1}"
   fi
 }
 
 post_wage_review() {
   click_named 'Review entry'
   expect_window 'Review before posting'
+  if [[ -n ${1:-} ]]; then expect_window "^description value $1$"; fi
   production_post_review
   expect_window 'button Open WAGE-'
 }
@@ -56,7 +57,7 @@ check_m09e_workspaces() {
   open_wages
 
   review_wage_payment 'Record wage payment' 20000 06 partial
-  post_wage_review
+  post_wage_review 'Partial payment'
   expect_window 'description value NPR 20,000[.]00'
   expect_window 'description value 750'
   local partial_ref upper_ref
@@ -94,7 +95,7 @@ check_m09e_workspaces() {
   expect_window 'heading Uppers wages'
   click_named 'Select all unpaid'
   review_wage_payment 'Record wage payment' 30000 06 advance
-  post_wage_review
+  post_wage_review 'Advance'
   expect_window '^table cell Advance$'
   expect_window '^table cell Unpaid$'
   upper_ref=$(sqlite3 -readonly "$ipc_db" "SELECT e.reference FROM posted_events e JOIN wage_payments p ON p.revision = e.created_revision WHERE p.department = 'upper';")

@@ -21,7 +21,7 @@ async function rejects(command, args, code) {
 try {
   const status = await invoke('database_status')
   check(
-    status.schemaVersion === 11 &&
+    status.schemaVersion === 12 &&
       status.dataRevision === '0' &&
       status.firstDate.bs === '2063-01-01' &&
       status.firstDate.ad === '2006-04-14' &&
@@ -90,7 +90,7 @@ try {
   const snapshot = await invoke('create_database_snapshot')
   check(
     snapshot.dataRevision === '1' &&
-      /^erp-v0011-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
+      /^erp-v0012-r1-[a-f0-9-]{36}\.sqlite3$/.test(snapshot.name),
     'Unexpected snapshot metadata',
   )
   await rejects('restore_snapshot', { name: snapshot.name })

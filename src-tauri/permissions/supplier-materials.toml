@@ -1,0 +1,11 @@
+[[permission]]
+identifier = "allow-supplier-materials"
+description = "Preview, post and read local supplier and material transactions and stock."
+commands.allow = [
+    "preview_supplier_material",
+    "write_supplier_material",
+    "supplier_balance",
+    "supplier_material_history",
+    "material_stock_levels",
+    "materials_overview",
+]

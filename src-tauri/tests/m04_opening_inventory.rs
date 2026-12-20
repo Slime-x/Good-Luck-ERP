@@ -452,7 +452,7 @@ fn ac06_ac15_exact_material_counts_and_real_snapshot_restore() {
         Err(Error::InvalidInput(_))
     ));
     let recovery = db.restore_snapshot(&snapshot.name).unwrap();
-    assert_eq!(recovery.schema_version, 11);
+    assert_eq!(recovery.schema_version, 12);
     drop(sql);
     drop(db);
 

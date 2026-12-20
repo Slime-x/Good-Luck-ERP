@@ -61,6 +61,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "department_wages",
         sql: include_str!("../../migrations/0011_department_wages.sql"),
     },
+    Migration {
+        name: "supplier_materials",
+        sql: include_str!("../../migrations/0012_supplier_materials.sql"),
+    },
 ];
 
 pub(super) fn version(connection: &Connection) -> Result<u32> {
@@ -176,6 +180,9 @@ fn verify_state(connection: &Connection) -> Result<()> {
     }
     if version >= 11 {
         super::wages::verify_state(connection)?;
+    }
+    if version >= 12 {
+        super::suppliers::verify_state(connection)?;
     }
     let mut query = connection.prepare("SELECT start_month, start_day FROM fiscal_policies")?;
     let policies = query.query_map([], |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)))?;

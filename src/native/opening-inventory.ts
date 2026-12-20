@@ -115,6 +115,8 @@ export type InventoryState = {
     kind:
       | 'opening'
       | 'openingCorrection'
+      | 'materialPurchase'
+      | 'manualConsumption'
       | 'count'
       | 'production'
       | 'dispatch'

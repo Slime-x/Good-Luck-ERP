@@ -128,6 +128,7 @@ pub(in crate::db) fn plan(
                 TimelineMovement::Produced(row) => row.effective.is_some(),
                 TimelineMovement::Dispatched(row) => row.effective,
                 TimelineMovement::Returned(row) => row.effective,
+                TimelineMovement::Material(row) => row.effective,
             };
             if effective {
                 return Err(Error::StockReconciliation(
