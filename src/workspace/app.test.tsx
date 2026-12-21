@@ -65,6 +65,14 @@ describe('M01 shell · AC05', () => {
         expect(
           screen.getByRole('heading', { name: 'Opening accounts' }),
         ).toBeVisible()
+      } else if (id === 'reports') {
+        expect(screen.getByRole('heading', { name: 'Reports' })).toBeVisible()
+        expect(screen.getByRole('combobox', { name: 'Report' })).toBeVisible()
+        expect(
+          within(screen.getByRole('tabpanel')).queryByRole('button', {
+            name: /^New|^Record/,
+          }),
+        ).toBeNull()
       } else if (id !== 'overview') {
         expect(
           screen.getByRole('heading', {

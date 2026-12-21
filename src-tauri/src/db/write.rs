@@ -237,7 +237,7 @@ impl Database {
     }
 }
 
-fn latest_policy(conn: &Connection) -> Result<(i64, u32, u32)> {
+pub(super) fn latest_policy(conn: &Connection) -> Result<(i64, u32, u32)> {
     Ok(conn.query_row(
         "SELECT version, start_month, start_day FROM fiscal_policies ORDER BY version DESC LIMIT 1",
         [],

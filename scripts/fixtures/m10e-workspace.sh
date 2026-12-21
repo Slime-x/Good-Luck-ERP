@@ -1,14 +1,14 @@
 check_m10e_workspace() {
   launch "$release" m10e-workspace
-  expect_window '^heading Suppliers and materials$'
+  expect_window '^heading Current balances$'
   "$xapp" activate
   "$xapp" resize 1360 860
-  expect_window 'description value NPR 5,002[.]76'
-  expect_window 'description value NPR 4,800[.]00'
-  expect_window 'description value NPR 1,800[.]00'
-  expect_window 'description value NPR 1,500[.]00'
-  expect_window 'table cell 75[.]000000 Review roll'
-  expect_window 'table cell Below minimum'
+  expect_window 'button Supplier outstanding NPR 5002[.]76'
+  expect_window 'button Estimated sales-based gross margin NPR 4800[.]00'
+  expect_window 'button Known realised gross margin estimate NPR 1800[.]00'
+  expect_window 'button Known realised estimate less packing NPR 1500[.]00'
+  expect_window 'button Review Tape.*75[.]000000 Review roll'
+  expect_window 'button Review Tape.*Below minimum'
 
   m04_open_module s u p p l i e r s
   click_named 'Review Components' button
@@ -31,7 +31,8 @@ check_m10e_workspace() {
 
   click_named Overview button
   selected Overview
-  click_named 'Review Tape' button
+  focus_review_control 'Review Tape.*Below minimum' 65
+  click_named 'Review Tape · Below minimum · 75.000000 Review roll' button
   selected 'Review Tape stock'
   expect_window 'description value 75[.]000000 Review roll'
   local before
@@ -66,15 +67,15 @@ check_m10e_workspace() {
   expect_window 'description value 77[.]125000 Review roll'
   expect_window '^table cell Physical count$'
   click_named Overview button
-  expect_window 'table cell 77[.]125000 Review roll'
-  expect_window 'table cell Below minimum'
-  expect_window 'description value NPR 1,800[.]00'
+  expect_window 'button Review Tape.*77[.]125000 Review roll'
+  expect_window 'button Review Tape.*Below minimum'
+  expect_window 'button Known realised gross margin estimate NPR 1800[.]00'
   "$xapp" close
   wait "$app_pid"
 
   launch "$release" m10e-restart
-  expect_window 'table cell 77[.]125000 Review roll'
-  expect_window 'description value NPR 5,002[.]76'
+  expect_window 'button Review Tape.*77[.]125000 Review roll'
+  expect_window 'button Supplier outstanding NPR 5002[.]76'
   expect_window 'page tab Review Tape stock'
   "$xapp" activate
   "$xapp" close

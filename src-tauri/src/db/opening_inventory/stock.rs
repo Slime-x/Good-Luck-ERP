@@ -7,9 +7,9 @@ use uuid::Uuid;
 use super::{Source, opening_revision, read_original, source, uuid_column};
 use crate::{
     Error, Result,
-    calendar::BusinessDate,
+    calendar::{BusinessDate, CalendarDates},
     db::master::Packing,
-    values::{MaterialQuantity, Money, Pairs},
+    values::{MaterialQuantity, MaterialQuantityTotal, Money, Pairs},
 };
 
 pub(in crate::db) mod dispatch;
@@ -89,7 +89,7 @@ pub enum StockItem {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum StockQuantity {
+pub enum StockQuantity<Q = MaterialQuantity> {
     Finished {
         packed_pairs: Pairs,
         unpacked_pairs: Pairs,
@@ -98,7 +98,7 @@ pub enum StockQuantity {
         shortage_pairs: Pairs,
     },
     Material {
-        quantity: MaterialQuantity,
+        quantity: Q,
     },
 }
 
@@ -117,6 +117,7 @@ pub struct InventoryState {
 #[serde(rename_all = "camelCase")]
 pub struct FinishedBalance {
     pub colour_id: Uuid,
+    pub packed_pairs: Pairs,
     pub packed_cartons: Pairs,
     pub unpacked_pairs: Pairs,
     pub sellable_pairs: Pairs,
@@ -129,7 +130,7 @@ fn zero_pairs(pairs: &Pairs) -> bool {
     pairs.pairs() == 0
 }
 
-pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<FinishedBalance> {
+pub(in crate::db) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<FinishedBalance> {
     let (StockItem::Finished { packing, .. }, _) =
         (InventoryTarget::Finished { colour_id }).resolve(db)?
     else {
@@ -138,6 +139,7 @@ pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<Finis
     let balance = balance_at(db, colour_id, i64::MAX, "9999-12-31")?;
     Ok(FinishedBalance {
         colour_id,
+        packed_pairs: Pairs::from_pairs(balance.packed),
         packed_cartons: Pairs::from_pairs(balance.packed / i64::from(packing.pairs_per_carton)),
         unpacked_pairs: Pairs::from_pairs(balance.unpacked),
         sellable_pairs: balance.sellable()?,
@@ -150,6 +152,7 @@ pub(super) fn finished_balance(db: &Connection, colour_id: Uuid) -> Result<Finis
 #[serde(rename_all = "camelCase")]
 pub struct InventoryMovement {
     pub kind: MovementKind,
+    pub dates: CalendarDates,
     pub counted: Option<StockQuantity>,
     pub posted_delta: StockQuantity,
     pub effective_delta: Option<StockQuantity>,
@@ -774,28 +777,52 @@ fn balance_at(db: &Connection, target: Uuid, as_of: i64, date: &str) -> Result<Q
 }
 
 pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState> {
-    let target = query.target;
-    let (item, _) = target.resolve(db)?;
-    let through_date = query
+    let through = query
         .through_date
         .as_deref()
         .map(str::parse::<BusinessDate>)
-        .transpose()?
-        .map(|date| date.to_string());
+        .transpose()?;
+    Ok(read_window(db, query.target, None, through)?.closing)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryWindow {
+    pub brought_forward: StockQuantity,
+    pub period_movement: StockQuantity<MaterialQuantityTotal>,
+    pub closing: InventoryState,
+}
+
+pub(in crate::db) fn read_window(
+    db: &Connection,
+    target: InventoryTarget,
+    from: Option<BusinessDate>,
+    through: Option<BusinessDate>,
+) -> Result<InventoryWindow> {
+    let (item, _) = target.resolve(db)?;
+    let from = from.map(|date| date.to_string());
+    let through = through.map(|date| date.to_string());
+    let mut brought_forward = Quantity::default();
     let mut projection = Projection::default();
     let mut history = Vec::new();
     for row in timeline(db, target.id(), i64::MAX)? {
-        if through_date
-            .as_ref()
-            .is_some_and(|date| row.order().0 > date.as_str())
-        {
+        let date = row.order().0;
+        if through.as_deref().is_some_and(|through| date > through) {
             break;
         }
-        let effective_delta = row
-            .apply(&mut projection)?
-            .map(|delta| delta.for_item(&item));
+        let before_period = from.as_deref().is_some_and(|from| date < from);
+        let dates = (!before_period)
+            .then(|| date.parse::<BusinessDate>().map(BusinessDate::calendars))
+            .transpose()?;
+        let effective_delta = row.apply(&mut projection)?;
+        let Some(dates) = dates else {
+            brought_forward = projection.quantity;
+            continue;
+        };
+        let effective_delta = effective_delta.map(|delta| delta.for_item(&item));
         history.push(match row {
             TimelineMovement::Observed(row) => InventoryMovement {
+                dates,
                 kind: row.kind,
                 counted: Some(row.counted.for_item(&item)),
                 posted_delta: row.counted.subtract(row.previous)?.for_item(&item),
@@ -805,6 +832,7 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 source: row.source,
             },
             TimelineMovement::Produced(row) => InventoryMovement {
+                dates,
                 kind: MovementKind::Production,
                 counted: None,
                 posted_delta: row.posted.for_item(&item),
@@ -814,6 +842,7 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 source: row.source,
             },
             TimelineMovement::Dispatched(row) => InventoryMovement {
+                dates,
                 kind: MovementKind::Dispatch,
                 counted: None,
                 posted_delta: row.delta.for_item(&item),
@@ -823,6 +852,7 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 source: row.source,
             },
             TimelineMovement::Material(row) => InventoryMovement {
+                dates,
                 kind: if row.delta.material > 0 {
                     MovementKind::MaterialPurchase
                 } else {
@@ -837,6 +867,7 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
                 source: row.source,
             },
             TimelineMovement::Returned(row) => InventoryMovement {
+                dates,
                 kind: MovementKind::Return,
                 counted: None,
                 posted_delta: row.delta.for_item(&item),
@@ -857,13 +888,31 @@ pub(super) fn read(db: &Connection, query: StockQuery) -> Result<InventoryState>
         ),
         StockItem::Material { .. } => (None, None),
     };
-    Ok(InventoryState {
-        quantity: quantity.for_item(&item),
-        item,
-        stock_revision: stock_revision(db, target.id())?.to_string(),
-        sellable_pairs,
-        packed_cartons,
-        history,
+    let period_movement = match item {
+        StockItem::Finished { .. } => StockQuantity::Finished {
+            packed_pairs: Pairs::from_pairs(quantity.packed - brought_forward.packed),
+            unpacked_pairs: Pairs::from_pairs(quantity.unpacked - brought_forward.unpacked),
+            damaged_pairs: Pairs::from_pairs(quantity.damaged - brought_forward.damaged),
+            shortage_pairs: Pairs::from_pairs(quantity.shortage - brought_forward.shortage),
+        },
+        StockItem::Material { .. } => StockQuantity::Material {
+            quantity: MaterialQuantityTotal::difference(
+                MaterialQuantity::from_millionths(quantity.material),
+                MaterialQuantity::from_millionths(brought_forward.material),
+            ),
+        },
+    };
+    Ok(InventoryWindow {
+        brought_forward: brought_forward.for_item(&item),
+        period_movement,
+        closing: InventoryState {
+            quantity: quantity.for_item(&item),
+            item,
+            stock_revision: stock_revision(db, target.id())?.to_string(),
+            sellable_pairs,
+            packed_cartons,
+            history,
+        },
     })
 }
 

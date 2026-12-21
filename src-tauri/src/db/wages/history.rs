@@ -140,12 +140,15 @@ pub struct ProductionWageRow {
     pub settlement: Option<SettlementSummary>,
 }
 
-const SETTLEMENT_COLUMNS: &str = "se.event_id, se.reference, sa.revision, sa.revision, sa.business_date, sw.posted_at_utc, sa.reason";
-const SETTLEMENT_JOINS: &str = "JOIN audit_log AS sa ON sa.revision = s.revision
+pub(in crate::db) const SETTLEMENT_COLUMNS: &str = "se.event_id, se.reference, sa.revision, sa.revision, sa.business_date, sw.posted_at_utc, sa.reason";
+pub(in crate::db) const SETTLEMENT_JOINS: &str = "JOIN audit_log AS sa ON sa.revision = s.revision
      JOIN posted_events AS se ON se.event_id = sa.event_id
      JOIN write_requests AS sw ON sw.revision = s.revision";
 
-fn settlement_summary(row: &Row<'_>, offset: usize) -> rusqlite::Result<SettlementSummary> {
+pub(in crate::db) fn settlement_summary(
+    row: &Row<'_>,
+    offset: usize,
+) -> rusqlite::Result<SettlementSummary> {
     let source = source(row, offset)?;
     let date: BusinessDate = source.business_date.parse().map_err(sql_invalid)?;
     Ok(SettlementSummary {
@@ -320,7 +323,7 @@ pub struct DepartmentCash {
 }
 
 impl DepartmentCash {
-    fn read(db: &Connection, period: &WagePeriod) -> Result<Self> {
+    pub(in crate::db) fn read(db: &Connection, period: &WagePeriod) -> Result<Self> {
         let (from, through) = period.bounds();
         let mut query = db.prepare(
             "SELECT department, amount_paisa FROM current_wage_payments
@@ -360,28 +363,8 @@ impl Database {
         &self,
         input: PaymentHistoryQuery,
     ) -> Result<Vec<PaymentHistoryRow>> {
-        input.period.validate()?;
-        let (from, through) = input.period.bounds();
         let db = self.connection()?;
-        let mut query = db.prepare(&format!(
-            "SELECT {PAYMENT_COLUMNS}, (
-                SELECT count(*) FROM wage_settlements AS s
-                JOIN audit_log AS linked ON linked.revision = s.payment_revision
-                WHERE linked.event_id = p.event_id
-             ) FROM current_wage_payments AS p
-             JOIN audit_log AS a USING (revision) JOIN posted_events AS e ON e.event_id = p.event_id
-             JOIN write_requests AS w USING (revision) JOIN audit_log AS latest ON latest.revision = p.revision
-             WHERE p.department = ?1 AND (?2 IS NULL OR a.business_date >= ?2)
-                 AND (?3 IS NULL OR a.business_date <= ?3)
-             ORDER BY a.business_date DESC, e.sequence DESC",
-        ))?;
-        let rows = query.query_map(params![input.department.name(), from, through], |row| {
-            Ok(PaymentHistoryRow {
-                version: payment_version(row)?,
-                settlement_count: row.get(14)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        payment_history(&db, input)
     }
 
     pub fn wage_payment_record(&self, id: Uuid) -> Result<PaymentRecord> {
@@ -416,19 +399,8 @@ impl Database {
         &self,
         input: WagePeriodQuery,
     ) -> Result<Vec<SettlementSummary>> {
-        input.period.validate()?;
-        let (from, through) = input.period.bounds();
         let db = self.connection()?;
-        let mut query = db.prepare(&format!(
-            "SELECT {SETTLEMENT_COLUMNS} FROM wage_settlements AS s {SETTLEMENT_JOINS}
-             WHERE s.department = ?1 AND (?2 IS NULL OR sa.business_date >= ?2)
-                 AND (?3 IS NULL OR sa.business_date <= ?3)
-             ORDER BY sa.business_date DESC, se.sequence DESC",
-        ))?;
-        let rows = query.query_map(params![input.department.name(), from, through], |row| {
-            settlement_summary(row, 0)
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        settlement_history(&db, input)
     }
 
     pub fn wage_settlement_record(&self, id: Uuid) -> Result<SettlementRecord> {
@@ -490,11 +462,33 @@ impl Database {
         input.period.validate()?;
         let db = self.connection()?;
         let current = revision(&db)?;
+        let cash = DepartmentCash::read(&db, &input.period)?;
+        DepartmentSummary::read(&db, input.department, &input.period, current, &cash)
+    }
+
+    pub fn wage_financial_summary(&self, period: WagePeriod) -> Result<FinancialSummary> {
+        period.validate()?;
+        let db = self.connection()?;
+        let payments = DepartmentCash::read(&db, &period)?;
+        let (from, through) = period.bounds();
+        let customer = accounting::financial_period(&db, from, through)?;
+        Ok(FinancialSummary::from_period(payments, &customer))
+    }
+}
+
+impl DepartmentSummary {
+    pub(in crate::db) fn read(
+        db: &Connection,
+        department: Department,
+        period: &WagePeriod,
+        current: i64,
+        cash: &DepartmentCash,
+    ) -> Result<Self> {
         let production = production_rows(
-            &db,
+            db,
             ProductionFilter {
-                department: input.department,
-                period: &input.period,
+                department,
+                period,
                 before_revision: current.checked_add(1).ok_or(Error::Overflow)?,
                 settlement_revision: None,
             },
@@ -509,39 +503,86 @@ impl Database {
                 unsettled_days += 1;
             }
         }
-        let cash = DepartmentCash::read(&db, &input.period)?;
         Ok(DepartmentSummary {
             data_revision: current.to_string(),
             total_pairs: settled.checked_add(unsettled)?,
             settled_pairs: settled,
             unsettled_pairs: unsettled,
             unsettled_days,
-            actual_payments: match input.department {
+            actual_payments: match department {
                 Department::Shoe => cash.shoe,
                 Department::Upper => cash.upper,
             },
             production,
         })
     }
+}
 
-    pub fn wage_financial_summary(&self, period: WagePeriod) -> Result<FinancialSummary> {
-        period.validate()?;
-        let db = self.connection()?;
-        let payments = DepartmentCash::read(&db, &period)?;
-        let (from, through) = period.bounds();
-        let (sales_based_estimated_gross_margin, realised, unknown_return_pairs) =
-            accounting::period_margins(&db, from, through)?;
+impl FinancialSummary {
+    pub(in crate::db) fn from_period(
+        payments: DepartmentCash,
+        customer: &accounting::PeriodTotals,
+    ) -> Self {
+        let realised = accounting::PeriodMargin {
+            known: customer.known_realised_margin,
+            unknown_cash: customer.unknown_cash,
+            unknown_waiver: customer.unknown_waiver,
+        };
         let adjusted = accounting::PeriodMargin {
             known: MoneyTotal::from_paisa(realised.known.paisa() - payments.packing.paisa()),
-            unknown_cash: realised.unknown_cash,
-            unknown_waiver: realised.unknown_waiver,
+            ..realised
         };
-        Ok(FinancialSummary {
+        Self {
             payments,
-            sales_based_estimated_gross_margin,
-            unknown_return_cost_pairs: unknown_return_pairs.to_string(),
+            sales_based_estimated_gross_margin: customer.estimated_gross_margin,
+            unknown_return_cost_pairs: customer.unknown_return_cost_pairs.clone(),
             realised_estimated_gross_margin: realised,
             realised_estimated_gross_margin_less_packing: adjusted,
-        })
+        }
     }
+}
+
+pub(in crate::db) fn payment_history(
+    db: &Connection,
+    input: PaymentHistoryQuery,
+) -> Result<Vec<PaymentHistoryRow>> {
+    input.period.validate()?;
+    let (from, through) = input.period.bounds();
+    let mut query = db.prepare(&format!(
+            "SELECT {PAYMENT_COLUMNS}, (
+                SELECT count(*) FROM wage_settlements AS s
+                JOIN audit_log AS linked ON linked.revision = s.payment_revision
+                WHERE linked.event_id = p.event_id
+             ) FROM current_wage_payments AS p
+             JOIN audit_log AS a USING (revision) JOIN posted_events AS e ON e.event_id = p.event_id
+             JOIN write_requests AS w USING (revision) JOIN audit_log AS latest ON latest.revision = p.revision
+             WHERE p.department = ?1 AND (?2 IS NULL OR a.business_date >= ?2)
+                 AND (?3 IS NULL OR a.business_date <= ?3)
+             ORDER BY a.business_date DESC, e.sequence DESC",
+        ))?;
+    let rows = query.query_map(params![input.department.name(), from, through], |row| {
+        Ok(PaymentHistoryRow {
+            version: payment_version(row)?,
+            settlement_count: row.get(14)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(in crate::db) fn settlement_history(
+    db: &Connection,
+    input: WagePeriodQuery,
+) -> Result<Vec<SettlementSummary>> {
+    input.period.validate()?;
+    let (from, through) = input.period.bounds();
+    let mut query = db.prepare(&format!(
+        "SELECT {SETTLEMENT_COLUMNS} FROM wage_settlements AS s {SETTLEMENT_JOINS}
+             WHERE s.department = ?1 AND (?2 IS NULL OR sa.business_date >= ?2)
+                 AND (?3 IS NULL OR sa.business_date <= ?3)
+             ORDER BY sa.business_date DESC, se.sequence DESC",
+    ))?;
+    let rows = query.query_map(params![input.department.name(), from, through], |row| {
+        settlement_summary(row, 0)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

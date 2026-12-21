@@ -35,6 +35,7 @@
             "allow-production",
             "allow-department-wages",
             "allow-supplier-materials",
+            "allow-reporting",
             "allow-dispatch",
             "allow-customer-accounting",
             "allow-return-corrections",

@@ -1367,6 +1367,30 @@ fn ac13_paid_return_cash_refund_and_excess_claim_reconcile() {
         .unwrap()
         .remove("allowBackdate");
     let refunded_revision = f.db.status().unwrap().data_revision;
+    let report = serde_json::to_value(
+        f.db.reporting_summary(decode(&json!({
+            "mode":"range","fromDate":THIRD,"throughDate":FOURTH
+        })))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["data"]["customerActivity"]["actualCash"], "0.00");
+    assert_eq!(
+        report["data"]["customerActivity"]["cashRefunds"],
+        "19000.00"
+    );
+    assert_eq!(
+        report["data"]["customerActivity"]["returnCredits"],
+        "19000.00"
+    );
+    assert_eq!(
+        report["data"]["customerActivity"]["returnedSellableEstimatedCost"],
+        "15000.00"
+    );
+    assert_eq!(
+        report["data"]["financial"]["realisedEstimatedGrossMargin"]["known"],
+        "-4000.00"
+    );
     for rejected in [
         f.db.preview_receipt_cash_correction(&decode(&receipt_edit))
             .map(|_| ()),
@@ -2058,4 +2082,133 @@ fn ac13_void_erroneous_cash_receipt_removes_effect_without_a_cash_refund() {
         7500
     );
     assert!(f.db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac17_reporting_uses_the_exact_latest_clearance_and_one_collection_region() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let east = create(
+        db,
+        json!({"kind":"location","name":"Collection East","region":"east"}),
+    );
+    let west = create(
+        db,
+        json!({"kind":"location","name":"Branch West","region":"west"}),
+    );
+    let customer = create(
+        db,
+        json!({"kind":"customer","name":"Synthetic retailer","pan":"000000002",
+        "collectionLocationId":east}),
+    );
+    let branch_east = create(
+        db,
+        json!({"kind":"branch","customerId":customer,"locationId":east,"name":"Shop A"}),
+    );
+    let branch_west = create(
+        db,
+        json!({"kind":"branch","customerId":customer,"locationId":west,"name":"Shop B"}),
+    );
+    opening(
+        db,
+        OPEN,
+        vec![
+            json!({"kind":"customer","customerId":customer,"amount":"50"}),
+            json!({"kind":"customer","customerId":f.buyer,"amount":"25","historicalCost":"0"}),
+        ],
+    );
+    let sale = |date, branch| {
+        let mut draft = f.sale(date, ("0", "1"), "100", "40");
+        draft["customerId"] = json!(customer);
+        draft["branchId"] = json!(branch);
+        f.dispatch(&draft)
+    };
+    let receive = |date, amount| {
+        f.receipt(&receipt_draft(
+            customer,
+            date,
+            amount,
+            json!({"mode":"fifo"}),
+        ))
+    };
+    receive(FIRST, "50"); // First clearance, for an opening with unknown cost.
+    sale(SECOND, branch_east);
+    let clearance = receive(SECOND, "130"); // Latest clearance, including an advance.
+    let later_sale = sale(SECOND, branch_west); // Same day, uses the advance without new cash.
+    let ledger = |customer, period| {
+        serde_json::to_value(
+            db.reporting_customer_ledger(decode(&json!({
+                "customerId":customer, "period":period
+            })))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+
+    let current = ledger(customer, json!({"mode":"toCurrent"}));
+    assert_eq!(current["period"]["fromDate"], SECOND);
+    assert_eq!(current["data"]["startEventId"], json!(clearance.event_id));
+    assert_eq!(
+        current["data"]["balances"]["broughtForward"],
+        json!({"outstanding":"100.00","advance":"0.00"})
+    );
+    assert_eq!(
+        current["data"]["balances"]["closing"],
+        json!({"outstanding":"70.00","advance":"0.00"})
+    );
+    let rows = current["data"]["ledger"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["eventId"], json!(clearance.event_id));
+    assert_eq!(rows[1]["eventId"], json!(later_sale.event_id));
+    assert_eq!(rows[1]["advanceApplied"], "30.00");
+    assert_eq!(current["data"]["ledger"]["period"]["actualCash"], "130.00");
+    assert_eq!(
+        current["data"]["ledger"]["period"]["knownRealisedMargin"],
+        "78.00"
+    );
+
+    let never_cleared = ledger(f.buyer, json!({"mode":"toCurrent"}));
+    assert!(never_cleared["data"]["startEventId"].is_null());
+    assert!(never_cleared["period"]["fromDate"].is_null());
+    assert_eq!(
+        never_cleared["data"]["ledger"]["lifetime"]["obligations"][0]["estimatedCost"],
+        "0.00"
+    );
+    assert_eq!(
+        never_cleared["data"]["balances"]["current"]["outstanding"],
+        "25.00"
+    );
+
+    let range = json!({"mode":"range","fromDate":FIRST,"throughDate":FIRST});
+    let dated = ledger(customer, range.clone());
+    assert_eq!(
+        dated["data"]["balances"]["broughtForward"]["outstanding"],
+        "50.00"
+    );
+    assert_eq!(
+        dated["data"]["balances"]["periodMovement"]["outstanding"],
+        "-50.00"
+    );
+    assert_eq!(dated["data"]["balances"]["closing"]["outstanding"], "0.00");
+    assert_eq!(dated["data"]["balances"]["current"]["outstanding"], "70.00");
+    assert_eq!(dated["data"]["ledger"]["period"]["unknownCash"], "50.00");
+    let summary = serde_json::to_value(db.reporting_summary(decode(&range)).unwrap()).unwrap();
+    assert_eq!(
+        summary["data"]["customerBalances"]["current"]["outstanding"],
+        "95.00"
+    );
+    assert_eq!(summary["data"]["customers"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        summary["data"]["regions"][0]["balances"]["current"]["outstanding"],
+        "70.00"
+    );
+    assert_eq!(
+        summary["data"]["regions"][1]["balances"]["current"]["outstanding"],
+        "0.00"
+    );
+    assert_eq!(summary["data"]["customerActivity"]["actualCash"], "50.00");
+    assert_eq!(
+        summary["data"]["financial"]["realisedEstimatedGrossMargin"]["unknownCash"],
+        "50.00"
+    );
 }

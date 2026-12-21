@@ -1,6 +1,8 @@
 mod activity;
 pub use activity::PeriodMargin;
-pub(super) use activity::period_margins;
+pub(super) use activity::{
+    PeriodSums, activity_rows, financial_period, read_report, report_period,
+};
 mod corrections;
 mod financial_corrections;
 mod history;
@@ -25,7 +27,10 @@ use crate::{
 };
 
 pub(in crate::db) use activity::dispatch_effects;
-pub use activity::{CustomerLedger, CustomerLedgerQuery, DispatchAccountEffects};
+pub use activity::{
+    ActivityKind, ActivityRow, Balance, CustomerLedger, CustomerLedgerQuery,
+    DispatchAccountEffects, PeriodTotals,
+};
 pub use corrections::{
     ReceiptMetadataCorrection, ReceiptMetadataDraft, ReceiptMetadataPreview, ReceiptMetadataWrite,
 };

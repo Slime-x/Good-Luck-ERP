@@ -1,0 +1,11 @@
+[[permission]]
+identifier = "allow-reporting"
+description = "Read revision-consistent ERP reports and save generated PDF and PNG files locally."
+commands.allow = [
+    "reporting_summary",
+    "reporting_global_ledger",
+    "save_report_files",
+    "reporting_customer_ledger",
+    "reporting_supplier_ledger",
+    "reporting_inventory_ledger",
+]

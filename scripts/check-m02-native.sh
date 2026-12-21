@@ -7,7 +7,7 @@ development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
 xvfb=${GLF_M02_XVFB:-Xvfb}
 registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
 executables=("$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon magick)
-if [[ ${1:-} != --m10a-ipc && ${1:-} != --m10e-seed ]]; then executables+=("$release"); fi
+if [[ ${1:-} != --m10a-ipc && ${1:-} != --m10e-seed && ${1:-} != --m11a-ipc && ${1:-} != --m11d-ipc ]]; then executables+=("$release"); fi
 for executable in "${executables[@]}"; do
   command -v "$executable" >/dev/null || { printf 'Missing %s\n' "$executable" >&2; exit 1; }
 done
@@ -56,7 +56,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review) IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review|M11 reporting|M11 document|M11 independent|M11 performance) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -259,6 +259,104 @@ if [[ ${1:-} == --m09b || ${1:-} == --m09c || ${1:-} == --m09d ]]; then
   exit
 fi
 
+if [[ ${1:-} == --m11d-ipc || ${1:-} == --m11-workspace || ${1:-} == --m11e || ${1:-} == --m11e-ipc || ${1:-} == --m11e-perf ]]; then
+  seed_native_ipc
+  fixture=m11d
+  heading='M11 document'
+  if [[ $1 == --m11e || $1 == --m11e-ipc ]]; then
+    fixture=m11e
+    heading='M11 independent'
+  fi
+  if [[ $1 == --m11e-perf ]]; then
+    fixture=m11e-perf
+    heading='M11 performance'
+    test -f "${GLF_M11E_PERF_PROFILE:?Set the synthetic performance profile path}/M11E-SYNTHETIC"
+  fi
+  profile "$fixture"
+  node --input-type=module - "$probe/www" "$fixture" <<'JS'
+import { resolve } from 'node:path'
+import { build } from 'vite'
+await build({
+  configFile: false,
+  build: {
+    outDir: process.argv[2],
+    emptyOutDir: false,
+    rollupOptions: { input: resolve('scripts/fixtures', process.argv[3] + '-ipc.html') },
+  },
+})
+JS
+  cp "$probe/www/scripts/fixtures/$fixture-ipc.html" "$probe/www/index.html"
+  if [[ $1 == --m11e-perf ]]; then
+    target="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
+    mkdir -p "$target"
+    source_db="$GLF_M11E_PERF_PROFILE/data/com.goodluckfootwear.erp/database/erp.sqlite3"
+    sqlite3 -readonly "$source_db" ".backup '$target/erp.sqlite3'"
+  fi
+  launch "$development" "$fixture-ipc"
+  expect_window "^heading $heading IPC checks passed$"
+  if [[ $1 == --m11e-perf ]]; then
+    read_app | rg 'Overview IPC|activity IPC|Format and sort|Full layout|PDF encoding|PNG encoding'
+    exit
+  fi
+  printf 'Generated PDF and PNG pages under %s.\n' "$XDG_DATA_HOME/com.goodluckfootwear.erp/reports"
+  if [[ $1 == --m11e ]]; then
+    kill "$app_pid"
+    wait "$app_pid" 2>/dev/null || true
+    launch "$release" m11e-workspace
+    source scripts/fixtures/m11e-workspace.sh
+    check_m11e_workspace
+  fi
+  if [[ $1 == --m11-workspace ]]; then
+    kill "$app_pid"
+    wait "$app_pid" 2>/dev/null || true
+    launch "$release" m11-workspace
+    expect_window '^heading Overview$'
+    "$xapp" activate
+    "$xapp" resize 1360 860
+    expect_window 'button Customer outstanding.*5204[.]48'
+    click_named 'Customer outstanding NPR 5204.48' button
+    selected Reports
+    expect_window 'table cell 5204[.]48'
+    click_named 'Synthetic Statement Customer' button
+    selected 'Synthetic Statement Customer'
+    "$xapp" key Alt_L Left
+    selected Reports
+    click_named 'Report' 'combo box'
+    type_keys Home Down Down Down Down Return
+    expect_window 'check box To current'
+    click_named 'Customer' 'combo box'
+    type_keys Home Down Return
+    if ! rg -q '^menu item \[selected\] Synthetic Statement Customer$' <<<"$(read_app)"; then
+      click_named 'Customer' 'combo box'
+      type_keys End Return
+    fi
+    expect_window '^menu item \[selected\] Synthetic Statement Customer$'
+    expect_window 'button Preview customer statement'
+    click_named 'Preview customer statement' button
+    expect_window 'dialog A4 report preview'
+    expect_window 'image Report preview page 1'
+    click_named 'Next preview page' button
+    expect_window 'image Report preview page 2'
+    "$xapp" key Escape
+    "$xapp" close
+    wait "$app_pid"
+    printf '%s\n' 'M11 dashboard, ledger link, keyboard history and customer preview passed on Linux.'
+  fi
+  exit
+fi
+
+if [[ ${1:-} == --m11a-ipc ]]; then
+  seed_native_ipc
+  profile m11a
+  cp scripts/fixtures/m11a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m11a-ipc.js/' -e 's/M02 IPC/M11 reporting IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  launch "$development" m11a-ipc
+  expect_window '^heading M11 reporting IPC checks passed$'
+  printf '%s\n' 'M11a reporting IPC passed in the native development WebView.'
+  exit
+fi
+
 if [[ ${1:-} == --m10e || ${1:-} == --m10e-seed ]]; then
   seed_native_ipc
   profile m10e-review
@@ -322,8 +420,8 @@ if [[ ${1:-} == --m10a || ${1:-} == --m10a-ipc || ${1:-} == --m10b || ${1:-} == 
     wait "$app_pid"
     if [[ $1 == --m10d ]]; then
       launch "$release" m10d-workspace-restart
-      expect_window '^heading Suppliers and materials$'
-      expect_window 'table cell 1[.]250000 Fixture custom unit'
+      expect_window '^heading Current balances$'
+      expect_window 'button Synthetic manual material.*1[.]250000 ?Fixture custom unit'
       "$xapp" activate
       "$xapp" resize 1040 740
       click_named 'Switch to light theme' button
@@ -612,16 +710,17 @@ selected 'Data & backups'
 selected Overview
 printf 'Ctrl+K picker, text search, Enter, Escape and Ctrl+W verified\n'
 
-# Focus scrolls the quick link below the Overview summaries into view.
-focus_review_control 'Inventory Finished stock and stock movements$'
-click_named 'Inventory Finished stock and stock movements'
+# Reach the Inventory action through keyboard focus before opening it.
+focus_review_control 'Open inventory$' 75
+click_named 'Open inventory' button
 selected Inventory
 click_named 'Production'
 selected Production
 expect_window '^heading Shoe production$'
 click_named 'Reports'
 selected Reports
-expect_window 'heading Available in a future milestone'
+expect_window '^heading Reports$'
+expect_window '^combo box Report$'
 "$xapp" resize 480 420
 test "$("$xapp" size)" = 480x420
 [[ $(read_app) != *"landmark Modules"* ]]

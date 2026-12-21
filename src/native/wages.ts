@@ -114,7 +114,7 @@ type DepartmentSummary = {
   production: ProductionWageRow[]
 }
 
-type FinancialSummary = {
+export type FinancialSummary = {
   payments: Record<WageDepartment, string>
   salesBasedEstimatedGrossMargin: string
   unknownReturnCostPairs: string

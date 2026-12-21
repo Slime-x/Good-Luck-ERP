@@ -172,19 +172,28 @@ pub struct DispatchHistoryRow {
     pub estimated_gross_margin: Money,
 }
 
-pub(super) fn list(
+fn effective_column(db: &Connection) -> Result<&'static str> {
+    Ok(if crate::db::migration::version(db)? < 10 {
+        "1"
+    } else {
+        "NOT EXISTS (SELECT 1 FROM dispatch_cancellations WHERE dispatch_revision = d.revision)"
+    })
+}
+
+pub(in crate::db) fn list(
     db: &Connection,
     range: DispatchRange,
     customer: Option<Uuid>,
 ) -> Result<Vec<DispatchHistoryRow>> {
     range.validate()?;
-    let mut query = db.prepare(
+    let effective = effective_column(db)?;
+    let mut query = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.business_date, d.customer_id, c.name, b.name,
             (SELECT sum(cartons) FROM dispatch_lines WHERE revision = d.revision),
             (SELECT sum(loose_pairs) FROM dispatch_lines WHERE revision = d.revision),
             d.total_pairs, d.revenue_paisa, d.estimated_cost_paisa,
             (SELECT group_concat(DISTINCT article.article_number) FROM dispatch_lines AS l
-             JOIN articles AS article ON article.id = l.article_id WHERE l.revision = d.revision), d.revision
+             JOIN articles AS article ON article.id = l.article_id WHERE l.revision = d.revision), {effective}
          FROM dispatches AS d JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          JOIN customers AS c ON c.id = d.customer_id
@@ -192,7 +201,7 @@ pub(super) fn list(
          WHERE a.business_date BETWEEN coalesce(?1, '0000-01-01') AND coalesce(?2, '9999-12-31')
            AND (?3 IS NULL OR d.customer_id = ?3)
          ORDER BY a.business_date DESC, e.sequence DESC",
-    )?;
+    ))?;
     let mut rows = query.query(params![
         range.from_date,
         range.through_date,
@@ -212,7 +221,7 @@ pub(super) fn list(
                 customer_name: row.get(4)?,
                 branch_name: row.get(5)?,
                 article_numbers: row.get(11)?,
-                effective: super::is_effective(db, row.get(12)?, i64::MAX)?,
+                effective: row.get(12)?,
                 cartons: Pairs::from_pairs(row.get(6)?),
                 loose_pairs: Pairs::from_pairs(row.get(7)?),
                 pairs: Pairs::from_pairs(row.get(8)?),
@@ -245,14 +254,15 @@ pub struct ArticleDispatchColour {
 }
 
 pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDispatch>> {
-    let mut query = db.prepare(
-        "SELECT e.event_id, e.reference, a.business_date, c.id, c.name, l.colour_id, sum(l.total_pairs), d.revision
+    let effective = effective_column(db)?;
+    let mut query = db.prepare(&format!(
+        "SELECT e.event_id, e.reference, a.business_date, c.id, c.name, l.colour_id, sum(l.total_pairs), {effective}
          FROM dispatch_lines AS l JOIN dispatches AS d USING (revision)
          JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN customers AS c ON c.id = d.customer_id
          WHERE l.article_id = ?1 GROUP BY l.revision, l.colour_id
          ORDER BY a.business_date DESC, e.sequence DESC, min(l.position)",
-    )?;
+    ))?;
     let mut rows = query.query([article_id.to_string()])?;
     let mut history = Vec::<ArticleDispatch>::new();
     while let Some(row) = rows.next()? {
@@ -269,7 +279,7 @@ pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDi
                 customer_id: uuid_column(row, 3)?,
                 customer_name: row.get(4)?,
                 colours: Vec::new(),
-                effective: super::is_effective(db, row.get(7)?, i64::MAX)?,
+                effective: row.get(7)?,
             });
         }
         history

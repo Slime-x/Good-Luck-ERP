@@ -12,7 +12,8 @@ use crate::{Error, Result, values::Money};
 
 pub use accounts::OpeningAccount;
 pub use stock::{
-    FinishedBalance, InventoryState, InventoryTarget, MaterialStockLevel, StockCount, StockQuery,
+    FinishedBalance, InventoryState, InventoryTarget, InventoryWindow, MaterialStockLevel,
+    StockCount, StockQuery,
 };
 
 const OPENING: &str = "OPEN";
@@ -76,7 +77,7 @@ pub struct OpeningInventoryWrite {
     pub change: Change,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Posting {
     pub event_id: Uuid,
@@ -84,7 +85,7 @@ pub struct Posting {
     pub revision: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub posting: Posting,

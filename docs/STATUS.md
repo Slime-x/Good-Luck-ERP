@@ -1,10 +1,92 @@
 # Persistent project status
 
-Last updated 20 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 is published. The owner approved the Linux-verified M10 development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+Last updated 21 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 and M10 are published. The owner approved M11 as a verified development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+
+## M11 development checkpoint approval
+
+The owner approved the verified M11a–M11e work and authorized `Complete M11 dashboard, reporting and document exports` on GitHub `main`. The publication review checked the approved R09 scope and AC17–AC18 against the Linux verification report, including the 15 synthetic scenarios, independent SQLite reconciliation, native desktop regressions, inspected PDF and PNG output, and performance evidence. The read-only SQLite and document checks passed again on the retained M11e profile at revision 94. SQLite schema remains 12. CAL-01 and CORR-01 remain open, personal end-to-end acceptance remains at M15, and M12 awaits separate authorization. [M11e verification report](M11E_VERIFICATION.md)
+
+## M11e · Independent verification
+
+**Verified on Linux.** The owner authorized R09, AC17 and AC18 verification from the uncommitted M11a–M11d checkpoint on `be168da`. The review covered the reporting milestone and the established M01–M11 desktop workflows.
+
+1. Review the report snapshots, date and cash semantics, search and sorting, customer-safe projection, layout, and export path. Use independently calculated fixtures in a fresh native profile. Reconcile report results with read-only SQLite queries before judging the dashboards or documents.
+2. Exercise date and fiscal boundaries, multi-branch collection, corrected and effective financial activity, stock alerts, and consistency across revisions. Compare representative screen and document output. Use temporary synthetic performance fixtures and measure read time, result size, and desktop responsiveness.
+3. Fix reproduced defects with focused regressions. Run the complete automated checks and Linux native regressions. Record exact commands, sample artifacts, limitations, and the working-tree handover in `docs/M11E_VERIFICATION.md`. Stop at M11e. CAL-01 and CORR-01 remain open.
+
+The independent review covered all 15 synthetic scenarios. SQLite replay at schema 12 and revision 94 matched NPR 360.00 customer due, NPR 1,660.00 in receipts, NPR 60.00 in refunds, and NPR 246.75 in the known realised estimate after packing. The native release saved both formats without changing that revision. The three-page customer statement and two-page internal sales ledger passed visual inspection, text extraction, confidentiality and pagination checks. The local evidence includes the dashboard in both themes and the stock alerts.
+
+The final automated runner exited 0 with 139 Rust tests, 64 frontend tests, formatting, lint, type checking, Clippy and the unbundled Linux release. The native modes passed across M01–M11. On 5,760 customer rows the worker encoded the 262-page PDF in 1,058 ms, with a maximum observed WebView timer gap of 70 ms after the earlier 391 ms gap. `src-tauri/target/m11e-verification/` holds the samples and logs. The verification report lists exact commands, fixes and changed paths. No new migration was needed. CAL-01 and CORR-01 remain open, and macOS, Windows, installer bundles and physical printers remain unverified. [Verification report](M11E_VERIFICATION.md)
+
+## M11b–M11d · Authorized sequence
+
+The owner approved M11a and authorized M11b, M11c and M11d in order. That checkpoint ended after M11d.
+
+1. M11b (AC17). Replace Overview's separate summaries with the reporting snapshot in `src/reporting/`. Add dated activity, current balances, stock alerts and existing posting actions. Verify and record the dashboard before changing Reports.
+2. M11c (AC17). Implement global ledgers and regional collections in the existing Reports workspace. Verify filters, stable pagination, reconciliation and workspace links before adding documents.
+3. M11d (AC18). Produce offline A4 reports from typed customer-safe and internal models. Inspect actual PDF and PNG outputs before stopping for the independent verification gate.
+
+### M11b · Overview
+
+Verified at the dashboard checkpoint with synthetic frontend tests and the reporting Rust tests. `src/reporting/dashboard.tsx` shows current balances and dated activity from one snapshot. It includes effective recent business activity, stock alerts, existing posting dialogs and verified local snapshot creation. Excel export is identified as scheduled for M12. Schema remains 12.
+
+- `npm run typecheck`, `npm run lint`, and `npm run build` exited 0. Vite reported the bundle size advisory.
+- `VITEST_MAX_WORKERS=2 npm test -- src/reporting/dashboard.test.tsx src/workspace/app.test.tsx src/production/period.test.tsx` passed 13 tests. It covered fiscal-period changes, current amounts, workspace links, focus, and the existing period controls.
+- `CARGO_BUILD_JOBS=1 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib reporting` passed both reporting tests. Native and release regression will be run on the integrated checkpoint.
+
+### M11c · Reports and regional collections
+
+Verified at the workspace checkpoint. The Reports tab uses the existing customer, supplier and item tabs for drill-through. It includes account balances and timelines, regional filters, exact due sorting, 100-row default pagination, dated transaction and wage ledgers, and article and material movement histories. Customer “To current” uses the M11a transition. Dashboard metrics now carry the selected date period and calendar to Reports. The global activity command runs its existing domain projections in a single reporting snapshot. Schema remains 12.
+
+- `npm run typecheck`, `npm run lint`, `VITEST_MAX_WORKERS=2 npm test -- src/reporting src/workspace/app.test.tsx`, and `npm run build` exited 0. The 13 frontend tests covered balance sorting beyond the JavaScript safe integer range, regional filtering, default pagination, report links and the read-only Reports workspace.
+- `CARGO_BUILD_JOBS=1 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib reporting` passed all three reporting tests, including global reads using the same resolved fiscal bounds and revision. The first workspace run expected Reports to remain a placeholder. The updated assertion checks the shipped report selector and the absence of posting actions.
+
+### M11d · Offline A4 reports
+
+**Verified on Linux.**
+
+The report preview and file output are implemented in `src/reporting/print/` and `src-tauri/src/report_files.rs`. From Reports, choose an account, collection list, article or another ledger, then preview its internal report. A selected customer ledger also offers a customer statement. It uses a dedicated allowlist model and prints the full selected period. Internal previews use all matching rows across pages. Reports save to an application-managed report folder, and the preview displays the folder path. Open a saved PDF with a local PDF viewer for physical printing. Schema remains 12 and the PDF dependency is pinned to jsPDF 4.2.1.
+
+```sh
+VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=1 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+export GLF_M02_WINDOW_ATTEMPTS=120 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+bash scripts/check-m02-native.sh --m11-workspace
+bash scripts/check-m02-native.sh --m10e
+python3 scripts/check-m11d-artifacts.py "$report_folder"
+```
+
+Use the isolated `reports` folder printed by the M11 workspace runner for `report_folder`. Omit `GLF_M02_XVFB` if system Xvfb is available. The final automated runner exited 0 and passed 138 Rust tests, 61 frontend tests, lint, formatting, type checking, Clippy and the unbundled Linux release build. Vite reported a 533.23 kB main-chunk advisory. The M11 native runner exited 0 after checking the dashboard-to-ledger link with the mouse, Alt+Left workspace history and page navigation in the customer preview. The M10e desktop regression exited 0 and reconciled supplier, inventory and margin figures against the live and managed snapshot at revision 28.
+
+The isolated WebKit fixture saved a three-page landscape customer PDF, a two-page portrait internal PDF and five separate PNG pages. All 52 dispatch references appeared exactly once in both PDFs. The statement's closing due was NPR 5,204.48. The checker found no other customer, production estimate or internal note sentinel in statement text or PDF metadata and no PNG text metadata. A visual review of both formats confirmed repeated headers, page numbers and readable rows without clipping. The first statement page has 20 rows. The fixture also verified that report generation preserved the SQLite data revision. Native outputs and inspection images are outside Git.
+
+The earlier native attempts selected a different account when the test assumed a fixed list order. The workspace runner now checks the selected customer before opening the preview. The M10e fixture also needed a longer keyboard focus pass to reach the new stock alerts. macOS, Windows, installer bundles and physical printers were outside this check. The separate M11e review is recorded above. CAL-01 and CORR-01 remain open.
+
+## M11a · Reporting engine and shared projections
+
+**Verified on Linux.** The owner authorized M11a only from published M10 (`be168da`). Verification covers the R09 reporting engine and the foundation of AC17. The dashboard and report workspace checks remain in M11b–M11c. AC18 remains scheduled for M11d–M11e.
+
+1. Adapt the existing customer activity, supplier account, wage and inventory reads to project inclusive AD business-date windows. Keep current balances independent of the selected window. Preserve effective corrections, payment dates, allocation dates, explicit coverage and cost certainty.
+2. Add `src-tauri/src/db/reporting/`, narrowly scoped read commands and `src/native/reporting.ts`. Resolve calendar and fiscal bounds and read all parts of each response in one SQLite snapshot. Use the designated collection location for regional attribution. Keep schema 12 and the existing screens.
+3. Exercise the contracts with real migrations and synthetic data, run repository regressions, document the revision and period semantics, then stop for the owner’s High reasoning and M11b gate.
+
+The working tree contains the Rust reporting module, shared calculation changes, scoped Tauri permissions, TypeScript bindings, synthetic fixtures and documentation. The active schema is 12 through `0012_supplier_materials.sql`. The accounting coverage includes an exact same-day “To current” transition, one region per customer with multiple branches, separate cash and advance events, and packing wages on their actual payment date. Fiscal filters read the saved policy and support an explicit end date within the fiscal year when CAL-01 limits the next boundary. [Reporting contract](DATABASE.md#m11a-report-contract-version-1) · [Acceptance cases](TEST_CASES.md#m11a-reporting-foundation-checks)
+
+```sh
+VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=1 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000
+GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb" GLF_M02_WINDOW_ATTEMPTS=120 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe bash scripts/check-m02-native.sh --m11a-ipc
+GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb" GLF_M02_WINDOW_ATTEMPTS=120 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe bash scripts/check-m02-native.sh --m10e
+```
+
+The final automated runner exited 0. It passed the calendar and palette checks, Prettier, ESLint, TypeScript, 56 frontend tests, Rust formatting, Clippy with warnings denied, 136 Rust tests, the frontend build and the unbundled Linux release build. Vite retained its existing 507.01 kB main chunk advisory. The Rust fixtures include a report reading the same revision during a concurrent committed write and a material period movement wider than the range of a single stock balance.
+
+The M11a native run invoked all four reporting commands in an isolated Linux WebKit profile. An independent `sqlite3 -readonly` query returned `ok` for integrity, no foreign-key errors, 2,001 paisa in opening customer due, 3,002 paisa in opening supplier due, 2,501 paisa in receipts and 2,001 paisa allocated. The report and source agreed at revision 5. The existing M10e native regression also exited 0, including keyboard and mouse workflows, restart and matching live and managed snapshot rows at revision 28. The first sandboxed native attempt could not bind X11 sockets. The isolated rerun with local socket access passed. With system Xvfb, omit `GLF_M02_XVFB` from the reproduction commands.
+
+macOS, Windows and installer bundles were outside this Linux check. CAL-01 and CORR-01 remain open. M11a stayed uncommitted through that review. The owner subsequently approved the checkpoint and authorized M11b–M11d.
 
 ## M10 development checkpoint approval
 
-The owner approved M10a–M10e and authorized `Complete M10 suppliers, materials and payable accounting` on GitHub `main`. The publication review checked the approved M10 scenarios against the M10e report and its completed Linux evidence. The checkpoint uses schema 12. The existing correction limits, CAL-01, CORR-01 and M15 acceptance still apply. M11 awaits separate authorization. [M10e verification report](M10E_VERIFICATION.md)
+The owner approved M10a–M10e and authorized `Complete M10 suppliers, materials and payable accounting` on GitHub `main`. The publication review checked the approved M10 scenarios against the M10e report and its completed Linux evidence. The checkpoint uses schema 12. The existing correction limits, CAL-01, CORR-01 and M15 acceptance still apply. The owner subsequently authorized M11a from that published checkpoint. [M10e verification report](M10E_VERIFICATION.md)
 
 ## M10e · Independent verification
 
@@ -895,7 +977,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M11 awaits separate owner authorization after the approved [M10 development checkpoint](#m10-development-checkpoint-approval). [CORR-01](CORR-01.md), [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness) and the M08 business deferrals remain open. Personal end-to-end acceptance remains at M15.
+M11 has owner approval as a verified development checkpoint. M12 awaits separate owner authorization. CAL-01 and CORR-01 remain mandatory production release requirements, and the M08 business deferrals remain open. Personal end-to-end acceptance remains at M15. [CORR-01](CORR-01.md) · [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness)
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

@@ -5,6 +5,7 @@ use rusqlite::params;
 use super::*;
 use crate::{
     db::{
+        accounting::Balance,
         opening_inventory::{MaterialStockLevel, Source, source, stock, uuid_column},
         revision,
     },
@@ -119,11 +120,129 @@ pub(super) fn load(
     before: Option<(BusinessDate, i64)>,
     excluded: Option<Uuid>,
 ) -> Result<Account> {
+    Ok(load_account(db, supplier, at, before, excluded, None)?.0)
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SupplierActivityKind {
+    Opening,
+    Purchase,
+    Payment,
+    AdvanceApplication,
+}
+
+struct EffectiveActivity {
+    revision: i64,
+    source: Source,
+    kind: SupplierActivityKind,
+    amount: Money,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupplierActivity {
+    pub source: Source,
+    pub dates: crate::calendar::CalendarDates,
+    pub kind: SupplierActivityKind,
+    pub amount: Money,
+    pub allocated: MoneyTotal,
+    pub balance: Balance,
+}
+
+pub(in crate::db) struct SupplierPeriod {
+    pub brought_forward: Balance,
+    pub closing: Balance,
+    pub current: Balance,
+    pub purchases: MoneyTotal,
+    pub actual_cash_paid: MoneyTotal,
+    pub allocated: MoneyTotal,
+    pub rows: Vec<SupplierActivity>,
+}
+
+pub(in crate::db) fn report_period(
+    db: &Connection,
+    supplier: Uuid,
+    at: i64,
+    from: Option<&str>,
+    through: Option<&str>,
+    include_rows: bool,
+) -> Result<SupplierPeriod> {
+    let mut activities = Vec::new();
+    let (account, mut allocations) =
+        load_account(db, supplier, at, None, None, Some(&mut activities))?;
+    let mut window = SupplierPeriod {
+        brought_forward: Balance::from_paisa(0, 0),
+        closing: Balance::from_paisa(0, 0),
+        current: Balance::from_paisa(0, 0),
+        purchases: MoneyTotal::from_paisa(0),
+        actual_cash_paid: MoneyTotal::from_paisa(0),
+        allocated: MoneyTotal::from_paisa(0),
+        rows: Vec::new(),
+    };
+    let (mut due, mut advance) = (0_i128, 0_i128);
+    let (mut purchases, mut cash, mut applied) = (0_i128, 0_i128, 0_i128);
+    for row in activities {
+        let date = row.source.business_date.as_str();
+        let allocated = allocations.remove(&row.revision).unwrap_or(0);
+        let amount = i128::from(row.amount.paisa());
+        let (obligation, payment) = match row.kind {
+            SupplierActivityKind::Opening | SupplierActivityKind::Purchase => (amount, 0),
+            SupplierActivityKind::Payment => (0, amount),
+            SupplierActivityKind::AdvanceApplication => (0, 0),
+        };
+        due += obligation - allocated;
+        advance += payment - allocated;
+        let balance = Balance::from_paisa(due, advance);
+        if through.is_some_and(|through| date > through) {
+            break;
+        }
+        window.closing = balance;
+        if from.is_some_and(|from| date < from) {
+            window.brought_forward = balance;
+            continue;
+        }
+        if matches!(row.kind, SupplierActivityKind::Purchase) {
+            purchases += obligation;
+        }
+        cash += payment;
+        applied += allocated;
+        if include_rows {
+            let dates = date.parse::<BusinessDate>()?.calendars();
+            window.rows.push(SupplierActivity {
+                source: row.source,
+                dates,
+                kind: row.kind,
+                amount: row.amount,
+                allocated: MoneyTotal::from_paisa(allocated),
+                balance,
+            });
+        }
+    }
+    let current = account.summary()?;
+    window.current = Balance {
+        outstanding: current.outstanding,
+        advance: current.advance,
+    };
+    window.purchases = MoneyTotal::from_paisa(purchases);
+    window.actual_cash_paid = MoneyTotal::from_paisa(cash);
+    window.allocated = MoneyTotal::from_paisa(applied);
+    Ok(window)
+}
+
+fn load_account(
+    db: &Connection,
+    supplier: Uuid,
+    at: i64,
+    before: Option<(BusinessDate, i64)>,
+    excluded: Option<Uuid>,
+    mut activities: Option<&mut Vec<EffectiveActivity>>,
+) -> Result<(Account, BTreeMap<i64, i128>)> {
     let date = before.map(|(date, _)| date.to_string());
     let sequence = before.map(|(_, sequence)| sequence);
     let supplier_key = supplier.to_string();
     let excluded = excluded.map(|id| id.to_string());
-    let mut query = db.prepare(
+    let mut query = db.prepare_cached(
         "WITH activity AS (
             SELECT revision, kind, amount_paisa FROM supplier_material_writes WHERE supplier_id = ?1
             UNION ALL
@@ -155,18 +274,33 @@ pub(super) fn load(
         let kind: String = row.get(7)?;
         let amount = Money::from_paisa(row.get(8)?);
         let revision = row.get(2)?;
-        match kind.as_str() {
-            "opening" | "purchase" => {
+        let kind = match kind.as_str() {
+            "opening" => SupplierActivityKind::Opening,
+            "purchase" => SupplierActivityKind::Purchase,
+            "payment" => SupplierActivityKind::Payment,
+            "advanceApplication" => SupplierActivityKind::AdvanceApplication,
+            _ => return Err(Error::InvalidSnapshot),
+        };
+        if let Some(activities) = activities.as_deref_mut() {
+            activities.push(EffectiveActivity {
+                revision,
+                source: source.clone(),
+                kind,
+                amount,
+            });
+        }
+        match kind {
+            SupplierActivityKind::Opening | SupplierActivityKind::Purchase => {
                 targets.insert(revision, account.obligations.len());
                 account.obligations.push(Obligation {
                     source,
-                    opening: kind == "opening",
+                    opening: matches!(kind, SupplierActivityKind::Opening),
                     amount,
                     outstanding: amount,
                     revision,
                 });
             }
-            "payment" => {
+            SupplierActivityKind::Payment => {
                 account.payments.insert(
                     revision,
                     Advance {
@@ -177,13 +311,12 @@ pub(super) fn load(
                     },
                 );
             }
-            "advanceApplication" => {}
-            _ => return Err(Error::InvalidSnapshot),
+            SupplierActivityKind::AdvanceApplication => {}
         }
     }
 
-    let mut query = db.prepare(
-        "SELECT x.payment_revision, coalesce(x.opening_revision, x.purchase_revision), x.amount_paisa
+    let mut query = db.prepare_cached(
+        "SELECT x.payment_revision, coalesce(x.opening_revision, x.purchase_revision), x.amount_paisa, x.revision
          FROM supplier_allocations AS x JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          WHERE x.supplier_id = ?1
@@ -192,6 +325,7 @@ pub(super) fn load(
          ORDER BY a.business_date, e.sequence, x.position",
     )?;
     let mut rows = query.query(params![supplier_key, at, date, sequence, excluded])?;
+    let mut allocated = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let payment = account
             .payments
@@ -204,8 +338,11 @@ pub(super) fn load(
         let amount = Money::from_paisa(row.get(2)?);
         payment.remaining = payment.remaining.checked_sub(amount)?.nonnegative()?;
         obligation.outstanding = obligation.outstanding.checked_sub(amount)?.nonnegative()?;
+        if activities.is_some() {
+            *allocated.entry(row.get(3)?).or_default() += i128::from(amount.paisa());
+        }
     }
-    Ok(account)
+    Ok((account, allocated))
 }
 
 impl Account {

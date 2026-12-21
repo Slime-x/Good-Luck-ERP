@@ -38,7 +38,7 @@ pub struct Balance {
 }
 
 impl Balance {
-    fn from_paisa(outstanding: i128, advance: i128) -> Self {
+    pub(in crate::db) fn from_paisa(outstanding: i128, advance: i128) -> Self {
         Self {
             outstanding: MoneyTotal::from_paisa(outstanding),
             advance: MoneyTotal::from_paisa(advance),
@@ -63,24 +63,30 @@ pub struct PeriodTotals {
     pub known_realised_margin: MoneyTotal,
     pub unknown_cash: MoneyTotal,
     pub unknown_waiver: MoneyTotal,
+    pub unknown_return_cost_pairs: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityRow {
     pub revision: String,
+    pub sequence: String,
     pub event_id: Uuid,
     pub reference: String,
     pub dates: CalendarDates,
     pub kind: ActivityKind,
     pub charged: MoneyTotal,
     pub cash_received: MoneyTotal,
+    pub allocated_cash: MoneyTotal,
     pub cash_refunded: MoneyTotal,
     pub return_credit: MoneyTotal,
     pub waived: MoneyTotal,
     pub advance_created: MoneyTotal,
     pub advance_applied: MoneyTotal,
     pub realised_margin_change: MoneyTotal,
+    pub unknown_cash: MoneyTotal,
+    pub unknown_waiver: MoneyTotal,
+    pub unknown_return_cost_pairs: String,
     pub original: Option<ActivitySource>,
     pub audit: Option<ActivityAudit>,
     pub balance: Balance,
@@ -126,8 +132,12 @@ struct Effects {
     unknown_waiver: i128,
 }
 
-fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Effects>> {
-    let mut query = db.prepare(
+fn allocation_effects(
+    db: &Connection,
+    customer: &str,
+    has_returns: bool,
+) -> Result<HashMap<i64, Effects>> {
+    let mut query = db.prepare_cached(
         "SELECT revision, cash_paisa, waiver_paisa, realised_margin_paisa
          FROM customer_allocations WHERE customer_id = ?1",
     )?;
@@ -146,8 +156,8 @@ fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Ef
             effect.unknown_waiver += waived;
         }
     }
-    if crate::db::migration::version(db)? >= 10 {
-        let mut query = db.prepare(
+    if has_returns {
+        let mut query = db.prepare_cached(
             "SELECT revision, cash_paisa, opening_revision IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM opening_accounts AS o WHERE o.revision = x.opening_revision
                     AND o.party_id = x.customer_id AND o.historical_cost_paisa IS NOT NULL
@@ -162,7 +172,7 @@ fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Ef
                 effect.unknown_cash += cash;
             }
         }
-        let mut query = db.prepare(
+        let mut query = db.prepare_cached(
             "SELECT revision, realised_margin_paisa FROM customer_return_obligation_effects
              WHERE customer_id = ?1 AND realised_margin_paisa IS NOT NULL",
         )?;
@@ -171,7 +181,7 @@ fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Ef
             effects.entry(row.get(0)?).or_default().known_margin +=
                 i128::from(row.get::<_, i64>(1)?);
         }
-        let mut query = db.prepare(
+        let mut query = db.prepare_cached(
             "SELECT event_revision, cash_paisa, waiver_paisa, realised_margin_paisa
              FROM customer_allocation_replay WHERE customer_id = ?1",
         )?;
@@ -195,37 +205,152 @@ fn allocation_effects(db: &Connection, customer: &str) -> Result<HashMap<i64, Ef
 
 pub(super) fn read(db: &Connection, input: CustomerLedgerQuery) -> Result<CustomerLedger> {
     super::history::validate_range(input.from_date.as_deref(), input.through_date.as_deref())?;
-    let lifetime = ledger::account(db, input.customer_id, None)?;
-    let activity = period_activity(db, input, true)?;
-    Ok(CustomerLedger {
-        lifetime,
-        brought_forward: activity.brought_forward,
-        closing_balance: activity.closing_balance,
-        period: activity.period,
-        rows: activity.rows,
-    })
+    Ok(read_report(db, input, false)?.0)
 }
 
-struct PeriodActivity {
-    brought_forward: Balance,
-    closing_balance: Balance,
-    period: PeriodTotals,
+pub(in crate::db) fn read_report(
+    db: &Connection,
+    input: CustomerLedgerQuery,
+    to_current: bool,
+) -> Result<(CustomerLedger, Option<Uuid>)> {
+    let lifetime = ledger::account(db, input.customer_id, None)?;
+    let activity = period_activity(
+        db,
+        input,
+        ActivityOptions {
+            include_rows: true,
+            to_current,
+            track_current: false,
+        },
+    )?;
+    Ok((
+        CustomerLedger {
+            lifetime,
+            brought_forward: activity.brought_forward,
+            closing_balance: activity.closing_balance,
+            period: activity.totals.into(),
+            rows: activity.rows,
+        },
+        activity.start_event_id,
+    ))
+}
+
+#[derive(Default)]
+struct ActivityOptions {
+    include_rows: bool,
+    to_current: bool,
+    track_current: bool,
+}
+
+pub(in crate::db) struct PeriodActivity {
+    pub brought_forward: Balance,
+    pub closing_balance: Balance,
+    pub current_balance: Balance,
+    pub totals: PeriodSums,
+    start_event_id: Option<Uuid>,
     rows: Vec<ActivityRow>,
+}
+
+#[derive(Default)]
+pub(in crate::db) struct PeriodSums {
+    opening: i128,
+    revenue: i128,
+    cost: i128,
+    cash: i128,
+    waived: i128,
+    known: i128,
+    unknown_cash: i128,
+    unknown_waiver: i128,
+    refunds: i128,
+    return_credits: i128,
+    recovered_cost: i128,
+    unknown_return_pairs: i128,
+}
+
+impl PeriodSums {
+    pub fn add(&mut self, other: Self) {
+        self.opening += other.opening;
+        self.revenue += other.revenue;
+        self.cost += other.cost;
+        self.cash += other.cash;
+        self.waived += other.waived;
+        self.known += other.known;
+        self.unknown_cash += other.unknown_cash;
+        self.unknown_waiver += other.unknown_waiver;
+        self.refunds += other.refunds;
+        self.return_credits += other.return_credits;
+        self.recovered_cost += other.recovered_cost;
+        self.unknown_return_pairs += other.unknown_return_pairs;
+    }
+}
+
+impl From<PeriodSums> for PeriodTotals {
+    fn from(p: PeriodSums) -> Self {
+        Self {
+            opening_due: MoneyTotal::from_paisa(p.opening),
+            dispatch_revenue: MoneyTotal::from_paisa(p.revenue),
+            actual_cash: MoneyTotal::from_paisa(p.cash),
+            cash_refunds: MoneyTotal::from_paisa(p.refunds),
+            net_actual_cash: MoneyTotal::from_paisa(p.cash - p.refunds),
+            return_credits: MoneyTotal::from_paisa(p.return_credits),
+            net_sales: MoneyTotal::from_paisa(p.revenue - p.return_credits),
+            waived: MoneyTotal::from_paisa(p.waived),
+            estimated_gross_margin: MoneyTotal::from_paisa(
+                p.revenue - p.return_credits - p.cost + p.recovered_cost,
+            ),
+            dispatch_estimated_gross_margin: MoneyTotal::from_paisa(p.revenue - p.cost),
+            returned_sellable_estimated_cost: MoneyTotal::from_paisa(p.recovered_cost),
+            known_realised_margin: MoneyTotal::from_paisa(p.known),
+            unknown_cash: MoneyTotal::from_paisa(p.unknown_cash),
+            unknown_waiver: MoneyTotal::from_paisa(p.unknown_waiver),
+            unknown_return_cost_pairs: p.unknown_return_pairs.to_string(),
+        }
+    }
+}
+
+pub(in crate::db) fn report_period(
+    db: &Connection,
+    input: CustomerLedgerQuery,
+) -> Result<PeriodActivity> {
+    period_activity(
+        db,
+        input,
+        ActivityOptions {
+            track_current: true,
+            ..ActivityOptions::default()
+        },
+    )
+}
+
+pub(in crate::db) fn activity_rows(
+    db: &Connection,
+    input: CustomerLedgerQuery,
+) -> Result<Vec<ActivityRow>> {
+    Ok(period_activity(
+        db,
+        input,
+        ActivityOptions {
+            include_rows: true,
+            ..ActivityOptions::default()
+        },
+    )?
+    .rows)
 }
 
 fn period_activity(
     db: &Connection,
     input: CustomerLedgerQuery,
-    include_rows: bool,
+    options: ActivityOptions,
 ) -> Result<PeriodActivity> {
     let customer = input.customer_id.to_string();
-    let mut effects = allocation_effects(db, &customer)?;
-    let effective_dispatch = if crate::db::migration::version(db)? >= 10 {
+    let has_returns = crate::db::migration::version(db)? >= 10;
+    let mut effects = allocation_effects(db, &customer, has_returns)?;
+    let effective_dispatch = if has_returns {
         "AND NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c WHERE c.dispatch_revision = d.revision)"
     } else {
         ""
     };
-    let (effective_cash, receipt_filter) = if crate::db::migration::version(db)? >= 10 {
+    let (effective_cash, receipt_filter) = if has_returns {
         (
             "coalesce((SELECT cash_paisa FROM customer_receipt_financial_corrections
              WHERE receipt_revision = r.revision ORDER BY revision DESC LIMIT 1), r.cash_paisa)",
@@ -235,69 +360,71 @@ fn period_activity(
     } else {
         ("r.cash_paisa", "")
     };
-    let adjustments = if crate::db::migration::version(db)? >= 10 {
+    let adjustments = if has_returns {
         "UNION ALL
          SELECT r.revision, 'return', -sum(l.credit_paisa),
             sum(coalesce(l.cost_per_pair_paisa, 0) * (l.packed_pairs + l.unpacked_pairs)), 0,
-            r.dispatch_revision, 'dispatch', NULL, NULL, NULL
+            r.dispatch_revision, 'dispatch', NULL, NULL, NULL,
+            sum(CASE WHEN l.cost_per_pair_paisa IS NULL
+                THEN l.packed_pairs + l.unpacked_pairs + l.damaged_pairs ELSE 0 END)
          FROM customer_returns AS r JOIN customer_return_lines AS l USING (revision)
          WHERE r.customer_id = ?1 AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = r.revision)
          GROUP BY r.revision
-         UNION ALL SELECT f.revision, 'refund', 0, 0, -f.cash_paisa, r.revision, 'return', NULL, NULL, NULL
+         UNION ALL SELECT f.revision, 'refund', 0, 0, -f.cash_paisa, r.revision, 'return', NULL, NULL, NULL, 0
          FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
          WHERE r.customer_id = ?1
-         UNION ALL SELECT v.revision, 'returnVoid', 0, 0, 0, r.revision, 'return', NULL, NULL, NULL
+         UNION ALL SELECT v.revision, 'returnVoid', 0, 0, 0, r.revision, 'return', NULL, NULL, NULL, 0
          FROM customer_return_voids AS v JOIN customer_returns AS r ON r.revision = v.return_revision
          WHERE r.customer_id = ?1
-         UNION ALL SELECT c.revision, 'dispatchCorrection', 0, 0, 0, d.revision, 'dispatch', NULL, NULL, NULL
+         UNION ALL SELECT c.revision, 'dispatchCorrection', 0, 0, 0, d.revision, 'dispatch', NULL, NULL, NULL, 0
          FROM dispatch_cancellations AS c JOIN dispatches AS d ON d.revision = c.dispatch_revision
          WHERE d.customer_id = ?1
          UNION ALL SELECT c.revision, 'receiptCorrection', 0, 0, 0, r.revision, 'payment',
-            CASE WHEN c.is_void THEN 'void' ELSE 'edit' END, json_extract(c.request, '$.draft.reason'), c.cash_paisa
+            CASE WHEN c.is_void THEN 'void' ELSE 'edit' END, json_extract(c.request, '$.draft.reason'), c.cash_paisa, 0
          FROM customer_receipt_financial_corrections AS c
          JOIN customer_receipts AS r ON r.revision = c.receipt_revision
          WHERE r.customer_id = ?1
-         UNION ALL SELECT c.revision, 'receiptCorrection', 0, 0, 0, r.revision, 'payment', NULL, NULL, NULL
+         UNION ALL SELECT c.revision, 'receiptCorrection', 0, 0, 0, r.revision, 'payment', NULL, NULL, NULL, 0
          FROM customer_receipt_metadata_corrections AS c
          JOIN customer_receipts AS r ON r.revision = c.receipt_revision
          WHERE r.customer_id = ?1"
     } else {
         ""
     };
-    let mut query = db.prepare(&format!(
+    let mut query = db.prepare_cached(&format!(
         "WITH events AS (
             SELECT revision, 'opening' AS kind, amount_paisa AS charge, 0 AS cost, 0 AS cash,
                 NULL AS original_revision, NULL AS original_kind,
-                NULL AS audit_action, NULL AS audit_reason, NULL AS effective_cash
+                NULL AS audit_action, NULL AS audit_reason, NULL AS effective_cash,
+                0 AS unknown_return_pairs
             FROM opening_accounts
             WHERE party_id = ?1 AND party_kind = 'customer' AND balance_kind = 'due'
                 AND revision = (SELECT max(revision) FROM opening_accounts WHERE party_id = ?1)
             UNION ALL
-            SELECT revision, 'dispatch', revenue_paisa, estimated_cost_paisa, 0, NULL, NULL, NULL, NULL, NULL
+            SELECT revision, 'dispatch', revenue_paisa, estimated_cost_paisa, 0, NULL, NULL, NULL, NULL, NULL, 0
             FROM dispatches AS d WHERE customer_id = ?1 {effective_dispatch}
             UNION ALL
             SELECT revision, CASE mode WHEN 'settlement' THEN 'settlement' ELSE 'payment' END,
-                0, 0, {effective_cash}, NULL, NULL, NULL, NULL, NULL
+                0, 0, {effective_cash}, NULL, NULL, NULL, NULL, NULL, 0
             FROM customer_receipts AS r WHERE customer_id = ?1 {receipt_filter}
             {adjustments}
          )
          SELECT v.revision, v.kind, v.charge, v.cost, v.cash, a.business_date, e.event_id, e.reference,
              original.event_id, original.reference, v.original_kind,
-             coalesce(v.audit_action, a.action), coalesce(v.audit_reason, a.reason), w.posted_at_utc, v.effective_cash
+             coalesce(v.audit_action, a.action), coalesce(v.audit_reason, a.reason), w.posted_at_utc, v.effective_cash, v.unknown_return_pairs, e.sequence
          FROM events AS v JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN write_requests AS w USING (revision)
          LEFT JOIN posted_events AS original ON original.created_revision = v.original_revision
-         WHERE ?2 IS NULL OR a.business_date <= ?2
+         WHERE ?3 OR ?2 IS NULL OR a.business_date <= ?2
          ORDER BY a.business_date, e.sequence, v.revision",
     ))?;
-    let mut rows = query.query(params![customer, input.through_date])?;
+    let mut rows = query.query(params![customer, input.through_date, options.track_current])?;
     let mut visible = Vec::new();
     let (mut outstanding, mut advance) = (0_i128, 0_i128);
     let mut brought_forward = Balance::from_paisa(0, 0);
-    let (mut opening, mut revenue, mut cost, mut cash, mut waived) =
-        (0_i128, 0_i128, 0_i128, 0_i128, 0_i128);
-    let (mut known, mut unknown_cash, mut unknown_waiver) = (0_i128, 0_i128, 0_i128);
-    let (mut refunds, mut return_credits, mut recovered_cost) = (0_i128, 0_i128, 0_i128);
+    let mut closing_balance = brought_forward;
+    let mut totals = PeriodSums::default();
+    let mut start_event_id = None;
 
     while let Some(row) = rows.next()? {
         let kind = match row.get::<_, String>(1)?.as_str() {
@@ -325,9 +452,18 @@ fn period_activity(
         let business_date: String = row.get(5)?;
         let revision: i64 = row.get(0)?;
         let effect = effects.remove(&revision).unwrap_or_default();
+        let previous_balance = Balance::from_paisa(outstanding, advance);
         outstanding += charged - effect.allocated - effect.waived;
         advance += cash_change - effect.allocated;
         let balance = Balance::from_paisa(outstanding, advance);
+        if input
+            .through_date
+            .as_ref()
+            .is_some_and(|through| &business_date > through)
+        {
+            continue;
+        }
+        closing_balance = balance;
         if input
             .from_date
             .as_ref()
@@ -337,36 +473,46 @@ fn period_activity(
             continue;
         }
 
+        if options.to_current && previous_balance.outstanding.paisa() > 0 && outstanding == 0 {
+            brought_forward = previous_balance;
+            start_event_id = Some(uuid_column(row, 6)?);
+            totals = PeriodSums::default();
+            visible.clear();
+        }
         let is_dispatch = kind == ActivityKind::Dispatch;
         if kind == ActivityKind::Opening {
-            opening += charged;
+            totals.opening += charged;
         } else if is_dispatch {
-            revenue += charged;
-            cost += dispatch_cost;
+            totals.revenue += charged;
+            totals.cost += dispatch_cost;
             if charged == 0 {
-                known -= dispatch_cost;
+                totals.known -= dispatch_cost;
             }
         } else if kind == ActivityKind::Return {
-            return_credits += return_credit;
-            recovered_cost += dispatch_cost;
+            totals.return_credits += return_credit;
+            totals.recovered_cost += dispatch_cost;
         }
-        cash += cash_received;
-        refunds += cash_refunded;
-        waived += effect.waived;
-        known += effect.known_margin;
-        unknown_cash += effect.unknown_cash;
-        unknown_waiver += effect.unknown_waiver;
-        if !include_rows {
+        let unknown_return_pairs = row.get::<_, i64>(15)?;
+        totals.cash += cash_received;
+        totals.refunds += cash_refunded;
+        totals.waived += effect.waived;
+        totals.known += effect.known_margin;
+        totals.unknown_cash += effect.unknown_cash;
+        totals.unknown_waiver += effect.unknown_waiver;
+        totals.unknown_return_pairs += i128::from(unknown_return_pairs);
+        if !options.include_rows {
             continue;
         }
         visible.push(ActivityRow {
             revision: revision.to_string(),
+            sequence: row.get::<_, i64>(16)?.to_string(),
             event_id: uuid_column(row, 6)?,
             reference: row.get(7)?,
             dates: business_date.parse::<BusinessDate>()?.calendars(),
             kind,
             charged: MoneyTotal::from_paisa(charged.max(0)),
             cash_received: MoneyTotal::from_paisa(cash_received),
+            allocated_cash: MoneyTotal::from_paisa(effect.allocated),
             cash_refunded: MoneyTotal::from_paisa(cash_refunded),
             return_credit: MoneyTotal::from_paisa(return_credit),
             waived: MoneyTotal::from_paisa(effect.waived),
@@ -389,6 +535,9 @@ fn period_activity(
                         0
                     },
             ),
+            unknown_cash: MoneyTotal::from_paisa(effect.unknown_cash),
+            unknown_waiver: MoneyTotal::from_paisa(effect.unknown_waiver),
+            unknown_return_cost_pairs: unknown_return_pairs.to_string(),
             original: if row.get::<_, Option<String>>(8)?.is_some() {
                 Some(ActivitySource {
                     event_id: uuid_column(row, 8)?,
@@ -418,25 +567,10 @@ fn period_activity(
     }
     Ok(PeriodActivity {
         brought_forward,
-        closing_balance: Balance::from_paisa(outstanding, advance),
-        period: PeriodTotals {
-            opening_due: MoneyTotal::from_paisa(opening),
-            dispatch_revenue: MoneyTotal::from_paisa(revenue),
-            actual_cash: MoneyTotal::from_paisa(cash),
-            cash_refunds: MoneyTotal::from_paisa(refunds),
-            net_actual_cash: MoneyTotal::from_paisa(cash - refunds),
-            return_credits: MoneyTotal::from_paisa(return_credits),
-            net_sales: MoneyTotal::from_paisa(revenue - return_credits),
-            waived: MoneyTotal::from_paisa(waived),
-            estimated_gross_margin: MoneyTotal::from_paisa(
-                revenue - return_credits - cost + recovered_cost,
-            ),
-            dispatch_estimated_gross_margin: MoneyTotal::from_paisa(revenue - cost),
-            returned_sellable_estimated_cost: MoneyTotal::from_paisa(recovered_cost),
-            known_realised_margin: MoneyTotal::from_paisa(known),
-            unknown_cash: MoneyTotal::from_paisa(unknown_cash),
-            unknown_waiver: MoneyTotal::from_paisa(unknown_waiver),
-        },
+        closing_balance,
+        current_balance: Balance::from_paisa(outstanding, advance),
+        totals,
+        start_event_id,
         rows: visible,
     })
 }
@@ -449,57 +583,33 @@ pub struct PeriodMargin {
     pub unknown_waiver: MoneyTotal,
 }
 
-pub(in crate::db) fn period_margins(
+pub(in crate::db) fn financial_period(
     db: &Connection,
     from_date: Option<String>,
     through_date: Option<String>,
-) -> Result<(MoneyTotal, PeriodMargin, i128)> {
+) -> Result<PeriodTotals> {
     let mut customers = db.prepare(
         "SELECT customer_id FROM dispatches
          UNION SELECT customer_id FROM customer_receipts
          UNION SELECT customer_id FROM customer_returns",
     )?;
     let mut rows = customers.query([])?;
-    let (mut sales, mut realised, mut unknown_cash, mut unknown_waiver) =
-        (0_i128, 0_i128, 0_i128, 0_i128);
+    let mut totals = PeriodSums::default();
     while let Some(row) = rows.next()? {
-        let period = period_activity(
-            db,
-            CustomerLedgerQuery {
-                customer_id: uuid_column(row, 0)?,
-                from_date: from_date.clone(),
-                through_date: through_date.clone(),
-            },
-            false,
-        )?
-        .period;
-        sales += period.estimated_gross_margin.paisa();
-        realised += period.known_realised_margin.paisa();
-        unknown_cash += period.unknown_cash.paisa();
-        unknown_waiver += period.unknown_waiver.paisa();
+        totals.add(
+            period_activity(
+                db,
+                CustomerLedgerQuery {
+                    customer_id: uuid_column(row, 0)?,
+                    from_date: from_date.clone(),
+                    through_date: through_date.clone(),
+                },
+                ActivityOptions::default(),
+            )?
+            .totals,
+        );
     }
-    let mut returns = db.prepare(
-        "SELECT l.packed_pairs + l.unpacked_pairs + l.damaged_pairs
-         FROM customer_return_lines AS l JOIN audit_log AS a USING (revision)
-         WHERE l.cost_per_pair_paisa IS NULL
-           AND (?1 IS NULL OR a.business_date >= ?1)
-           AND (?2 IS NULL OR a.business_date <= ?2)
-           AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = l.revision)",
-    )?;
-    let unknown_return_pairs = returns
-        .query_map(params![from_date, through_date], |row| row.get::<_, i64>(0))?
-        .try_fold(0_i128, |total, pairs| {
-            Ok::<_, rusqlite::Error>(total + i128::from(pairs?))
-        })?;
-    Ok((
-        MoneyTotal::from_paisa(sales),
-        PeriodMargin {
-            known: MoneyTotal::from_paisa(realised),
-            unknown_cash: MoneyTotal::from_paisa(unknown_cash),
-            unknown_waiver: MoneyTotal::from_paisa(unknown_waiver),
-        },
-        unknown_return_pairs,
-    ))
+    Ok(totals.into())
 }
 
 #[derive(Debug, Serialize)]

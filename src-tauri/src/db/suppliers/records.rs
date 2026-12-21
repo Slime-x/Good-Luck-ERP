@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use chrono::DateTime;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Row, params};
 
 use super::*;
 use crate::db::{
@@ -73,34 +75,8 @@ impl Database {
         &self,
         query: TransactionQuery,
     ) -> Result<Vec<SupplierMaterialRecord>> {
-        if matches!((query.from_date, query.through_date), (Some(from), Some(through)) if from > through)
-        {
-            return Err(Error::InvalidInput("Enter a valid date range."));
-        }
         let db = self.connection()?;
-        let mut statement = db.prepare(
-            "SELECT w.revision FROM supplier_material_writes AS w JOIN audit_log AS a USING (revision)
-             JOIN posted_events AS e USING (event_id)
-             WHERE (?1 IS NULL OR e.event_id = ?1) AND (?2 IS NULL OR w.supplier_id = ?2)
-               AND (?3 IS NULL OR w.kind = ?3) AND (?4 IS NULL OR a.business_date >= ?4)
-               AND (?5 IS NULL OR a.business_date <= ?5)
-               AND (?6 OR a.revision = (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id))
-             ORDER BY a.business_date DESC, e.sequence DESC, a.revision DESC",
-        )?;
-        statement
-            .query_map(
-                params![
-                    query.event_id.map(|id| id.to_string()),
-                    query.supplier_id.map(|id| id.to_string()),
-                    query.kind.map(Kind::name),
-                    query.from_date.map(|date| date.to_string()),
-                    query.through_date.map(|date| date.to_string()),
-                    query.include_history,
-                ],
-                |row| row.get(0),
-            )?
-            .map(|revision| at_revision(&db, revision?))
-            .collect()
+        transaction_history(&db, query)
     }
 }
 
@@ -154,100 +130,91 @@ pub(super) fn current(db: &Connection, id: Uuid, at: i64) -> Result<SupplierMate
     at_revision(db, revision)
 }
 
-pub(super) fn at_revision(db: &Connection, revision: i64) -> Result<SupplierMaterialRecord> {
-    let (
-        source,
-        name,
-        action,
-        supplier_id,
-        amount,
-        pricing,
-        method,
-        notes,
-        allocation_mode,
-        shortage_confirmed,
-    ) = db.query_row(
-        "SELECT e.event_id, e.reference, a.revision,
-                (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id),
-                a.business_date, r.posted_at_utc, a.reason, w.kind, a.action, w.supplier_id,
-                w.amount_paisa, w.pricing, w.method, w.notes,
-                json_extract(w.request, '$.draft.change.transaction.allocation.mode'),
-                json_type(w.request, '$.confirmShortage') IS 'true'
-         FROM supplier_material_writes AS w JOIN audit_log AS a USING (revision)
-         JOIN posted_events AS e USING (event_id) JOIN write_requests AS r USING (revision)
-         WHERE w.revision = ?1",
-        [revision],
-        |row| {
-            Ok((
-                source(row, 0)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, String>(8)?,
-                optional_uuid_column(row, 9)?,
-                row.get::<_, Option<i64>>(10)?.map(Money::from_paisa),
-                row.get(11)?,
-                row.get(12)?,
-                row.get(13)?,
-                row.get(14)?,
-                row.get(15)?,
-            ))
-        },
-    )?;
+const RECORD_COLUMNS: &str = "e.event_id, e.reference, a.revision,
+     (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id),
+     a.business_date, r.posted_at_utc, a.reason, w.kind, a.action, w.supplier_id,
+     w.amount_paisa, w.pricing, w.method, w.notes,
+     json_extract(w.request, '$.draft.change.transaction.allocation.mode'),
+     json_type(w.request, '$.confirmShortage') IS 'true'";
+
+const RECORD_SOURCE: &str = "supplier_material_writes AS w JOIN audit_log AS a USING (revision)
+     JOIN posted_events AS e USING (event_id) JOIN write_requests AS r USING (revision)";
+
+const LINE_COLUMNS: &str =
+    "l.material_id, l.unit_id, l.quantity_millionths, l.unit_price_paisa, l.line_amount_paisa";
+
+const ALLOCATION_COLUMNS: &str = "payment.event_id, x.payment_revision, target.event_id,
+     target.revision, x.opening_revision IS NOT NULL, x.amount_paisa";
+
+const ALLOCATION_SOURCE: &str =
+    "supplier_allocations AS x JOIN audit_log AS payment ON payment.revision = x.payment_revision
+     JOIN audit_log AS target ON target.revision = coalesce(x.opening_revision, x.purchase_revision)";
+
+fn record(row: &Row<'_>) -> Result<SupplierMaterialRecord> {
+    let source = source(row, 0)?;
+    let action: String = row.get(8)?;
     Ok(SupplierMaterialRecord {
         dates: source.business_date.parse::<BusinessDate>()?.calendars(),
         effective: action != "void" && source.event_revision == source.posting.revision,
         source,
-        kind: Kind::from_name(&name)?,
+        kind: Kind::from_name(&row.get::<_, String>(7)?)?,
         action,
-        supplier_id,
-        amount,
-        pricing,
-        method,
-        notes,
-        allocation_mode,
-        shortage_confirmed,
-        lines: lines(db, revision)?,
-        allocations: allocations(db, revision)?,
+        supplier_id: optional_uuid_column(row, 9)?,
+        amount: row.get::<_, Option<i64>>(10)?.map(Money::from_paisa),
+        pricing: row.get(11)?,
+        method: row.get(12)?,
+        notes: row.get(13)?,
+        allocation_mode: row.get(14)?,
+        shortage_confirmed: row.get(15)?,
+        lines: Vec::new(),
+        allocations: Vec::new(),
     })
 }
 
-fn lines(db: &Connection, revision: i64) -> Result<Vec<MaterialLine>> {
-    let mut query = db.prepare(
-        "SELECT material_id, unit_id, quantity_millionths, unit_price_paisa, line_amount_paisa
-         FROM material_transaction_lines WHERE revision = ?1 ORDER BY position",
-    )?;
-    Ok(query
-        .query_map([revision], |row| {
-            Ok(MaterialLine {
-                material_id: uuid_column(row, 0)?,
-                unit_id: uuid_column(row, 1)?,
-                quantity: MaterialQuantity::from_millionths(row.get(2)?),
-                unit_price: row.get::<_, Option<i64>>(3)?.map(Money::from_paisa),
-                line_amount: row.get::<_, Option<i64>>(4)?.map(Money::from_paisa),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+fn line(row: &Row<'_>, offset: usize) -> rusqlite::Result<MaterialLine> {
+    Ok(MaterialLine {
+        material_id: uuid_column(row, offset)?,
+        unit_id: uuid_column(row, offset + 1)?,
+        quantity: MaterialQuantity::from_millionths(row.get(offset + 2)?),
+        unit_price: row
+            .get::<_, Option<i64>>(offset + 3)?
+            .map(Money::from_paisa),
+        line_amount: row
+            .get::<_, Option<i64>>(offset + 4)?
+            .map(Money::from_paisa),
+    })
 }
 
-fn allocations(db: &Connection, revision: i64) -> Result<Vec<Allocation>> {
-    let mut query = db.prepare(
-        "SELECT payment.event_id, x.payment_revision, target.event_id,
-            target.revision, x.opening_revision IS NOT NULL, x.amount_paisa
-         FROM supplier_allocations AS x JOIN audit_log AS payment ON payment.revision = x.payment_revision
-         JOIN audit_log AS target ON target.revision = coalesce(x.opening_revision, x.purchase_revision)
-         WHERE x.revision = ?1 ORDER BY position",
-    )?;
-    Ok(query
-        .query_map([revision], |row| {
-            Ok(Allocation {
-                payment_id: uuid_column(row, 0)?,
-                payment_revision: row.get(1)?,
-                obligation_id: uuid_column(row, 2)?,
-                obligation_revision: row.get(3)?,
-                opening: row.get(4)?,
-                amount: Money::from_paisa(row.get(5)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+fn allocation(row: &Row<'_>, offset: usize) -> rusqlite::Result<Allocation> {
+    Ok(Allocation {
+        payment_id: uuid_column(row, offset)?,
+        payment_revision: row.get(offset + 1)?,
+        obligation_id: uuid_column(row, offset + 2)?,
+        obligation_revision: row.get(offset + 3)?,
+        opening: row.get(offset + 4)?,
+        amount: Money::from_paisa(row.get(offset + 5)?),
+    })
+}
+
+pub(super) fn at_revision(db: &Connection, revision: i64) -> Result<SupplierMaterialRecord> {
+    let mut query = db.prepare_cached(&format!(
+        "SELECT {RECORD_COLUMNS} FROM {RECORD_SOURCE} WHERE w.revision = ?1"
+    ))?;
+    let mut rows = query.query([revision])?;
+    let mut record = record(rows.next()?.ok_or(Error::EventUnavailable)?)?;
+    let mut lines = db.prepare_cached(&format!(
+        "SELECT {LINE_COLUMNS} FROM material_transaction_lines AS l WHERE l.revision = ?1 ORDER BY l.position"
+    ))?;
+    record.lines = lines
+        .query_map([revision], |row| line(row, 0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut allocations = db.prepare_cached(&format!(
+        "SELECT {ALLOCATION_COLUMNS} FROM {ALLOCATION_SOURCE} WHERE x.revision = ?1 ORDER BY x.position"
+    ))?;
+    record.allocations = allocations
+        .query_map([revision], |row| allocation(row, 0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(record)
 }
 
 pub(super) fn save(db: &Connection, revision: i64, effect: &Effect, request: &str) -> Result<()> {
@@ -375,4 +342,61 @@ fn verify(db: &Connection) -> Result<()> {
         ledger::guard_opening(db, uuid_column(row, 1)?, row.get(0)?)?;
     }
     Ok(())
+}
+
+pub(in crate::db) fn transaction_history(
+    db: &Connection,
+    query: TransactionQuery,
+) -> Result<Vec<SupplierMaterialRecord>> {
+    if matches!((query.from_date, query.through_date), (Some(from), Some(through)) if from > through)
+    {
+        return Err(Error::InvalidInput("Enter a valid date range."));
+    }
+    const SELECTED: &str =
+        "WITH selected AS (
+            SELECT w.revision FROM supplier_material_writes AS w JOIN audit_log AS a USING (revision)
+             JOIN posted_events AS e USING (event_id)
+             WHERE (?1 IS NULL OR e.event_id = ?1) AND (?2 IS NULL OR w.supplier_id = ?2)
+               AND (?3 IS NULL OR w.kind = ?3) AND (?4 IS NULL OR a.business_date >= ?4)
+               AND (?5 IS NULL OR a.business_date <= ?5)
+               AND (?6 OR a.revision = (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id))
+         )";
+    let event = query.event_id.map(|id| id.to_string());
+    let supplier = query.supplier_id.map(|id| id.to_string());
+    let from = query.from_date.map(|date| date.to_string());
+    let through = query.through_date.map(|date| date.to_string());
+    let kind = query.kind.map(Kind::name);
+    let include = query.include_history;
+    let args = params![event, supplier, kind, from, through, include];
+
+    let mut records = Vec::new();
+    let mut indexes = HashMap::new();
+    let mut headers = db.prepare(&format!(
+        "{SELECTED} SELECT {RECORD_COLUMNS} FROM {RECORD_SOURCE} JOIN selected ON selected.revision = w.revision
+         ORDER BY a.business_date DESC, e.sequence DESC, a.revision DESC",
+    ))?;
+    let mut rows = headers.query(args)?;
+    while let Some(row) = rows.next()? {
+        indexes.insert(row.get::<_, i64>(2)?, records.len());
+        records.push(record(row)?);
+    }
+    let mut lines = db.prepare(&format!(
+        "{SELECTED} SELECT l.revision, {LINE_COLUMNS} FROM material_transaction_lines AS l
+         JOIN selected ON selected.revision = l.revision ORDER BY l.revision, l.position",
+    ))?;
+    let mut rows = lines.query(args)?;
+    while let Some(row) = rows.next()? {
+        let index = *indexes.get(&row.get::<_, i64>(0)?).ok_or(Error::Storage)?;
+        records[index].lines.push(line(row, 1)?);
+    }
+    let mut allocations = db.prepare(&format!(
+        "{SELECTED} SELECT x.revision, {ALLOCATION_COLUMNS} FROM {ALLOCATION_SOURCE}
+         JOIN selected ON selected.revision = x.revision ORDER BY x.revision, x.position",
+    ))?;
+    let mut rows = allocations.query(args)?;
+    while let Some(row) = rows.next()? {
+        let index = *indexes.get(&row.get::<_, i64>(0)?).ok_or(Error::Storage)?;
+        records[index].allocations.push(allocation(row, 1)?);
+    }
+    Ok(records)
 }

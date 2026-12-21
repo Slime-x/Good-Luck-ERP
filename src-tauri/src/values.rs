@@ -45,6 +45,31 @@ pub struct Pairs(i64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MaterialQuantity(i64);
 
+/// Signed change across a material reporting window, in millionths of a unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialQuantityTotal(i128);
+
+impl MaterialQuantityTotal {
+    pub(crate) fn difference(closing: MaterialQuantity, opening: MaterialQuantity) -> Self {
+        Self(i128::from(closing.millionths()) - i128::from(opening.millionths()))
+    }
+}
+
+impl fmt::Display for MaterialQuantityTotal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        format_exact(f, self.0, 6)
+    }
+}
+
+impl Serialize for MaterialQuantityTotal {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 const MATERIAL_SCALE: i128 = 1_000_000;
 
 impl Money {

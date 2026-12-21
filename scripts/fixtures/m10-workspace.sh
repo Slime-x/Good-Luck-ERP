@@ -167,11 +167,11 @@ check_material_stock_integration() {
   local posted_reference
   posted_reference=$(sqlite3 -readonly "$ipc_db" "SELECT reference FROM posted_events WHERE prefix = 'MUSE' ORDER BY sequence DESC LIMIT 1;")
   click_named Overview button
-  expect_window '^heading Suppliers and materials$'
-  expect_window 'description value NPR 508[.]25'
-  expect_window 'description value NPR 3[.]99'
-  expect_window 'table cell 0[.]999999 Fixture custom unit'
-  expect_window 'table cell Below minimum'
+  expect_window '^heading Current balances$'
+  expect_window 'button Supplier outstanding NPR 508[.]25'
+  expect_window 'button Supplier advances NPR 3[.]99'
+  expect_window 'button Synthetic manual material.*0[.]999999 Fixture custom unit'
+  expect_window 'button Synthetic manual material.*Below minimum'
   "$xapp" side 8 730 380
   selected "$posted_reference"
   click_named 'Synthetic manual material' button
@@ -200,7 +200,7 @@ check_material_stock_integration() {
   expect_window 'description value Confirmed'
   click_named Overview button
   expect_window 'Negative stock'
-  expect_window 'table cell -0[.]000001 Fixture custom unit'
+  expect_window 'button Synthetic manual material.*-0[.]000001 Fixture custom unit'
   "$xapp" side 8 730 380
   expect_window 'heading Material consumption · MUSE-'
   click_named 'Synthetic manual material' button
@@ -218,8 +218,8 @@ check_material_stock_integration() {
   expect_window 'description value 1[.]250000 Fixture custom unit'
   expect_window '^table cell Physical count$'
   click_named Overview button
-  expect_window 'table cell 1[.]250000 Fixture custom unit'
-  expect_window 'table cell Below minimum'
+  expect_window 'button Synthetic manual material.*1[.]250000 Fixture custom unit'
+  expect_window 'button Synthetic manual material.*Below minimum'
   test "$(sqlite3 -readonly "$ipc_db" "
     SELECT material_millionths || '|' || previous_material_millionths
       FROM inventory_movements WHERE revision = (SELECT max(revision) FROM inventory_movements);

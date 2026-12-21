@@ -229,3 +229,17 @@ The owner authorized independent M10e verification and fixes for defects found d
 ## M10 development checkpoint approval · 2026-12-20
 
 The owner approved the verified M10 development checkpoint and authorized committing and pushing `Complete M10 suppliers, materials and payable accounting` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements, with CORR-01 also gating real-data migration. Personal end-to-end acceptance remains deferred to M15. M11 awaits separate authorization. [Checkpoint review](STATUS.md#m10-development-checkpoint-approval)
+
+## M11 owner protocol · 2026-12-20
+
+The owner authorized M11a from published M10 and required a stop with a change to High reasoning before M11b. M11b–M11d follow in order when authorized, with a separate Very High review gate before M11e. D03–D10 continue to govern report figures. The M11a contract resolves the D07 “To current” transition in effective business-date and event order, including same-day brought-forward activity. Fiscal report windows use the current saved recurring boundary, while posted references retain their original fiscal policy. Regional reporting follows D08's designated collection location. [Reporting contracts](DATABASE.md#m11a-report-contract-version-1)
+
+The owner approved the verified M11a checkpoint and authorized M11b, M11c and M11d in order with verification between stages. Publication, M11e and subsequent milestones remain separate gates.
+
+M11d pins jsPDF 4.2.1 in the npm lockfile for local PDF generation. Canvas supplies PNG pages and draws Unicode text runs where the PDF's standard Latin font lacks characters. One paginated layout controls both outputs. Export uses an application-managed report directory and returns its path in the preview after a successful save. Customer-facing selection is an allowlist projection. [Report rendering architecture](ARCHITECTURE.md#m11bm11d-reporting-workspace-and-documents)
+
+The owner authorized M11e independent verification, including defect fixes and regressions. The verification applied the existing D03–D10 financial rules. Its authorization ended at verification of the development checkpoint. [Independent verification report](M11E_VERIFICATION.md)
+
+## M11 development checkpoint approval · 2026-12-21
+
+The owner approved M11 as a verified development checkpoint and authorized committing and pushing `Complete M11 dashboard, reporting and document exports` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Personal end-to-end acceptance remains deferred to M15. M12 awaits separate authorization. [Checkpoint review](STATUS.md#m11-development-checkpoint-approval)

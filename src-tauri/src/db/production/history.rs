@@ -9,7 +9,10 @@ use crate::{
     db::{
         master::Packing,
         opening_inventory::{Source, source, uuid_column},
-        wages::{SettlementSummary, settlement_warning},
+        wages::{
+            SettlementSummary,
+            history::{SETTLEMENT_COLUMNS, SETTLEMENT_JOINS, settlement_summary},
+        },
     },
     values::Pairs,
 };
@@ -65,7 +68,7 @@ impl RecordedLine {
     }
 }
 
-pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<ProductionHistory> {
+pub(in crate::db) fn read(db: &Connection, input: ProductionQuery) -> Result<ProductionHistory> {
     let from = input
         .from_date
         .as_deref()
@@ -81,23 +84,36 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
             "The production date range starts after it ends.",
         ));
     }
-    let mut query = db.prepare(
+    let coverage_available = crate::db::migration::version(db)? >= 11;
+    let (columns, coverage_join) = if coverage_available {
+        (
+            format!(", {SETTLEMENT_COLUMNS}"),
+            format!(
+                "LEFT JOIN wage_settlement_coverage AS c ON c.production_revision = p.revision
+                 LEFT JOIN (wage_settlements AS s {SETTLEMENT_JOINS}) ON s.revision = c.settlement_revision"
+            ),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    let mut query = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.revision, latest.revision,
                 a.business_date, w.posted_at_utc, a.reason, a.action,
                 latest.revision = a.revision AND a.action <> 'void',
                 p.total_pairs, p.shortage_confirmed,
-                l.position, l.article_id, l.colour_id, l.pairs, l.pairs_per_carton, l.carton_material_id
+                l.position, l.article_id, l.colour_id, l.pairs, l.pairs_per_carton, l.carton_material_id {columns}
          FROM production_writes AS p JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id) JOIN write_requests AS w USING (revision)
          JOIN audit_log AS latest ON latest.revision = (
              SELECT max(revision) FROM audit_log WHERE event_id = e.event_id
          )
          LEFT JOIN production_lines AS l USING (revision)
+         {coverage_join}
          WHERE p.department = ?1 AND (?2 IS NULL OR a.business_date >= ?2)
             AND (?3 IS NULL OR a.business_date <= ?3) AND (?4 IS NULL OR e.event_id = ?4)
             AND (?5 OR (latest.revision = a.revision AND a.action <> 'void'))
          ORDER BY a.business_date DESC, e.sequence DESC, a.revision DESC, l.position",
-    )?;
+    ))?;
     let mut rows = query.query(params![
         input.department.name(),
         from.map(|date| date.to_string()),
@@ -105,7 +121,6 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
         input.event_id.map(|id| id.to_string()),
         input.include_history
     ])?;
-    let coverage_available = crate::db::migration::version(db)? >= 11;
     let mut records: Vec<ProductionRecord> = Vec::new();
     let mut current = 0;
     while let Some(row) = rows.next()? {
@@ -123,8 +138,8 @@ pub(super) fn read(db: &Connection, input: ProductionQuery) -> Result<Production
                 shortage_confirmed: row.get(10)?,
                 matching_pairs: Pairs::from_pairs(0),
                 lines: Vec::new(),
-                settlement: if coverage_available {
-                    settlement_warning(db, revision)?.map(|coverage| coverage.settlement)
+                settlement: if coverage_available && row.get::<_, Option<String>>(17)?.is_some() {
+                    Some(settlement_summary(row, 17)?)
                 } else {
                     None
                 },

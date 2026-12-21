@@ -1,5 +1,5 @@
-mod ledger;
-mod records;
+pub(super) mod ledger;
+pub(super) mod records;
 
 use std::collections::BTreeSet;
 

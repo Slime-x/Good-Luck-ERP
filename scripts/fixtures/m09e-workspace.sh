@@ -40,7 +40,7 @@ settle_reviewed_selection() {
 
 set_review_period() {
   local first_month=$1 first_day=$2 last_month=$3 last_day=$4
-  click_named 'Financial period' 'combo box'
+  click_named 'Report period' 'combo box'
   type_keys End Return
   m04_replace 'From date' 2 0 8 3 minus 0 "$first_month" minus "${first_day:0:1}" "${first_day:1:1}"
   m04_replace 'Through date' 2 0 8 3 minus 0 "$last_month" minus "${last_day:0:1}" "${last_day:1:1}"
@@ -116,17 +116,17 @@ check_m09e_workspaces() {
 
   click_named Overview button
   selected Overview
-  expect_window '^heading Financial summary$'
+  expect_window '^heading Period activity$'
   set_review_period 4 01 4 15
-  expect_window '^description value NPR 1,50,000[.]00$'
-  expect_window '^description value NPR 1,00,000[.]00$'
-  expect_window '^description value NPR 85,000[.]00$'
-  expect_window '^description value NPR 60,000[.]00$'
-  expect_window '^description value NPR 30,000[.]00$'
-  expect_window '^description value NPR 15,000[.]00$'
+  expect_window '^button Estimated sales-based gross margin NPR 150000[.]00$'
+  expect_window '^button Known realised gross margin estimate NPR 100000[.]00$'
+  expect_window '^button Known realised estimate less packing NPR 85000[.]00$'
+  expect_window '^button Shoe wage payments NPR 60000[.]00$'
+  expect_window '^button Upper wage payments NPR 30000[.]00$'
+  expect_window '^button Packing payments NPR 15000[.]00$'
   set_review_period 4 16 5 15
-  expect_window '^description value NPR -700[.]03$'
-  expect_window '^description value NPR 700[.]03$'
+  expect_window '^button Known realised estimate less packing NPR -700[.]03$'
+  expect_window '^button Packing payments NPR 700[.]03$'
   click_named 'Switch to dark theme'
   expect_window 'Switch to light theme'
 

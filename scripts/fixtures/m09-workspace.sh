@@ -92,15 +92,15 @@ check_wage_integration() {
   expect_window 'heading Confirmed production coverage'
   click_named Overview button
   selected Overview
-  expect_window 'heading Financial summary'
-  expect_window 'description value NPR 123[.]01'
-  expect_window 'description value NPR -60[.]02'
-  test "$(read_app | rg -c '^description value NPR 0[.]00$')" -ge 3
+  expect_window 'heading Period activity'
+  expect_window 'button Upper wage payments NPR 123[.]01'
+  expect_window 'button Known realised estimate less packing NPR -60[.]02'
+  test "$(read_app | rg -c '^button .* NPR 0[.]00$')" -ge 3
   "$xapp" close
   wait "$app_pid"
   launch "$release" wages-integrated-reopen
-  expect_window 'heading Financial summary'
-  expect_window 'description value NPR -60[.]02'
+  expect_window 'heading Period activity'
+  expect_window 'button Known realised estimate less packing NPR -60[.]02'
   "$xapp" activate
   printf 'M09d native production coverage link, separate wage cash, packing-adjusted result and restart passed.\n'
 }

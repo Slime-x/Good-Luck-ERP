@@ -27,6 +27,11 @@ use good_luck_footwear_erp::{
         production::{
             ProductionDraft, ProductionHistory, ProductionPreview, ProductionQuery, ProductionWrite,
         },
+        reporting::{
+            CustomerReport, CustomerReportQuery, GlobalLedger, GlobalLedgerQuery, InventoryReport,
+            InventoryReportQuery, ReportPeriod, ReportSnapshot, ReportSummary, SupplierReport,
+            SupplierReportQuery,
+        },
         returns::{
             ArticleReturnRow, CustomerReturnDraft, CustomerReturnPreview, CustomerReturnWrite,
             LinkedReturnDraft, LinkedReturnQuote, RefundDraft, RefundOption, RefundPreview,
@@ -46,7 +51,7 @@ use good_luck_footwear_erp::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 pub struct Storage(pub Result<Arc<Database>, CommandError>);
@@ -753,6 +758,82 @@ pub async fn material_stock_levels(
 pub async fn materials_overview(storage: State<'_, Storage>) -> CommandResult<MaterialsOverview> {
     let database = Arc::clone(storage.database()?);
     tauri::async_runtime::spawn_blocking(move || database.materials_overview())
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn reporting_summary(
+    storage: State<'_, Storage>,
+    period: ReportPeriod,
+) -> CommandResult<ReportSnapshot<ReportSummary>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.reporting_summary(period))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn reporting_customer_ledger(
+    storage: State<'_, Storage>,
+    input: CustomerReportQuery,
+) -> CommandResult<ReportSnapshot<CustomerReport>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.reporting_customer_ledger(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn reporting_supplier_ledger(
+    storage: State<'_, Storage>,
+    input: SupplierReportQuery,
+) -> CommandResult<ReportSnapshot<SupplierReport>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.reporting_supplier_ledger(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn reporting_inventory_ledger(
+    storage: State<'_, Storage>,
+    input: InventoryReportQuery,
+) -> CommandResult<ReportSnapshot<InventoryReport>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.reporting_inventory_ledger(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn reporting_global_ledger(
+    storage: State<'_, Storage>,
+    input: GlobalLedgerQuery,
+) -> CommandResult<ReportSnapshot<GlobalLedger>> {
+    let database = Arc::clone(storage.database()?);
+    tauri::async_runtime::spawn_blocking(move || database.reporting_global_ledger(input))
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn save_report_files(
+    app: tauri::AppHandle,
+    input: crate::report_files::ReportFiles,
+) -> CommandResult<crate::report_files::SavedReport> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| Error::Storage)?
+        .join("reports");
+    tauri::async_runtime::spawn_blocking(move || crate::report_files::save(&root, input))
         .await
         .map_err(|_| Error::Storage)?
         .map_err(Into::into)

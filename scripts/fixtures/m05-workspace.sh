@@ -1,6 +1,6 @@
 focus_review_control() {
-  local name=$1
-  for attempt in {1..10}; do
+  local name=$1 limit=${2:-10} attempt
+  for ((attempt = 0; attempt < limit; attempt++)); do
     if rg -q "\[focused\] $name" <<<"$(read_app)"; then return; fi
     type_keys Tab
   done

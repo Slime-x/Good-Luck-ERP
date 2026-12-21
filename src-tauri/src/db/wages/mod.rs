@@ -1,4 +1,4 @@
-mod history;
+pub(super) mod history;
 mod verify;
 
 use chrono::Utc;
@@ -23,8 +23,9 @@ use crate::{
 
 pub(super) use history::settlement_warning;
 pub use history::{
-    DepartmentSummary, FinancialSummary, PaymentHistoryQuery, PaymentHistoryRow, PaymentRecord,
-    ProductionWageRow, SettlementRecord, SettlementSummary, SettlementWarning, WagePeriodQuery,
+    DepartmentCash, DepartmentSummary, FinancialSummary, PaymentHistoryQuery, PaymentHistoryRow,
+    PaymentRecord, ProductionWageRow, SettlementRecord, SettlementSummary, SettlementWarning,
+    WagePeriodQuery,
 };
 pub(super) use verify::verify_state;
 

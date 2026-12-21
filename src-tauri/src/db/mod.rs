@@ -5,6 +5,7 @@ pub mod master;
 mod migration;
 pub mod opening_inventory;
 pub mod production;
+pub mod reporting;
 pub mod returns;
 mod snapshot;
 pub mod suppliers;

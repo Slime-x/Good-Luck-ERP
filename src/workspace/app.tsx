@@ -10,6 +10,7 @@ import {
 import { Button } from '../components/ui/button'
 import { Keycap } from '../components/ui/keycap'
 import { ModuleDialog, ShortcutDialog } from './module-dialog'
+import type { ReportSelection } from '../reporting/workspace'
 import { ModuleView } from './module-view'
 import { isModuleId } from './modules'
 import { recordTab, type TabId } from './record-tabs'
@@ -43,6 +44,9 @@ function WorkspaceApp({ initialTheme }: { initialTheme: Theme }) {
   const [theme, setTheme] = useState(initialTheme)
   const [dialog, setDialog] = useState<'modules' | 'shortcuts' | null>(null)
   const focusActive = useRef(false)
+  const [reportSelection, setReportSelection] = useState<
+    ReportSelection & { key: number }
+  >()
 
   useLayoutEffect(() => {
     if (focusActive.current) {
@@ -225,6 +229,16 @@ function WorkspaceApp({ initialTheme }: { initialTheme: Theme }) {
                   active={id}
                   onOpenModule={openModule}
                   onBrowse={browseModules}
+                  reportSelection={reportSelection}
+                  onReport={(view, period, calendar) => {
+                    setReportSelection((previous) => ({
+                      view,
+                      period,
+                      calendar,
+                      key: (previous?.key ?? 0) + 1,
+                    }))
+                    openModule('reports')
+                  }}
                 />
               ) : (
                 <RecordView tab={id} onOpen={openModule} />

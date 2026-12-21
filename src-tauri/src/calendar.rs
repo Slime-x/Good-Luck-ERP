@@ -131,6 +131,37 @@ impl BusinessDate {
         Ok(start_year)
     }
 
+    pub(crate) fn fiscal_period(
+        year: u32,
+        month: u32,
+        day: u32,
+        through: Option<Self>,
+    ) -> Result<(Self, Self)> {
+        let boundary = |year| {
+            Self::parse(Calendar::Bs, &format!("{year:04}-{month:02}-{day:02}")).map_err(|error| {
+                match error {
+                    Error::InvalidInput(_) => Error::FiscalBoundaryUnavailable { year, month, day },
+                    other => other,
+                }
+            })
+        };
+        let year = i32::try_from(year).map_err(|_| Error::DateOutOfRange)?;
+        let start = boundary(year)?;
+        let end = match through {
+            Some(through) if through.fiscal_start_year(month, day)? == year => through,
+            Some(_) => {
+                return Err(Error::InvalidInput(
+                    "The end date is outside the selected fiscal year.",
+                ));
+            }
+            None => {
+                let next = boundary(year.checked_add(1).ok_or(Error::DateOutOfRange)?)?;
+                Self(next.0 - Days::new(1))
+            }
+        };
+        Ok((start, end))
+    }
+
     fn bs(self) -> Result<BsDate> {
         let year = YEARS
             .iter()

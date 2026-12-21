@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod report_files;
 
 use std::sync::Arc;
 
@@ -48,6 +49,12 @@ fn main() {
             commands::supplier_material_history,
             commands::material_stock_levels,
             commands::materials_overview,
+            commands::reporting_summary,
+            commands::reporting_global_ledger,
+            commands::save_report_files,
+            commands::reporting_customer_ledger,
+            commands::reporting_supplier_ledger,
+            commands::reporting_inventory_ledger,
             commands::preview_wage,
             commands::write_wage,
             commands::wage_payment_history,

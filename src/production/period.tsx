@@ -15,11 +15,13 @@ export function PeriodFilter({
   onCalendar,
   onRange,
   label = 'Production period',
+  preserveRangeOnCalendarChange = false,
 }: {
   calendar: Calendar
   onCalendar: (calendar: Calendar) => void
   onRange: (range: DateRange) => void
   label?: string
+  preserveRangeOnCalendarChange?: boolean
 }) {
   const [preset, setPreset] = useState<Preset>('all')
   const [range, setRange] = useState<{
@@ -90,7 +92,8 @@ export function PeriodFilter({
 
   async function changeCalendar(next: Calendar) {
     if (preset !== 'custom') {
-      await apply(preset, next)
+      if (preserveRangeOnCalendarChange) onCalendar(next)
+      else await apply(preset, next)
       return
     }
     setError('')

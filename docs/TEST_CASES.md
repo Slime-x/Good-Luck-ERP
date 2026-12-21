@@ -363,3 +363,27 @@ Run `npm run build` followed by `bash scripts/check-m02-native.sh --m10b` and `-
 | 14 · Recovery | AC01, AC15, AC16 | Roll back an injected migration failure against populated schema 11, upgrade and restore that image. Actually restore schema 12, compare source records, reopen the database and reject tampered staged images. Compare native live and managed snapshot records independently. |
 
 The focused UI regressions cover preserved manual allocations when a payment date changes, explicit clearing, and opening dates in both calendar modes. See the [M10e report](M10E_VERIFICATION.md) for observed amounts, exact reproduction commands, failures and platform coverage.
+
+## M11a reporting foundation checks
+
+- AC02/AC17 in `src-tauri/src/db/reporting/tests.rs` verifies inclusive default and custom fiscal boundaries, out-of-range and reversed date errors, empty summary, and a write committing while a report holds its earlier read-only snapshot.
+- AC17 in `m07_accounting.rs` verifies one collection-region balance across multiple branches, a later sale on the same date as the most recent clearance, fallback to complete history, and brought-forward, period and current balances. The paid return fixture checks dated refunds, return credits, recovered estimate and realised margin movement separately from new cash.
+- The supplier and wage fixtures in `m10_suppliers.rs` and `m09_wages.rs` exercise the reporting contract over posted advance applications, material movement, production settlement, damaged returns, unknown historical cost and packing cash across reporting months. The material case verifies a signed period movement wider than the range of individual balances. Figures reconcile to the existing supplier, inventory, wage and customer projections.
+- `bash scripts/check-m02-native.sh --m11a-ipc` uses an isolated WebKit profile to post a synthetic opening and receipt. It invokes the four reporting commands, compares their schema and data revisions, checks BS and AD dates and verifies that reads leave the revision intact. The M11b and M11c workspace interactions and AC18's generated document checks remain staged.
+
+## M11b–M11d workspace and document checks
+
+- AC17. In an isolated native workspace, open Overview with a synthetic due. Follow the current amount to Reports and open the customer record. Return with Alt+Left. Use the dated balance table, collection selectors, default pagination and the Customer ledger option with “To current”. The frontend tests exercise exact sorting and scope changes, and the Rust tests exercise the resolved report snapshot.
+- AC18. In Reports, select a customer ledger and compare the customer statement with the internal preview. PDF and PNG use the same A4 layout with opening and closing balances, repeated headings and numbered pages. Export a long report and confirm page count and content using `scripts/check-m11d-artifacts.py`. The isolated native fixture generates a three-page landscape statement and a two-page portrait internal ledger. It checks source revision after export, and the artifact checker examines the actual PDF text and metadata and PNG files.
+- Use the saved PDF for physical printing through the system PDF viewer. macOS, Windows and physical printing remain separate verification items.
+
+## M11e independent reporting checks
+
+| Approved scenarios | Acceptance | Independent check |
+| --- | --- | --- |
+| 1–6 · Branches, customers, receipts, returns and margin | AC04, AC09, AC11–12, AC17 | Post through the native commands and reconstruct due, actual cash and refunds, waived and allocated amounts, return cost and both margin estimates from raw SQLite records. Compare to Overview, global reports and individual ledgers. |
+| 7–11 · Supplier, wages and physical stock | AC06–08, AC14, AC16–17 | Check supplier face, cash and advance at each step. Replay stock buckets and material quantities. Reconcile explicit shoe and upper coverage. Check the packing payment in its actual posting period and compare margins before and after supplier activity. |
+| 12–14 · Period, clearance and calendar | AC02, AC17 | Compare inclusive dates, brought-forward and closing balances, an exact same-day clearance and a never-cleared account. Compare BS and AD, current-year and explicit-year fiscal requests, and the snapshot held during a concurrent commit. |
+| 15 · Large reports and confidentiality | AC17–18 | Check a multi-page customer statement and internal ledger in the preview, rendered PDFs and PNG pages. Extract reference counts, headings, page numbers and metadata. Exercise customer-safe fields separately. Measure native responsiveness on 5,760 customer activity rows. |
+
+Run `bash scripts/check-m02-native.sh --m11e` and the read-only `scripts/check-m11e-reconciliation.py` against the isolated profile it prints. See the [verification report](M11E_VERIFICATION.md) for the independent figures and full Linux test commands.

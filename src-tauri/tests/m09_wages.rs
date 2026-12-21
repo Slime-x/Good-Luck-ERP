@@ -394,6 +394,31 @@ fn ac14_packing_adjustment_uses_payment_dates_and_preserves_unknown_margin() {
         json!({"known":"4899.98","unknownCash":"500.00","unknownWaiver":"0.00"})
     );
     let august = period(AUGUST, "2026-08-31");
+    let july_report = value(
+        db.reporting_summary(decode(json!({
+            "mode":"range","fromDate":"2026-07-01","throughDate":"2026-07-31"
+        })))
+        .unwrap(),
+    );
+    assert_eq!(july_report["data"]["financial"], july);
+    assert_eq!(
+        july_report["data"]["customerActivity"]["dispatchRevenue"],
+        "95000.00"
+    );
+    assert_eq!(
+        july_report["data"]["customerActivity"]["actualCash"],
+        "48000.00"
+    );
+    let august_report = value(
+        db.reporting_summary(decode(json!({
+            "mode":"range","fromDate":AUGUST,"throughDate":"2026-08-31"
+        })))
+        .unwrap(),
+    );
+    assert_eq!(
+        august_report["data"]["financial"],
+        finances(db, august.clone())
+    );
     assert_eq!(
         finances(db, august.clone())["realisedEstimatedGrossMarginLessPacking"]["known"],
         "-700.03"
@@ -612,6 +637,7 @@ fn ac14_reports_unknown_return_cost_without_treating_returns_as_production() {
     );
     assert_eq!(summary(db, "shoe", json!({}))["unsettledPairs"], "20");
 
+    let upper = f.produce("upper", SECOND, "5");
     let article = db.read_master(f.article).unwrap();
     db.write_master(&decode(json!({"requestId":Uuid::new_v4(),"change":{
         "operation":"archive","id":f.article,"expectedRevision":article.revision
@@ -624,6 +650,46 @@ fn ac14_reports_unknown_return_cost_without_treating_returns_as_production() {
     let wages = summary(db, "shoe", json!({}));
     assert_eq!(wages["totalPairs"], "20");
     assert_eq!(wages["settledPairs"], "20");
+    let report = value(db.reporting_summary(decode(json!({"mode":"all"}))).unwrap());
+    assert_eq!(report["data"]["shoes"]["settledPairs"], "20");
+    assert_eq!(report["data"]["shoes"]["unpaidPairs"], "0");
+    assert_eq!(report["data"]["uppers"]["unpaidPairs"], "5");
+    assert_eq!(
+        report["data"]["customerActivity"]["unknownReturnCostPairs"],
+        "3"
+    );
+    assert_eq!(
+        report["data"]["finishedStock"][0]["balance"]["packedPairs"],
+        "820"
+    );
+    assert_eq!(
+        report["data"]["finishedStock"][0]["balance"]["unpackedPairs"],
+        "2"
+    );
+    assert_eq!(
+        report["data"]["finishedStock"][0]["balance"]["damagedPairs"],
+        "61"
+    );
+    assert_eq!(
+        report["data"]["finishedStock"][0]["balance"]["sellablePairs"],
+        "822"
+    );
+    let ledger = value(
+        db.reporting_inventory_ledger(decode(json!({
+            "target":{"kind":"article","articleId":f.article},
+            "period":{"mode":"range","fromDate":SECOND,"throughDate":SECOND}
+        })))
+        .unwrap(),
+    );
+    let window = &ledger["data"]["variants"][0]["window"];
+    assert_eq!(window["broughtForward"]["packedPairs"], "820");
+    assert_eq!(window["periodMovement"]["damagedPairs"], "1");
+    assert_eq!(window["closing"]["history"][0]["dates"]["ad"], SECOND);
+    assert_eq!(window["closing"]["history"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        window["closing"]["history"][0]["source"]["posting"]["eventId"],
+        json!(upper.event_id)
+    );
     assert_eq!(wages["actualPayments"], "0.00");
     db.create_snapshot().unwrap();
 }

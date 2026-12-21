@@ -215,6 +215,48 @@ fn ac06_ac16_m10_supplier_fifo_and_explicit_advances_preserve_actual_cash_and_hi
     let applied = post(db, draft(FOURTH, apply("15000")));
     expected_balance(db, supplier, None, "5000.00", "0.00", "95000.00");
     expected_balance(db, supplier, Some(THIRD), "0.00", "15000.00", "95000.00");
+    let report_period = json!({"mode":"range","fromDate":FOURTH,"throughDate":FOURTH});
+    let report = value(
+        db.reporting_supplier_ledger(decode(json!({
+            "supplierId":supplier,"period":report_period
+        })))
+        .unwrap(),
+    );
+    let report = &report["data"];
+    assert_eq!(
+        report["balances"]["broughtForward"],
+        json!({"outstanding":"0.00","advance":"15000.00"})
+    );
+    assert_eq!(
+        report["balances"]["periodMovement"],
+        json!({"outstanding":"5000.00","advance":"-15000.00"})
+    );
+    assert_eq!(report["balances"]["closing"], report["balances"]["current"]);
+    assert_eq!(report["actualCashPaid"], "0.00");
+    assert_eq!(report["purchases"], "20000.00");
+    assert_eq!(report["allocated"], "15000.00");
+    assert_eq!(
+        report["rows"][1]["source"]["posting"]["eventId"],
+        json!(applied.event_id)
+    );
+    let stock_report = value(
+        db.reporting_inventory_ledger(decode(json!({
+            "target":{"kind":"material","materialId":f.tape},"period":report_period
+        })))
+        .unwrap(),
+    );
+    let window = &stock_report["data"]["window"];
+    assert_eq!(window["broughtForward"]["quantity"], "100.000000");
+    assert_eq!(window["periodMovement"]["quantity"], "1.010000");
+    assert_eq!(window["closing"]["quantity"]["quantity"], "101.010000");
+    assert_eq!(window["closing"]["history"].as_array().unwrap().len(), 1);
+    let report = value(db.reporting_summary(decode(report_period)).unwrap());
+    assert_eq!(
+        report["data"]["supplierBalances"],
+        report["data"]["suppliers"][0]["balances"]
+    );
+    assert_eq!(report["data"]["actualSupplierPayments"], "0.00");
+    assert_eq!(report["data"]["supplierPurchases"], "20000.00");
     let unrelated = create(
         db,
         json!({"kind":"supplier","name":"Synthetic other supplier","supplierType":"business"}),
@@ -756,4 +798,49 @@ fn ac15_m10e_complete_supplier_and_stock_history_survives_restore_and_restart() 
         next.reference.ends_with("/0003"),
         "Restore must retain the issued payment counter"
     );
+}
+
+#[test]
+fn ac17_material_report_movement_can_exceed_the_balance_range() {
+    let f = Fixture::new();
+    let amount = "9223372036854.775807";
+    f.opening(vec![json!({
+        "kind":"stock","count":count(f.tape, f.unit, amount)
+    })]);
+    post(&f.db, draft(FIRST, f.consume(amount)));
+    f.db.write_supplier_material(&decode(request(
+        &f.db,
+        draft(SECOND, f.consume(amount)),
+        true,
+    )))
+    .unwrap();
+    let report = value(
+        f.db.reporting_inventory_ledger(decode(json!({
+            "target":{"kind":"material","materialId":f.tape},
+            "period":{"mode":"range","fromDate":FIRST,"throughDate":SECOND}
+        })))
+        .unwrap(),
+    );
+    let window = &report["data"]["window"];
+    assert_eq!(window["broughtForward"]["quantity"], amount);
+    assert_eq!(
+        window["periodMovement"]["quantity"],
+        "-18446744073709.551614"
+    );
+    assert_eq!(
+        window["closing"]["quantity"]["quantity"],
+        "-9223372036854.775807"
+    );
+    let summary = value(
+        f.db.reporting_summary(decode(json!({"mode":"all"})))
+            .unwrap(),
+    );
+    let level = &summary["data"]["materialStock"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["level"]["materialId"] == json!(f.tape))
+        .unwrap()["level"];
+    assert_eq!(level["negative"], true);
+    assert_eq!(level["belowMinimum"], true);
 }

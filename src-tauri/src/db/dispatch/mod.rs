@@ -1,5 +1,5 @@
 mod corrections;
-mod history;
+pub(super) mod history;
 
 use std::collections::BTreeMap;
 

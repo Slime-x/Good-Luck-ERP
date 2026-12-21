@@ -1,4 +1,4 @@
-mod history;
+pub(super) mod history;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};

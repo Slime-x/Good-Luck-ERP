@@ -58,6 +58,13 @@ M10a delivers migration 0012, the transactional domain and typed IPC. M10b cover
 - With renewed authorization and High reasoning, verify M07b payments and advances, M07c settlements and waivers, and M07d customer ledgers and realised margin in order. Update status after each stage and stop after M07d.
 - With renewed authorization and Very High reasoning, perform M07e independent-style financial review and comprehensive verification. Publication and M08 require separate approval. Owner-operated acceptance remains scheduled for M15.
 
+## M11 stage gates
+
+- M11a builds the read-only reporting contract and verifies the shared projections. The owner authorized this stage from published M10. Stop and request High reasoning before proceeding.
+- M11b is the Overview dashboard. M11c is global ledgers and regional reporting. M11d is offline customer-safe and internal A4 reports in PDF and PNG. Verify each stage and stop after M11d to request Very High reasoning.
+- M11e requires separate authorization for independent reconciliation, rendered document inspection, native regression and performance evidence. AC17 and AC18 close with that review. M12 requires explicit authorization.
+- M11e is verified on Linux. The owner approved M11 as a development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements, and owner-operated acceptance remains at M15. [Checkpoint approval](STATUS.md#m11-development-checkpoint-approval)
+
 ## CORR-01 · Mandatory historical correction checkpoint
 
 Verify and close every item in [CORR-01](CORR-01.md) before final production release and before any real-data migration. Record independent financial and inventory reconciliation, successful implementation tests, safe refusals, regression and restore evidence, and owner sign-off in `STATUS.md`. Publishing the supported M08 development checkpoint leaves this gate open. M15 remains the owner-operated acceptance and real-data authorization gate.
