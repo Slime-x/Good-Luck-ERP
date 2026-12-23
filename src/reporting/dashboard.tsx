@@ -1,8 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Button } from '../components/ui/button'
-import { useQuery, errorMessage } from '../master/data'
+import { useQuery } from '../master/data'
 import { Load, Message } from '../master/ui'
-import { database } from '../native/database'
+import { artifacts } from '../native/artifacts'
+import { exportMessage, useArtifactStatus } from '../artifacts/exports'
+import { backupSummary } from '../artifacts/backups'
 import { reporting, type ReportPeriod } from '../native/reporting'
 import type { TabId } from '../workspace/record-tabs'
 import { ReportPeriodFilter, type ReportCalendar } from './period'
@@ -53,30 +55,35 @@ export function Dashboard({
 }) {
   const [period, setPeriod] = useState<ReportPeriod>({ mode: 'all' })
   const [calendar, setCalendar] = useState<ReportCalendar>('bs')
-  const [backup, setBackup] = useState('')
-  const [saving, setSaving] = useState(false)
+  const exportStatus = useArtifactStatus(artifacts.exportStatus)
+  const backupStatus = useArtifactStatus(artifacts.backupStatus)
+  const [restoreNotice] = useState(() => {
+    try {
+      return sessionStorage.getItem('glf.restore.notice')
+    } catch {
+      return null
+    }
+  })
+  useEffect(() => {
+    if (restoreNotice) sessionStorage.removeItem('glf.restore.notice')
+  }, [restoreNotice])
   const summary = useQuery(
     useCallback(() => reporting.summary(period), [period]),
   )
-  async function takeBackup() {
-    setSaving(true)
-    try {
-      const result = await database.snapshot()
-      setBackup(
-        'Backup saved · revision ' + result.dataRevision + ' · ' + result.name,
-      )
-    } catch (error) {
-      setBackup(errorMessage(error))
-    } finally {
-      setSaving(false)
-    }
-  }
   function link(view: string, tab: TabId, current = false) {
     if (onReport) onReport(view, current ? { mode: 'all' } : period, calendar)
     else onOpen(tab)
   }
   return (
     <div className="space-y-6">
+      {restoreNotice && (
+        <p
+          role="status"
+          className="rounded-md border border-border bg-card px-4 py-3 text-sm"
+        >
+          {restoreNotice}
+        </p>
+      )}
       <QuickActions />
       <ReportPeriodFilter
         calendar={calendar}
@@ -333,21 +340,41 @@ export function Dashboard({
         <Button variant="outline" onClick={onBrowse}>
           Browse modules
         </Button>
-        <Button
-          variant="outline"
-          disabled={saving}
-          onClick={() => void takeBackup()}
-        >
-          Create local backup
+        <Button variant="outline" onClick={() => onOpen('data')}>
+          Data &amp; backups
         </Button>
-        <span className="text-muted-foreground">
-          Automatic Excel export is scheduled for M12.
-        </span>
-        {backup && (
-          <p className="basis-full break-all" role="status">
-            {backup}
+        <div
+          className="basis-full space-y-1 break-all text-muted-foreground"
+          aria-live="polite"
+          aria-label="Export and backup status"
+        >
+          <p>
+            {exportStatus.problem ||
+              (exportStatus.data
+                ? exportMessage(exportStatus.data)
+                : 'Reading export status.')}
           </p>
-        )}
+          <p>
+            {backupStatus.problem ||
+              (backupStatus.data?.lastVerified
+                ? `Local backup · ${backupSummary(backupStatus.data.lastVerified)}`
+                : 'Waiting for a verified local backup.')}
+          </p>
+          {backupStatus.data?.failureCode && (
+            <p>Local backup failed. Check available space.</p>
+          )}
+          {backupStatus.data?.lastExternal && (
+            <p>
+              External backup · {backupSummary(backupStatus.data.lastExternal)}
+            </p>
+          )}
+          {backupStatus.data?.externalFailureCode && (
+            <p>
+              External backup failed. Reconnect the selected drive or check
+              folder access.
+            </p>
+          )}
+        </div>
       </section>
     </div>
   )

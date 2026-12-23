@@ -1,7 +1,9 @@
 mod accounts;
 mod global;
 mod inventory;
+pub(super) use accounts::supplier as project_supplier;
 pub use global::{GlobalLedger, GlobalLedgerQuery};
+pub(super) use global::{LedgerView, read as project_ledger};
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -187,34 +189,7 @@ impl From<DepartmentSummary> for ProductionTotals {
 
 impl Database {
     pub fn reporting_summary(&self, period: ReportPeriod) -> Result<ReportSnapshot<ReportSummary>> {
-        self.report(period, |db, at, bounds| {
-            let accounts = accounts::summary(db, at, bounds)?;
-            let wage_period = WagePeriod {
-                from_date: bounds.from_date,
-                through_date: bounds.through_date,
-            };
-            let payments = DepartmentCash::read(db, &wage_period)?;
-            let shoes =
-                DepartmentSummary::read(db, Department::Shoe, &wage_period, at, &payments)?.into();
-            let uppers =
-                DepartmentSummary::read(db, Department::Upper, &wage_period, at, &payments)?.into();
-            Ok(ReportSummary {
-                customer_balances: accounts.customer_balances,
-                supplier_balances: accounts.supplier_balances,
-                customers: accounts.customers,
-                suppliers: accounts.suppliers,
-                regions: accounts.regions,
-                financial: FinancialSummary::from_period(payments, &accounts.customer_activity),
-                customer_activity: accounts.customer_activity,
-                supplier_purchases: accounts.supplier_purchases,
-                actual_supplier_payments: accounts.actual_supplier_payments,
-                shoes,
-                uppers,
-                finished_stock: inventory::finished_stock(db)?,
-                material_stock: inventory::material_stock(db)?,
-                recent_activity: recent_activity(db)?,
-            })
-        })
+        self.report(period, |db, at, bounds| project_summary(db, at, bounds))
     }
 
     pub fn reporting_customer_ledger(
@@ -274,6 +249,38 @@ impl Database {
             data,
         })
     }
+}
+
+pub(super) fn project_summary(
+    db: &Connection,
+    at: i64,
+    bounds: &ReportBounds,
+) -> Result<ReportSummary> {
+    let accounts = accounts::summary(db, at, bounds)?;
+    let wage_period = WagePeriod {
+        from_date: bounds.from_date,
+        through_date: bounds.through_date,
+    };
+    let payments = DepartmentCash::read(db, &wage_period)?;
+    let shoes = DepartmentSummary::read(db, Department::Shoe, &wage_period, at, &payments)?.into();
+    let uppers =
+        DepartmentSummary::read(db, Department::Upper, &wage_period, at, &payments)?.into();
+    Ok(ReportSummary {
+        customer_balances: accounts.customer_balances,
+        supplier_balances: accounts.supplier_balances,
+        customers: accounts.customers,
+        suppliers: accounts.suppliers,
+        regions: accounts.regions,
+        financial: FinancialSummary::from_period(payments, &accounts.customer_activity),
+        customer_activity: accounts.customer_activity,
+        supplier_purchases: accounts.supplier_purchases,
+        actual_supplier_payments: accounts.actual_supplier_payments,
+        shoes,
+        uppers,
+        finished_stock: inventory::finished_stock(db)?,
+        material_stock: inventory::material_stock(db)?,
+        recent_activity: recent_activity(db)?,
+    })
 }
 
 #[derive(Debug, Serialize)]

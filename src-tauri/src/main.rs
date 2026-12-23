@@ -3,9 +3,12 @@
 mod commands;
 mod report_files;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use good_luck_footwear_erp::{Error, db::Database};
+use good_luck_footwear_erp::{
+    Error,
+    db::{Database, artifacts::ExportWorker},
+};
 use tauri::{Manager, Url, WebviewWindowBuilder};
 
 fn allow_navigation(url: &Url, development_url: Option<&Url>) -> bool {
@@ -31,6 +34,18 @@ fn main() {
             commands::get_fiscal_policy,
             commands::set_fiscal_policy,
             commands::create_database_snapshot,
+            commands::artifact_export_status,
+            commands::queue_artifact_export,
+            commands::configure_artifact_export,
+            commands::artifact_backup_status,
+            commands::recovery_workspace,
+            commands::configure_recovery_backups,
+            commands::save_recovery_theme,
+            commands::create_recovery_backup,
+            commands::verify_recovery_backup,
+            commands::prepare_recovery_restore,
+            commands::confirm_recovery_restore,
+            commands::cancel_recovery_restore,
             commands::list_master,
             commands::get_master,
             commands::write_master,
@@ -105,10 +120,20 @@ fn main() {
                 .path()
                 .app_local_data_dir()
                 .map_err(|_| Error::Storage)
-                .and_then(|path| Database::open(&path.join("database")));
-            app.manage(commands::Storage(
-                database.map(Arc::new).map_err(Into::into),
-            ));
+                .and_then(|path| Database::open(&path.join("database")))
+                .map(Arc::new)
+                .map_err(commands::CommandError::from);
+            let exports = database
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|database| {
+                    ExportWorker::start(database, Duration::from_millis(750)).map_err(Into::into)
+                });
+            if let Ok(database) = &database {
+                let _ = database.start_backup_schedule();
+            }
+            app.manage(commands::ArtifactExports(exports));
+            app.manage(commands::Storage(database));
 
             let config = app.config();
             let development_url = if tauri::is_dev() {

@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { artifacts } from '../native/artifacts'
 import { Keyboard, Search } from 'lucide-react'
 import {
   useEffect,
@@ -58,6 +60,10 @@ function WorkspaceApp({ initialTheme }: { initialTheme: Theme }) {
   useEffect(() => {
     writePreference(workspaceKey, JSON.stringify({ tabs, active }))
   }, [tabs, active])
+
+  useEffect(() => {
+    if (isTauri()) void artifacts.saveTheme(theme).catch(() => {})
+  }, [theme])
 
   function openModule(id: TabId) {
     if (id === workspace.active && dialog === null) {

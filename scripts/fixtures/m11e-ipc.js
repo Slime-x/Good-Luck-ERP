@@ -5,6 +5,7 @@ import {
 import { createLayout } from '../../src/reporting/print/render'
 import { exportReport } from '../../src/reporting/print/files'
 import { ledgerTable } from '../../src/reporting/tables'
+import { reviewArtifacts, restoreArtifacts } from './m12e-artifacts'
 
 const result = document.querySelector('#result')
 const ipc = window.__TAURI_INTERNALS__.invoke
@@ -707,9 +708,17 @@ try {
   const fixture = await seed()
   const verified = await verify(fixture)
   await documents(verified)
-  result.textContent = 'M11 independent IPC checks passed'
+  if (document.body.hasAttribute('data-m12-review')) {
+    const recovery = await reviewArtifacts(post, fixture)
+    await restoreArtifacts(recovery)
+    result.textContent = 'M12 independent IPC checks passed'
+  } else {
+    result.textContent = 'M11 independent IPC checks passed'
+  }
 } catch (cause) {
-  result.textContent = 'M11 independent IPC check failed'
+  result.textContent = document.body.hasAttribute('data-m12-review')
+    ? 'M12 independent IPC check failed'
+    : 'M11 independent IPC check failed'
   const detail = document.createElement('p')
   detail.textContent = cause.message ?? String(cause)
   document.body.append(detail)

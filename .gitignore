@@ -25,6 +25,8 @@ Thumbs.db
 *.pfx
 /data/
 /backups/
+backup-*/
+database-origin.json
 /exports/
 /imports/
 /private/

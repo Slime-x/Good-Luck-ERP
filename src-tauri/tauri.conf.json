@@ -30,6 +30,7 @@
           "windows": ["main"],
           "permissions": [
             "allow-database-foundation",
+            "allow-managed-artifacts",
             "allow-master-data",
             "allow-opening-inventory",
             "allow-production",

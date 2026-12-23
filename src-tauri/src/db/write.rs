@@ -233,6 +233,7 @@ impl Database {
         )?;
         let result = read_result(&tx, next)?;
         tx.commit()?;
+        self.artifacts.notify_committed();
         Ok(result)
     }
 }

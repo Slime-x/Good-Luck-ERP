@@ -176,6 +176,8 @@ class Evidence:
         print("Regions in paisa:", dict(sorted(regions.items())), "packing-adjusted known paisa: 24675")
         print("Brought forward/closing due Jul 21–24: 8000/29000 paisa; latest clearance Jul 22; schema 12; revision", self.rows("SELECT revision FROM data_state")[0][0])
 
+        return closing
+
     def verify_supplier_and_stock(self):
         opening, = self.rows("SELECT amount_paisa FROM opening_accounts WHERE party_kind='supplier'")[0]
         face, cash = 0, 0

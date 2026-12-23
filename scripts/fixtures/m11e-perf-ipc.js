@@ -1,3 +1,5 @@
+import { artifacts } from '../../src/native/artifacts'
+import { exportAt, waitForArtifact } from './m12e-artifacts'
 import { reporting } from '../../src/native/reporting'
 import { ledgerTable } from '../../src/reporting/tables'
 import { internalReport } from '../../src/reporting/print/model'
@@ -38,7 +40,34 @@ const time = async (label, job) => {
   }
 }
 
-try {
+async function workbookPerformance() {
+  const initial = await exportAt('6735', 0)
+  await time('Full workbook export', async () => {
+    await artifacts.queueExport()
+    const overview = await reporting.summary(period)
+    if (
+      overview.dataRevision !== '6735' ||
+      overview.data.customers.length !== 240
+    )
+      throw new Error('Concurrent reporting missed the workload')
+    await waitForArtifact(
+      artifacts.exportStatus,
+      ({ export: state }) =>
+        state.phase === 'ready' &&
+        state.attempts > initial.export.attempts &&
+        state.lastSuccess?.metadata.dataRevision === '6735',
+      'Timed workbook',
+    )
+  })
+  document.body.append(
+    Object.assign(document.createElement('p'), {
+      textContent:
+        'Workload at revision 6735, 240 customers, 4800 dispatches, 960 receipts, 576 purchases and 60 production days',
+    }),
+  )
+}
+
+async function reportPerformance() {
   const overview = await time('Overview IPC', () => reporting.summary(period))
   if (
     overview.data.customers.length !== 240 ||
@@ -102,9 +131,15 @@ try {
     pdf.length +
     ' bytes'
   document.body.append(info)
-  result.textContent = 'M11 performance IPC checks passed'
+}
+const workbook = document.body.hasAttribute('data-m12-perf')
+const stage = workbook ? 'M12' : 'M11'
+try {
+  if (workbook) await workbookPerformance()
+  else await reportPerformance()
+  result.textContent = stage + ' performance IPC checks passed'
 } catch (cause) {
-  result.textContent = 'M11 performance IPC check failed'
+  result.textContent = stage + ' performance IPC check failed'
   const line = document.createElement('p')
   line.textContent = cause.message ?? String(cause)
   document.body.append(line)

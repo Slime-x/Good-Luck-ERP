@@ -12,6 +12,11 @@ use good_luck_footwear_erp::{
             ReceiptMetadataDraft, ReceiptMetadataPreview, ReceiptMetadataWrite, ReceiptOptions,
             ReceiptPreview, ReceiptRecord, ReceiptWrite,
         },
+        artifacts::{
+            ArtifactMetadata, BackupManifest, BackupStatus, BackupTheme, BackupWorkspace,
+            ExportSettings, ExportStatus, ExportWorker, RestorePreview, RestoreResult,
+            RestoreSelection,
+        },
         correction_history::CorrectionHistoryRow,
         dispatch::{
             ArticleDispatch, CustomerDispatchView, DispatchCancellationDraft,
@@ -55,6 +60,7 @@ use tauri::{Manager, State};
 use uuid::Uuid;
 
 pub struct Storage(pub Result<Arc<Database>, CommandError>);
+pub struct ArtifactExports(pub Result<ExportWorker, CommandError>);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +173,149 @@ pub async fn create_database_snapshot(storage: State<'_, Storage>) -> CommandRes
             .await
             .map_err(|_| Error::Storage)??,
     )
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactExportStatus {
+    current: Option<ArtifactMetadata>,
+    export: ExportStatus,
+    settings: ExportSettings,
+    directory: std::path::PathBuf,
+}
+
+#[tauri::command]
+pub async fn artifact_export_status(
+    storage: State<'_, Storage>,
+    exports: State<'_, ArtifactExports>,
+) -> CommandResult<ArtifactExportStatus> {
+    let worker = exports.0.as_ref().map_err(Clone::clone)?;
+    let (settings, directory) = worker.settings(storage.database()?)?;
+    let export = worker.status()?;
+    let database = Arc::clone(storage.database()?);
+    let current = tauri::async_runtime::spawn_blocking(move || database.artifact_metadata().ok())
+        .await
+        .map_err(|_| Error::Storage)?;
+    Ok(ArtifactExportStatus {
+        current,
+        export,
+        settings,
+        directory,
+    })
+}
+
+#[tauri::command]
+pub async fn configure_artifact_export(
+    storage: State<'_, Storage>,
+    exports: State<'_, ArtifactExports>,
+    settings: ExportSettings,
+) -> CommandResult<()> {
+    Ok(exports
+        .0
+        .as_ref()
+        .map_err(Clone::clone)?
+        .configure(storage.database()?, settings)?)
+}
+
+#[tauri::command]
+pub fn queue_artifact_export(exports: State<'_, ArtifactExports>) -> CommandResult<()> {
+    Ok(exports.0.as_ref().map_err(Clone::clone)?.queue()?)
+}
+
+#[tauri::command]
+pub async fn artifact_backup_status(storage: State<'_, Storage>) -> CommandResult<BackupStatus> {
+    Ok(storage.database()?.backup_status()?)
+}
+
+#[tauri::command]
+pub async fn recovery_workspace(storage: State<'_, Storage>) -> CommandResult<BackupWorkspace> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.backup_workspace())
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn configure_recovery_backups(
+    storage: State<'_, Storage>,
+    interval_hours: u32,
+    retain_automatic: usize,
+    external: Option<std::path::PathBuf>,
+) -> CommandResult<()> {
+    let database = Arc::clone(storage.database()?);
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        database.configure_backup(interval_hours, retain_automatic, external)
+    })
+    .await
+    .map_err(|_| Error::Storage)??)
+}
+
+#[tauri::command]
+pub async fn save_recovery_theme(
+    storage: State<'_, Storage>,
+    theme: BackupTheme,
+) -> CommandResult<()> {
+    Ok(storage.database()?.save_recovery_theme(theme)?)
+}
+
+#[tauri::command]
+pub async fn create_recovery_backup(storage: State<'_, Storage>) -> CommandResult<BackupManifest> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.create_recovery_backup())
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn verify_recovery_backup(
+    storage: State<'_, Storage>,
+    backup_id: Uuid,
+) -> CommandResult<BackupManifest> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.verify_recovery_backup(backup_id))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn prepare_recovery_restore(
+    storage: State<'_, Storage>,
+    selection: RestoreSelection,
+) -> CommandResult<RestorePreview> {
+    let database = Arc::clone(storage.database()?);
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || database.prepare_recovery_restore(selection))
+            .await
+            .map_err(|_| Error::Storage)??,
+    )
+}
+
+#[tauri::command]
+pub async fn confirm_recovery_restore(
+    storage: State<'_, Storage>,
+    token: Uuid,
+    confirmation: String,
+) -> CommandResult<RestoreResult> {
+    let database = Arc::clone(storage.database()?);
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        database.confirm_recovery_restore(token, &confirmation)
+    })
+    .await
+    .map_err(|_| Error::Storage)??)
+}
+
+#[tauri::command]
+pub async fn cancel_recovery_restore(
+    storage: State<'_, Storage>,
+    token: Uuid,
+) -> CommandResult<()> {
+    Ok(storage.database()?.cancel_recovery_restore(token)?)
 }
 
 #[tauri::command]

@@ -1,0 +1,17 @@
+[[permission]]
+identifier = "allow-managed-artifacts"
+description = "Manage local workbook delivery, recovery backups and guided restore."
+commands.allow = [
+    "artifact_export_status",
+    "queue_artifact_export",
+    "configure_artifact_export",
+    "artifact_backup_status",
+    "recovery_workspace",
+    "configure_recovery_backups",
+    "save_recovery_theme",
+    "create_recovery_backup",
+    "verify_recovery_backup",
+    "prepare_recovery_restore",
+    "confirm_recovery_restore",
+    "cancel_recovery_restore",
+]

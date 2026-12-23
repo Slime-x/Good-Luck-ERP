@@ -7,7 +7,7 @@ development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
 xvfb=${GLF_M02_XVFB:-Xvfb}
 registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
 executables=("$development" "$xvfb" "$registry" cc pkg-config python3 sqlite3 curl rg dbus-daemon magick)
-if [[ ${1:-} != --m10a-ipc && ${1:-} != --m10e-seed && ${1:-} != --m11a-ipc && ${1:-} != --m11d-ipc ]]; then executables+=("$release"); fi
+if [[ ${1:-} != --m10a-ipc && ${1:-} != --m10e-seed && ${1:-} != --m11a-ipc && ${1:-} != --m11d-ipc && ${1:-} != --m12a-ipc && ${1:-} != --m12c-ipc && ${1:-} != --m12d-ipc ]]; then executables+=("$release"); fi
 for executable in "${executables[@]}"; do
   command -v "$executable" >/dev/null || { printf 'Missing %s\n' "$executable" >&2; exit 1; }
 done
@@ -56,7 +56,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
-    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review|M11 reporting|M11 document|M11 independent|M11 performance) IPC check failed' <<<"$current"; then break; fi
+    if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review|M11 reporting|M11 document|M11 independent|M11 performance|M12 artifact|M12 independent|M12 performance|M12 fault) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
   magick import -window root "$probe/failure.png" 2>/dev/null || true
@@ -259,7 +259,7 @@ if [[ ${1:-} == --m09b || ${1:-} == --m09c || ${1:-} == --m09d ]]; then
   exit
 fi
 
-if [[ ${1:-} == --m11d-ipc || ${1:-} == --m11-workspace || ${1:-} == --m11e || ${1:-} == --m11e-ipc || ${1:-} == --m11e-perf ]]; then
+if [[ ${1:-} == --m11d-ipc || ${1:-} == --m11-workspace || ${1:-} == --m11e || ${1:-} == --m11e-ipc || ${1:-} == --m11e-perf || ${1:-} == --m12e || ${1:-} == --m12e-perf ]]; then
   seed_native_ipc
   fixture=m11d
   heading='M11 document'
@@ -267,7 +267,11 @@ if [[ ${1:-} == --m11d-ipc || ${1:-} == --m11-workspace || ${1:-} == --m11e || $
     fixture=m11e
     heading='M11 independent'
   fi
-  if [[ $1 == --m11e-perf ]]; then
+  if [[ $1 == --m12e ]]; then
+    fixture=m11e
+    heading='M12 independent'
+  fi
+  if [[ $1 == --m11e-perf || $1 == --m12e-perf ]]; then
     fixture=m11e-perf
     heading='M11 performance'
     test -f "${GLF_M11E_PERF_PROFILE:?Set the synthetic performance profile path}/M11E-SYNTHETIC"
@@ -286,7 +290,15 @@ await build({
 })
 JS
   cp "$probe/www/scripts/fixtures/$fixture-ipc.html" "$probe/www/index.html"
-  if [[ $1 == --m11e-perf ]]; then
+  if [[ $1 == --m12e ]]; then
+    mkdir "$probe/external"
+    sed -i "s|<body>|<body data-m12-review data-external-folder=\"$probe/external\">|" "$probe/www/index.html"
+  fi
+  if [[ $1 == --m11e-perf || $1 == --m12e-perf ]]; then
+    if [[ $1 == --m12e-perf ]]; then
+      heading='M12 performance'
+      sed -i 's|<body>|<body data-m12-perf>|' "$probe/www/index.html"
+    fi
     target="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
     mkdir -p "$target"
     source_db="$GLF_M11E_PERF_PROFILE/data/com.goodluckfootwear.erp/database/erp.sqlite3"
@@ -294,6 +306,19 @@ JS
   fi
   launch "$development" "$fixture-ipc"
   expect_window "^heading $heading IPC checks passed$"
+  if [[ $1 == --m12e ]]; then
+    artifact_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
+    test "$(sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'PRAGMA journal_mode;')" = wal
+    read_app | rg 'M12 synthetic baseline|Fiscal reference'
+    python3 scripts/check-m12e-reconciliation.py "$artifact_dir" "$probe/external/Good Luck Footwear Recovery"
+    python3 scripts/check-m12e-office.py "$artifact_dir" "$probe/office"
+    exit
+  fi
+  if [[ $1 == --m12e-perf ]]; then
+    read_app | rg 'Full workbook|Workload'
+    stat -c 'Workbook bytes %s' "$target/exports/good-luck-footwear.xlsx"
+    exit
+  fi
   if [[ $1 == --m11e-perf ]]; then
     read_app | rg 'Overview IPC|activity IPC|Format and sort|Full layout|PDF encoding|PNG encoding'
     exit
@@ -342,6 +367,150 @@ JS
     wait "$app_pid"
     printf '%s\n' 'M11 dashboard, ledger link, keyboard history and customer preview passed on Linux.'
   fi
+  exit
+fi
+
+if [[ ${1:-} == --m12a-ipc || ${1:-} == --m12c-ipc || ${1:-} == --m12d-ipc || ${1:-} == --m12d-workspace || ${1:-} == --m12e-faults || ${1:-} == --m12e-workspace ]]; then
+  seed_native_ipc
+  profile m12a
+  cp scripts/fixtures/m12a-ipc.js "$probe/www/"
+  sed -e 's/m02-ipc\.js/m12a-ipc.js/' -e 's/M02 IPC/M12 artifact IPC/g' \
+    scripts/fixtures/m02-ipc.html > "$probe/www/index.html"
+  mkdir "$probe/selected-export"
+  sed -i "s|<body>|<body data-export-folder=\"$probe/selected-export\">|" "$probe/www/index.html"
+  if [[ $1 == --m12c-ipc ]]; then
+    mkdir "$probe/external-backup"
+    sed -i "s|<body |<body data-external-folder=$probe/external-backup |" "$probe/www/index.html"
+  fi
+  if [[ $1 == --m12d-ipc || $1 == --m12d-workspace || $1 == --m12e-workspace ]]; then
+    sed -i 's|<body |<body data-restore=yes |' "$probe/www/index.html"
+  fi
+  launch "$development" m12a-ipc
+  expect_window '^heading M12 artifact IPC checks passed$'
+  artifact_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
+  images=("$artifact_dir"/backups/erp-v0012-*.sqlite3 "$artifact_dir"/recovery/backup-????????-????-????-????-????????????/database.sqlite3)
+  test "${#images[@]}" -eq 2
+  test "$(sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'PRAGMA journal_mode;')" = wal
+  for image in "${images[@]}"; do
+    test "$(sqlite3 -readonly "$image" "
+      PRAGMA journal_mode;
+      PRAGMA integrity_check;
+      SELECT count(*) FROM pragma_foreign_key_check;
+      SELECT revision FROM data_state;
+      SELECT pan FROM customers;
+    ")" = $'delete\nok\n0\n3\n000000012'
+  done
+  test -s "$artifact_dir/exports/good-luck-footwear.xlsx"
+  python3 scripts/check-m12-workbook.py "$probe/selected-export/good-luck-footwear.xlsx" "$artifact_dir/erp.sqlite3"
+  if [[ $1 == --m12c-ipc ]]; then
+    delivered=("$probe/external-backup/Good Luck Footwear Recovery"/backup-????????-????-????-????-????????????/database.sqlite3)
+    test "${#delivered[@]}" -eq 1
+    cmp "${images[1]}" "${delivered[0]}"
+    sqlite3 -readonly "${delivered[0]}" 'SELECT revision FROM data_state;'
+  fi
+  if [[ $1 == --m12e-faults ]]; then
+    source scripts/fixtures/m12e-faults.sh
+    check_m12e_faults
+  fi
+  if [[ $1 == --m12d-workspace || $1 == --m12e-workspace ]]; then
+    backup_dir=$(dirname "${images[1]}")
+    backup_id=${backup_dir##*/backup-}
+    kill "$app_pid"
+    wait "$app_pid" 2>/dev/null || true
+    launch "$release" m12d-workspace
+    expect_window '^heading Overview$'
+    "$xapp" activate
+    "$xapp" resize 1360 860
+    themes=(current)
+    if [[ $1 == --m12e-workspace ]]; then themes=(light dark); fi
+    generation=1
+    for theme in "${themes[@]}"; do
+      if [[ $theme != current ]]; then
+        if rg -q "button( \\[focused\\])? Switch to $theme theme" <<<"$(read_app)"; then
+          click_named "Switch to $theme theme" button
+        fi
+        opposite=dark
+        if [[ $theme == dark ]]; then opposite=light; fi
+        expect_window "button( \\[focused\\])? Switch to $opposite theme"
+      fi
+      m04_open_module d a t a
+      selected 'Data & backups'
+      if [[ $theme != current ]]; then
+        primary="$probe/selected-export/good-luck-footwear.xlsx"
+        for ((attempt = 0; attempt < 150; attempt++)); do
+          if python3 scripts/check-m12-workbook.py "$primary" "$artifact_dir/erp.sqlite3" "$generation" > /dev/null 2>&1; then break; fi
+          sleep .2
+        done
+        python3 scripts/check-m12-workbook.py "$primary" "$artifact_dir/erp.sqlite3" "$generation" > /dev/null
+        touch "$probe/manual-export-$theme"
+        focus_review_control 'Export now$' 70
+        type_keys Return
+        for ((attempt = 0; attempt < 150; attempt++)); do
+          [[ $primary -nt "$probe/manual-export-$theme" ]] && break
+          sleep .2
+        done
+        test "$primary" -nt "$probe/manual-export-$theme"
+        python3 scripts/check-m12-workbook.py "$primary" "$artifact_dir/erp.sqlite3" "$generation"
+        touch "$probe/manual-backup-$theme"
+        focus_review_control 'Backup now$' 70
+        type_keys Return
+        for ((attempt = 0; attempt < 150; attempt++)); do
+          manual_manifest=$(find "$artifact_dir/recovery" -mindepth 2 -maxdepth 2 -path '*/backup-????????-????-????-????-????????????/manifest.json' -newer "$probe/manual-backup-$theme" -print -quit)
+          [[ -n $manual_manifest ]] && break
+          sleep .2
+        done
+        test -n "$manual_manifest"
+        test "$(sqlite3 -readonly "$(dirname "$manual_manifest")/database.sqlite3" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT revision FROM data_state;')" = $'ok\n3'
+      fi
+      expect_window "button Review restore of backup $backup_id"
+      for ((attempt = 0; attempt < 70; attempt++)); do
+        if rg -q "button \[focused\] Review restore of backup $backup_id" <<<"$(read_app)"; then break; fi
+        type_keys Tab
+      done
+      expect_window "button \[focused\] Review restore of backup $backup_id"
+      type_keys Return
+      expect_window 'dialog Review database restore'
+      if [[ $theme != current ]]; then
+        magick import -window root "$probe/restore-$theme.png"
+      fi
+      expect_window 'description value Compatible'
+      safety_dir=$(python3 - "$artifact_dir/recovery" <<'PYFIX'
+from pathlib import Path
+import sys
+
+paths = Path(sys.argv[1]).glob("backup-safety-*")
+print(max(paths, key=lambda path: (path / "manifest.json").stat().st_mtime_ns))
+PYFIX
+)
+      safety_id=${safety_dir##*/backup-safety-}
+      expect_window "description value $safety_id"
+      test "$(sqlite3 -readonly "$safety_dir/database.sqlite3" '
+        PRAGMA integrity_check;
+        SELECT count(*) FROM pragma_foreign_key_check;
+        SELECT revision FROM data_state;
+      ')" = $'ok\n0\n3'
+      click_named 'Type RESTORE to confirm'
+      "$xapp" type RESTORE
+      click_named 'Restore database'
+      expect_window 'Database restored to revision 3'
+      selected Overview
+      ((generation += 1))
+      test "$(sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'SELECT revision FROM data_state;')" = 3
+      python3 - "$artifact_dir/database-origin.json" "$generation" <<'PYFIX'
+import json
+import sys
+from pathlib import Path
+
+assert json.loads(Path(sys.argv[1]).read_text())["restoreGeneration"] == int(sys.argv[2])
+PYFIX
+      if [[ $theme != current ]]; then
+        magick import -window root "$probe/overview-$theme.png"
+        printf 'Manual export, backup and guided restore passed in the %s theme at generation %s.\n' "$theme" "$generation"
+      fi
+    done
+    printf '%s\n' 'M12d desktop confirmation, an actual database restore and Overview reload passed.'
+  fi
+  printf 'M12 native IPC and independent SQLite checks passed in %s.\n' "$artifact_dir"
   exit
 fi
 

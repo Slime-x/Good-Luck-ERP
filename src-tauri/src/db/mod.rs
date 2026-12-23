@@ -1,4 +1,5 @@
 pub mod accounting;
+pub mod artifacts;
 pub mod correction_history;
 pub mod dispatch;
 pub mod master;
@@ -34,6 +35,7 @@ const DATABASE_FILE: &str = "erp.sqlite3";
 pub struct Database {
     connection: Mutex<Connection>,
     directory: PathBuf,
+    artifacts: artifacts::Artifacts,
     _instance_lock: File,
 }
 
@@ -79,6 +81,7 @@ impl Database {
             return Err(Error::Storage);
         }
         Ok(Self {
+            artifacts: artifacts::Artifacts::default(),
             connection: Mutex::new(connection),
             directory,
             _instance_lock: instance_lock,

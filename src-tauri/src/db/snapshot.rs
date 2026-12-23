@@ -12,10 +12,12 @@ use serde::Serialize;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use super::{DATABASE_FILE, Database, migration, open_connection, revision};
+use super::{
+    DATABASE_FILE, Database, artifacts::ArtifactMetadata, migration, open_connection, revision,
+};
 use crate::{Error, Result};
 
-const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub(super) const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,51 +34,93 @@ impl Database {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         let view = source.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        // Reading the revision pins the WAL view before the backup starts.
+        // Pin the WAL view before the backup starts.
+        revision(&view)?;
         publish(&view, &self.directory.join("backups"))
+    }
+
+    pub(super) fn list_snapshots(&self) -> Result<Vec<Snapshot>> {
+        let mut snapshots = Vec::new();
+        for entry in fs::read_dir(self.directory.join("backups"))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && let Ok(name) = entry.file_name().into_string()
+                && let Ok((schema_version, revision)) = parse_name(&name)
+            {
+                snapshots.push(Snapshot {
+                    name,
+                    schema_version,
+                    data_revision: revision.to_string(),
+                });
+            }
+        }
+        snapshots.sort_by(|a, b| b.name.cmp(&a.name));
+        Ok(snapshots)
     }
 
     /// Recovery workflow entry point for a named, app-managed SQLite snapshot.
     /// Returns the recovery copy taken immediately before replacing the live image.
     pub fn restore_snapshot(&self, name: &str) -> Result<Snapshot> {
-        let (expected_version, expected_revision) = parse_name(name)?;
-        let mut live = self.connection()?;
-        let backups = self.directory.join("backups");
-        let staged_file = stage(&backups.join(name), &self.directory)?;
+        let (image, version, at) = self.stage_named_snapshot(name)?;
+        self.restore_staged(&image, version, at)
+    }
 
+    pub(super) fn stage_named_snapshot(&self, name: &str) -> Result<(NamedTempFile, u32, i64)> {
+        let (version, at) = parse_name(name)?;
+        let staged = stage(&self.directory.join("backups").join(name), &self.directory)?;
+        Ok((staged, version, at))
+    }
+
+    pub(super) fn restore_staged(
+        &self,
+        staged_file: &NamedTempFile,
+        expected_version: u32,
+        expected_revision: i64,
+    ) -> Result<Snapshot> {
+        self.activate_staged(staged_file, expected_version, expected_revision, None)?
+            .ok_or(Error::InvalidSnapshot)
+    }
+
+    pub(super) fn activate_staged(
+        &self,
+        staged_file: &NamedTempFile,
+        expected_version: u32,
+        expected_revision: i64,
+        reviewed: Option<&ArtifactMetadata>,
+    ) -> Result<Option<Snapshot>> {
+        let backups = self.directory.join("backups");
         let mut staged = open_connection(staged_file.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_| Error::InvalidSnapshot)?;
-        let version = migration::verify_image(&staged).map_err(|_| Error::InvalidSnapshot)?;
-        if version != expected_version || revision(&staged)? != expected_revision {
-            return Err(Error::InvalidSnapshot);
-        }
+        check_image(&staged, expected_version, expected_revision)?;
         migration::upgrade(&mut staged, &backups, migration::MIGRATIONS)?;
+
+        let mut live = self.connection()?;
+        if let Some(reviewed) = reviewed {
+            let current = self.artifact_metadata()?;
+            if current.origin != reviewed.origin
+                || current.data_revision != reviewed.data_revision
+                || current.schema_version != reviewed.schema_version
+            {
+                return Err(Error::StaleRevision);
+            }
+        }
         preserve_issued_references(&live, &mut staged)?;
         migration::verify_image(&staged).map_err(|_| Error::InvalidSnapshot)?;
 
-        let recovery = publish(&live, &backups)?;
-        // SQLite performs the destination replacement in one transaction, including in WAL mode.
-        // Dropping an unfinished backup rolls back the destination.
-        copy_image(&staged, &mut live)?;
+        let recovery = reviewed
+            .is_none()
+            .then(|| publish(&live, &backups))
+            .transpose()?;
+        // SQLite replaces the destination in one transaction, including in WAL mode.
+        self.restore_image(&staged, &mut live)?;
         Ok(recovery)
     }
 }
 
 pub(super) fn publish(source: &Connection, backups: &Path) -> Result<Snapshot> {
     let temporary = NamedTempFile::new_in(backups)?;
-    let mut destination = open_connection(temporary.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    copy_image(source, &mut destination)?;
-    let mode: String =
-        destination.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
-    if mode != "delete" {
-        return Err(Error::Storage);
-    }
-    let schema_version = migration::verify_image(&destination)?;
-    let data_revision = revision(&destination)?.to_string();
-    destination.close().map_err(|(_, error)| error)?;
-    if temporary.as_file().metadata()?.len() > MAX_IMAGE_BYTES {
-        return Err(Error::InvalidSnapshot);
-    }
+    let (schema_version, at) = write_image(source, temporary.path())?;
+    let data_revision = at.to_string();
     temporary.as_file().sync_all()?;
     let name = format!(
         "erp-v{schema_version:04}-r{data_revision}-{}.sqlite3",
@@ -92,6 +136,35 @@ pub(super) fn publish(source: &Connection, backups: &Path) -> Result<Snapshot> {
         schema_version,
         data_revision,
     })
+}
+
+pub(super) fn write_image(source: &Connection, path: &Path) -> Result<(u32, i64)> {
+    let mut destination = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    copy_image(source, &mut destination)?;
+    let mode: String =
+        destination.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+    if mode != "delete" {
+        return Err(Error::Storage);
+    }
+    let schema_version = migration::verify_image(&destination)?;
+    let at = revision(&destination)?;
+    destination.close().map_err(|(_, error)| error)?;
+    if fs::metadata(path)?.len() > MAX_IMAGE_BYTES {
+        return Err(Error::InvalidSnapshot);
+    }
+    Ok((schema_version, at))
+}
+
+pub(super) fn check_image(
+    connection: &Connection,
+    expected_version: u32,
+    expected_revision: i64,
+) -> Result<()> {
+    let version = migration::verify_image(connection).map_err(|_| Error::InvalidSnapshot)?;
+    if version != expected_version || revision(connection)? != expected_revision {
+        return Err(Error::InvalidSnapshot);
+    }
+    Ok(())
 }
 
 fn preserve_issued_references(live: &Connection, staged: &mut Connection) -> Result<()> {
@@ -117,7 +190,7 @@ fn preserve_issued_references(live: &Connection, staged: &mut Connection) -> Res
     Ok(())
 }
 
-fn copy_image(source: &Connection, destination: &mut Connection) -> Result<()> {
+pub(super) fn copy_image(source: &Connection, destination: &mut Connection) -> Result<()> {
     let backup = Backup::new(source, destination)?;
     match backup.step(-1)? {
         StepResult::Done => Ok(()),
@@ -145,7 +218,7 @@ fn parse_name(name: &str) -> Result<(u32, i64)> {
     Ok((version, revision))
 }
 
-fn stage(source: &Path, directory: &Path) -> Result<NamedTempFile> {
+pub(super) fn stage(source: &Path, directory: &Path) -> Result<NamedTempFile> {
     let metadata = fs::symlink_metadata(source).map_err(|_| Error::InvalidSnapshot)?;
     if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
         return Err(Error::InvalidSnapshot);

@@ -1,10 +1,101 @@
 # Persistent project status
 
-Last updated 21 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 and M10 are published. The owner approved M11 as a verified development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+Last updated 23 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 and M10 are published. M11 is published. M12a–M12e are verified on Linux and the owner approved the M12 development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+
+## M12e · Independent verification complete on Linux
+
+The owner authorized the 20 M12e scenarios from the verified M12d working tree on `ce87692`. R10, AC19, AC20 and the AC15 recovery regressions passed using isolated synthetic profiles. M12 runs on migration 0012 with workbook and recovery format 2. Restoring an older revision preserved fiscal high-water marks, and workbook or external-copy failures left business commits intact.
+
+- `src-tauri/src/db/artifacts/export.rs` resolves export settings when the debounce window closes. `backup.rs` revalidates external copies on startup and reconnect. The artifact tests reproduce both defects and cover invalid images, stale export publication and isolated recovery.
+- `scripts/check-m02-native.sh` and its M12e fixtures exercised actual native files, availability failures, injected ENOSPC and two process interruptions. The independent workbook, SQLite and LibreOffice checkers reconciled 58 sheets and 498 raw and audit rows against the restored database and three standalone images. Both themes passed. The 6,735-revision workload exported in 11,773 ms with a measured maximum WebView timer gap of 29 ms.
+- The final automated candidate passed 64 frontend tests, 153 Rust tests, formatting, lint, type checking, Clippy and both Linux builds. All 14 focused artifact cases and 19 native modes spanning M01–M12 passed. The optional reporting performance fixture and independent M11 reports passed separately. Native logs and screenshots are retained under `src-tauri/target/m12e-verification/`. [Commands, platform limits and owner recovery procedure](M12E_VERIFICATION.md)
+
+The owner approved the M12 development checkpoint and authorized `Complete M12 automatic exports, backups and recovery` on GitHub `main`. The publication review checked the report against the scoped R10 requirements, AC19, AC20 and the AC15 recovery regressions. The read-only workbook and SQLite reconciliation and all 14 focused artifact tests passed again. M13 awaits separate owner authorization.
+
+## M12b–M12d · Authorized sequence
+
+The owner approved M12a and authorized M12b, M12c and M12d in order. Verify and document each stage before starting the next. Preserve schema 12, SQLite authority, audited fiscal references and the approved M11 projections.
+
+1. M12b, AC19. Extend `db/artifacts/` and the Data & backups workspace with allowlisted raw data, the existing report projections, persisted delivery settings and status. Inspect the workbook independently and check post-commit catch-up and retry.
+2. M12c, AC20. Add managed recovery history, automatic local and external delivery, verification, retention and a separate transfer snapshot action. Verify the local artifact when external delivery fails.
+3. M12d, AC20. Add guided restore with draft protection, the verified safety copy, guarded activation, cache reset and Overview status. Verify with an isolated synthetic profile and stop for Very High reasoning and separate authorization.
+
+### M12b · Verified on Linux
+
+Workbook format 2 adds allowlisted raw tables, audit data and the M11 transaction and production projections. The Data & backups panel configures the existing managed or a chosen folder and export delay. It shows publication and alternate-file status and can wake the worker immediately. [Format and units](DATABASE.md#m12b-workbook-format-2)
+
+- The frontend checks in `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` passed formatting, lint, type checking, 64 tests and Vite build. Its first Rust Clippy run flagged three style issues. After correction, `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` and `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline` passed, with 147 Rust tests and the opt-in performance case ignored.
+- `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib db::artifacts` passed 8 cases on the final M12b source, including Calamine validation for formula-like names and notes, exact text amounts, previous workbook preservation, retry, debounce and restart.
+- The Linux development build and `bash scripts/check-m02-native.sh --m12a-ipc` passed with the Xvfb settings below. The first selected-folder run exposed a sandbox marker accepted as a Git repository. The corrected check recognizes an actual Git directory or worktree file. The rerun generated a format 2 workbook both in the managed folder and the selected folder with a 125 ms delay. The bundled checker independently verified 58 worksheets, schema 12, revision 3, leading-zero PAN, literal text and NPR 20.01 against SQLite. LibreOffice Calc 26.8.3.1 opened the generated 58-sheet workbook with an isolated profile using the conversion command below.
+- The locked-file behavior was exercised with directory permissions and an occupied primary filename. Physical full-device and Excel sharing-lock checks remain pending.
+
+### M12c · Verified on Linux
+
+Data & backups now shows local and external recovery status, configurable scheduling and retention, versioned history and verification, and a separate SQLite transfer action. Recovery format 2 includes the embedded photographs, fiscal settings and a checksummed shell-theme file. The default interval is 24 hours with 14 automatic versions retained. Manual backups and the latest verified recovery copy are protected. [Recovery format and delivery](DATABASE.md#m12c-recovery-format-2-and-scheduling)
+
+- `CARGO_BUILD_JOBS=2 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --offline --all-targets -- -D warnings` passed. `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib db::artifacts` passed 9 tests including a simulated disconnect, external retry on reconnect, a settings change while disconnected, retention and restart. Debug build passed with `CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline`.
+- `npm run typecheck`, `npm run lint` and `VITEST_MAX_WORKERS=2 npm test -- src/opening/accounts.test.tsx src/workspace/app.test.tsx --testTimeout=20000` passed with 13 frontend tests.
+- `bash scripts/check-m02-native.sh --m12c-ipc` passed with the Xvfb settings below. The local and external revision-3 database images matched byte for byte and opened independently. The external target was an isolated Linux directory, exercising the delivery path without claiming physical device tests.
+
+### M12d · Verified on Linux
+
+Data & backups guides restoration of managed local or external recovery bundles and known SQLite snapshots. It displays the staged candidate and active database with a verified safety copy before confirmation. The Rust plan binds confirmation to one verified stage, checks the current origin and revision at activation, and keeps the fiscal reference high-water marks. The front end checks open drafts and refreshes the workspace and Overview on success. [Restore contract and operator steps](DATABASE.md#m12d-guided-restore-contract)
+
+- `CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib db::artifacts` passed 10 tests, including cancellation, stale review, wrong confirmation and older-image restore. The prior AC15 checks cover failed replacement and fiscal reference preservation.
+- `VITEST_MAX_WORKERS=2 npm test -- src/opening/posting.test.tsx --testTimeout=20000` passed the two targeted cases, including the draft guard for an unposted review.
+- `bash scripts/check-m02-native.sh --m12d-ipc` passed with the Xvfb settings below. After a stale review and rejected incorrect confirmation, it restored revision 3 from revision 5 and published a new workbook at generation 1. Independent SQLite checks found no integrity or foreign-key failures in the restored database or either safety image at revision 4 and 5.
+- The first whole-suite attempt found a duplicate live-status role during module search. The Overview uses a separately labelled polite region and the revised frontend suite passed all 64 tests without changing that regression test.
+- On 23 December, `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0. It ran the calendar and contrast checks, formatting, lint, TypeScript, 64 frontend tests, Rust formatting, Clippy with warnings denied, 149 Rust tests and the unbundled Linux release build. The opt-in performance case was excluded and Vite reported its existing bundle-size advisory.
+- The release's first native run reached the restore review and created the safety copy. WebKitGTK's AT-SPI tree exposed its UUID as a description value. The runner now checks that exact UUID and opens the safety SQLite image independently before submitting. A second run committed the restore and reopened Overview at generation 2. OCR confirmed the visible success notice. The final `bash scripts/check-m02-native.sh --m12d-workspace` run exited 0 after the native helper was updated to read AT-SPI status-bar text. It verified the safety copy, keyboard and pointer confirmation, the Overview notice, revision 3 and restore generation 2.
+
+For M12d reproduction, run the full suite above, build the debug binary with the command below, then run both `--m12d-ipc` and `--m12d-workspace` using the documented Xvfb setup. The workspace run uses keyboard navigation to the restore review and pointer confirmation. Use the printed isolated profile for independent SQLite checks.
+
+The authorized sequence stops at M12d. SQLite schema 12 remains current and the workbook and recovery bundle both use format 2. The checkpoint is unstaged and uncommitted on `main` at `ce87692`. Linux external delivery was tested with an isolated folder and a simulated disconnect. Physical external drives, device-full behavior, actual Excel sharing locks, macOS, Windows and the independent disaster-recovery review remain pending. CAL-01 and CORR-01 remain open. The next gate is owner review, Very High reasoning and separate authorization for M12e.
+
+## M12a · Export and recovery foundation
+
+**Verified on Linux.** The owner authorized M12a only after M11 publication. The working tree started clean on `ce87692`, and `git ls-remote --exit-code origin refs/heads/main` confirmed the same GitHub checkpoint. R10, AC19 and AC20 are scoped to the foundation in this stage. Schema remains 12 with no migration.
+
+1. Reuse the M02 WAL backup and restore path and the M11 read projections. Capture the database identity, generation and revision from a pinned view. Keep business commits independent of file I/O and reserve a new generation before any restored image becomes active.
+2. Implement verified XLSX publication, debounced post-commit scheduling and retry in `src-tauri/src/db/artifacts/`. Add manifest-backed recovery snapshots with staged checks. Keep the existing pre-migration and stand-alone snapshot paths.
+3. Expose scoped artifact commands and typed status through `commands.rs`, the main-window capability and `src/native/artifacts.ts`. Verify using synthetic artifacts and the existing regression runner before stopping for owner review.
+
+The managed XLSX uses M11's all-time summary and current balances and inventory. M12a includes workbook format 1, recovery manifest format 1, and a profile UUID and restore generation. The existing stand-alone SQLite snapshot and pre-migration recovery copy remain usable. Recovery includes the embedded photographs and fiscal policy. The Rust restore service validates before activation and preserves the previously issued fiscal high-water marks. Restore activation is internal until M12d. [Architecture](ARCHITECTURE.md#m12a-export-publication-and-recovery) · [Artifact and M13 reader contracts](DATABASE.md#m12a-artifact-contracts)
+
+### M12a verification and reproduction
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test --manifest-path src-tauri/Cargo.toml --locked --offline --lib db::artifacts -- --nocapture
+VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000
+CARGO_BUILD_JOBS=2 cargo build --manifest-path src-tauri/Cargo.toml --locked --offline
+
+export GLF_M02_XVFB="$PWD/src-tauri/target/m08-verification/native-tools/usr/bin/Xvfb"
+export GLF_M02_WINDOW_ATTEMPTS=160 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+bash scripts/check-m02-native.sh --m12a-ipc
+bash scripts/check-m02-native.sh --m11-workspace
+python3 scripts/check-m11d-artifacts.py "$m11_report_folder"
+python3 scripts/check-doc-links.py
+git diff --check
+```
+
+- The focused Rust run passed all eight M12a tests. The cases exercised actual worksheets and SQLite images, WAL snapshot isolation, post-commit batching and restart catch-up, inaccessible output and blocked replacement, automatic retry, literal formula-like strings, large exact values, and stale publication across revisions and restore. The backup fixture recovered schema 12 at revision 2 from revision 3, including a synthetic PNG and fiscal settings. A corrupted image and an unsafe manifest path were both rejected without replacing the live database.
+- The full `scripts/check-m02.sh` command exited 0. It passed calendar and Obsidian contrast checks, Prettier, ESLint, TypeScript, 64 frontend tests in 27 files, the Vite build, Rust formatting, Clippy with warnings denied, 147 Rust tests and the unbundled Linux release build. The opt-in M11 performance test was ignored by the standard suite. Vitest emitted a worker shutdown timeout message before reporting all tests passed. Vite repeated the existing bundle size advisory.
+- The Linux development build and native IPC runner exited 0 under isolated Xvfb and WebKitGTK 2.54.4. The runner exercised the existing M02–M05a IPC, the five M12a commands and rejection of restore activation from the WebView. SQLite independently opened the stand-alone and recovery images while the source used WAL. Both reported DELETE journaling, `integrity_check = ok`, zero foreign-key errors, revision 3 and the exact synthetic PAN `000000012`.
+- The `--m11-workspace` release regression exited 0 with the background worker enabled. It exercised Overview, report drill-through, keyboard navigation and paginated customer previews. The generated workbook revision 58 matched the isolated source revision. The independent M11 artifact checker passed two PDF files, five PNG pages, all 52 references per PDF and customer-safe content. Use the reports directory printed by the runner as `m11_report_folder` for the checker.
+- LibreOffice Calc 26.8.3.1 opened the actual generated XLSX and converted it to ODS in an isolated local profile. Python's standard XML and SQLite readers checked all seven sheet names, revision 3, schema 12, restore generation 0, the literal formula-like customer name and NPR 20.01 due against the source's 2,001 paisa. Python also independently recomputed the backup image size and SHA-256. The first sandboxed Calc attempt produced no output. The isolated rerun with local socket access passed.
+- For Calc reproduction, use the managed database directory printed by the native runner as `artifact_dir`. Run the commands below, then open the converted `good-luck-footwear.ods`. The customer's due is in the `Customer Balances` sheet. The `Metadata` sheet shows revision 3.
+
+```sh
+inspection_dir=$(mktemp -d /tmp/glf-m12a-calc.XXXXXXXX)
+libreoffice "-env:UserInstallation=file://$inspection_dir/profile" --headless --convert-to ods --outdir "$inspection_dir" "$artifact_dir/exports/good-luck-footwear.xlsx"
+sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'SELECT party_id, amount_paisa FROM opening_accounts;'
+```
+
+The native obstruction test used Linux directory permissions and an occupied primary filename. Excel sharing locks, Windows and macOS behavior, physical external drives, full-device failures, and interrupted restore activation remain for later verification. All artifacts came from isolated synthetic profiles. The checkpoint is unstaged and uncommitted on `main` at `ce87692`. It includes the Rust artifact services, typed IPC, dependency lock, ignore rules, synthetic fixtures and documentation. The documentation check verified 229 local links and anchors. The staging area is empty. CAL-01 and CORR-01 remain open. The owner subsequently approved M12a and authorized the M12b–M12d sequence recorded above.
 
 ## M11 development checkpoint approval
 
-The owner approved the verified M11a–M11e work and authorized `Complete M11 dashboard, reporting and document exports` on GitHub `main`. The publication review checked the approved R09 scope and AC17–AC18 against the Linux verification report, including the 15 synthetic scenarios, independent SQLite reconciliation, native desktop regressions, inspected PDF and PNG output, and performance evidence. The read-only SQLite and document checks passed again on the retained M11e profile at revision 94. SQLite schema remains 12. CAL-01 and CORR-01 remain open, personal end-to-end acceptance remains at M15, and M12 awaits separate authorization. [M11e verification report](M11E_VERIFICATION.md)
+The owner approved the verified M11a–M11e work and authorized `Complete M11 dashboard, reporting and document exports` on GitHub `main`. The publication review checked the approved R09 scope and AC17–AC18 against the Linux verification report, including the 15 synthetic scenarios, independent SQLite reconciliation, native desktop regressions, inspected PDF and PNG output, and performance evidence. The read-only SQLite and document checks passed again on the retained M11e profile at revision 94. SQLite schema remains 12. CAL-01 and CORR-01 remain open, personal end-to-end acceptance remains at M15, and M12a was separately authorized after publication. [M11e verification report](M11E_VERIFICATION.md)
 
 ## M11e · Independent verification
 
@@ -977,7 +1068,7 @@ The approved checkpoint covers the desktop foundation and both Obsidian variants
 
 ## Next smallest task
 
-M11 has owner approval as a verified development checkpoint. M12 awaits separate owner authorization. CAL-01 and CORR-01 remain mandatory production release requirements, and the M08 business deferrals remain open. Personal end-to-end acceptance remains at M15. [CORR-01](CORR-01.md) · [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness)
+The M12e native regression and checkpoint review are in progress. CAL-01 and CORR-01 remain mandatory production release requirements, and the M08 business deferrals remain open. Personal end-to-end acceptance remains at M15. [CORR-01](CORR-01.md) · [CAL-01](ROADMAP.md#cal-01--production-calendar-readiness)
 
 ## Checkpoint template (update each session)
 - Current milestone/subtask and status:

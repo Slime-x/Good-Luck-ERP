@@ -223,7 +223,7 @@ pub(super) fn customer(
     })
 }
 
-pub(super) fn supplier(
+pub(in crate::db) fn supplier(
     db: &Connection,
     supplier_id: Uuid,
     at: i64,

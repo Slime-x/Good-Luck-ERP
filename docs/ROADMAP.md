@@ -78,3 +78,9 @@ M14 delivers and verifies CAL-01 before production deployment. The release gate 
 - Confirm the bundled calendar covers the planned production posting dates and review the next verified extension before deploying near the current end date.
 - Implement a clear warning before coverage expires, based on the Nepal business date. Show the last supported date in BS and AD and tell the operator how to update. Test behavior before and during the warning period, at expiry and after an update.
 - Document and test the safe calendar update through a versioned release. Verify source evidence, preserve existing calendar rows and transaction dates, take a pre-update backup, and demonstrate installation and recovery on a separate test copy. [Calendar evidence and maintainer procedure](DATABASE.md#calendar-evidence-and-updates)
+
+## M12 stage gates
+
+- M12a delivers revision-bound snapshots, background workbook publication and retry, backup verification, staged recovery and typed status for R10, AC19 and AC20. Stop after verification and request High reasoning.
+- With renewed authorization and High reasoning, verify M12b automatic Excel exports with the comprehensive raw and readable sheets, M12c local and external backup management, and M12d guided restore and Overview integration in sequence. Stop after M12d and request Very High reasoning.
+- M12e completed the separately authorized synthetic artifact reconciliation, disaster-recovery, native and performance review on Linux. The owner approved M12 as a development checkpoint for GitHub `main`. M13 requires separate authorization. [M12e verification report](M12E_VERIFICATION.md) · [M12a handover](STATUS.md#m12a--export-and-recovery-foundation)

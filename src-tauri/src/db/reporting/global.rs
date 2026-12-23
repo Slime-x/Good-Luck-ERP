@@ -75,7 +75,11 @@ pub struct WageCoverage {
     pub covered_pairs: String,
 }
 
-fn read(db: &Connection, bounds: &ReportBounds, view: LedgerView) -> Result<GlobalLedger> {
+pub(in crate::db) fn read(
+    db: &Connection,
+    bounds: &ReportBounds,
+    view: LedgerView,
+) -> Result<GlobalLedger> {
     let from_date = bounds.from_date.map(|date| date.to_string());
     let through_date = bounds.through_date.map(|date| date.to_string());
     let wage_period = WagePeriod {

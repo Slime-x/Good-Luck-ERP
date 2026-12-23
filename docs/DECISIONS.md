@@ -242,4 +242,27 @@ The owner authorized M11e independent verification, including defect fixes and r
 
 ## M11 development checkpoint approval · 2026-12-21
 
-The owner approved M11 as a verified development checkpoint and authorized committing and pushing `Complete M11 dashboard, reporting and document exports` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Personal end-to-end acceptance remains deferred to M15. M12 awaits separate authorization. [Checkpoint review](STATUS.md#m11-development-checkpoint-approval)
+The owner approved M11 as a verified development checkpoint and authorized committing and pushing `Complete M11 dashboard, reporting and document exports` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Personal end-to-end acceptance remains deferred to M15. M12a was separately authorized after publication. [Checkpoint review](STATUS.md#m11-development-checkpoint-approval)
+
+## M12a foundation choices · 2026-12-21
+
+The owner authorized M12a only after publication of M11. The five-stage gate in the roadmap supersedes the earlier single M12 checkpoint. SQLite remains authoritative and the M11 projections supply workbook report values. The local database identity lives beside SQLite and advances its restore generation before activation, so the same numeric revision in two generations can never make an older job current. This keeps migration 0012 as the latest schema change.
+
+- The worker batches commits with a 750 ms default quiet period and a five-second maximum batch delay. It attempts export on each launch and retries failures after two seconds, with backoff up to 30 seconds. The default managed destination is the database directory's `exports/` folder. User-selected destinations and debounce settings are part of M12b.
+- XLSX writing uses pinned `rust_xlsxwriter` 0.106.0. Calamine 0.40.0 reads each staged workbook independently before publication. Both are Rust libraries and run locally without Office or a network connection. The Cargo lockfile records their transitive dependencies. [Writer documentation](https://docs.rs/rust_xlsxwriter/0.106.0/rust_xlsxwriter/) · [Reader documentation](https://docs.rs/calamine/0.40.0/calamine/)
+- The managed recovery format starts with a directory, a strict JSON manifest and one bounded SQLite image. The existing SHA-256 dependency gives a file integrity check. SQLite already stores the catalogue PNGs and fiscal policy, so the backup includes them once. The stand-alone image and existing pre-migration snapshots retain their separate recovery path. Backup policy, desktop settings and external destinations are M12c work. [Artifact contracts](DATABASE.md#m12a-artifact-contracts)
+
+## M12b–M12d authorization
+
+The owner approved M12a and authorized M12b, M12c and M12d sequentially, with a separate verification and documentation checkpoint after each. M12b uses workbook format 2 and keeps the exact decimal-string contract. Existing folders are entered by path in the export panel. Stop after M12d and request Very High reasoning before any independent M12e review.
+
+- M12c defaults to one backup per 24 hours of elapsed time since the last verified copy and retains 14 automatic versions per configured destination. The app checks the schedule while running and uses a persisted drive marker for external delivery. Safety and manual copies fall outside automatic retention. Shell theme and in-database business settings travel with the backup. Delivery destinations and workspace navigation are installation preferences.
+- M12d prepares a verified safety copy before requesting confirmation. A prepared restore becomes stale after any intervening database commit or restore. SQLite owns activation and fiscal reference preservation. The desktop starts a fresh Overview and clears cached transaction views after activation.
+
+## M12e independent verification authorization · 2026-12-23
+
+The owner authorized the independent R10, AC19 and AC20 review after the verified M12d checkpoint. The work includes reproduced defects, focused regression tests, the native regression, and isolated failures and interruptions. The external delivery receipt records historical success and triggers a full verification of that copy after startup or reconnect before the app clears the external error. The workbook worker resolves the current export settings after coalescing pending wakeups. The approved accounting rules, schema, CAL-01 and CORR-01 gates continue to apply. Publication and M13 require separate authorization. [Verification report](M12E_VERIFICATION.md)
+
+## M12 development checkpoint approval · 2026-12-23
+
+The owner approved M12 as a verified development checkpoint and authorized committing and pushing `Complete M12 automatic exports, backups and recovery` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Personal end-to-end acceptance remains deferred to M15. M13 requires separate authorization. [Checkpoint review](STATUS.md#m12e--independent-verification-complete-on-linux)

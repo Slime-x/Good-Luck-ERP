@@ -148,16 +148,25 @@ fn ac01_failed_migration_rolls_back_ddl_and_data() {
     ));
     assert_eq!(migration::verify_image(&conn).unwrap(), 1);
     assert_eq!(revision(&conn).unwrap(), 1);
-    assert_eq!(names(dir.path()).len(), 1);
+    let [pre_failure]: [String; 1] = names(dir.path()).try_into().unwrap();
+    let independent = open_connection(
+        &dir.path().join("backups").join(&pre_failure),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(migration::verify_image(&independent).unwrap(), 1);
+    assert_eq!(revision(&independent).unwrap(), 1);
+    drop(independent);
     drop(conn);
-    assert_eq!(
-        Database::open(dir.path())
-            .unwrap()
-            .status()
-            .unwrap()
-            .schema_version,
-        12
-    );
+
+    let db = Database::open(dir.path()).unwrap();
+    assert_eq!(db.status().unwrap().schema_version, 12);
+    run(&db, &request("2026-07-17", "D")).unwrap();
+    let recovery = db.restore_snapshot(&pre_failure).unwrap();
+    assert_eq!(recovery.data_revision, "2");
+    assert_eq!(db.status().unwrap().schema_version, 12);
+    assert_eq!(db.status().unwrap().data_revision, "1");
+    migration::verify_integrity(&db.connection().unwrap()).unwrap();
 }
 
 #[test]
@@ -894,6 +903,7 @@ fn ac01_ac15_m04_upgrades_populated_schema_3_and_restores_it() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     migration::upgrade(
@@ -1010,6 +1020,7 @@ fn ac01_ac15_m05_migrates_populated_schema_4_and_recovers_after_failed_ddl() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     migration::upgrade(
@@ -1107,6 +1118,7 @@ fn ac01_ac15_m06_upgrades_and_restores_populated_m05_database() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let create = |data| {
@@ -1218,6 +1230,7 @@ fn ac01_ac15_m07_upgrades_populated_m06_and_replays_legacy_dispatch() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let create = |data| {
@@ -1378,6 +1391,7 @@ fn ac01_ac15_m07e_upgrades_and_restores_schema_7_receipt_history() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let create = |data| {
@@ -1474,6 +1488,7 @@ fn ac01_ac15_m08a_upgrades_and_restores_sealed_schema_8_receipt_and_allocation()
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let create = |data| {
@@ -1572,6 +1587,7 @@ fn ac01_ac14_m09a_preserves_schema_10_on_rollback_and_upgrade() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let create = |data| {
@@ -1710,6 +1726,7 @@ fn ac01_ac15_m10a_upgrades_and_restores_populated_schema_11() {
     let legacy = Database {
         connection: Mutex::new(connection),
         directory: dir.path().to_owned(),
+        artifacts: super::artifacts::Artifacts::default(),
         _instance_lock: File::create(dir.path().join("instance.lock")).unwrap(),
     };
     let supplier = legacy.write_master(&serde_json::from_value(json!({

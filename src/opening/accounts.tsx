@@ -1,3 +1,5 @@
+import { ExcelExports } from '../artifacts/exports'
+import { BackupManagement } from '../artifacts/backups'
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
 import { useList, useQuery, type RecordOf } from '../master/data'
@@ -32,6 +34,8 @@ export function OpeningAccounts() {
   return (
     <>
       <Heading title="Data & backups" />
+      <ExcelExports />
+      <BackupManagement />
       <Section title="Opening accounts">
         <Load queries={[customers, suppliers, locations]}>
           {() => {

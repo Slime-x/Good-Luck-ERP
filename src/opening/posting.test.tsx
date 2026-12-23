@@ -1,3 +1,4 @@
+import { restoreDraftCheck } from '../native/artifacts'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -41,6 +42,9 @@ it('guards an unposted review even when it was prepared entirely from defaults',
   const close = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(close)
   expect(close.defaultPrevented).toBe(true)
+  expect(
+    window.dispatchEvent(new Event(restoreDraftCheck, { cancelable: true })),
+  ).toBe(false)
 })
 
 it('converts an edited business date when switching calendars and keeps it in review', async () => {

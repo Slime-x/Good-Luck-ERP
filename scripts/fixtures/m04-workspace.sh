@@ -40,10 +40,12 @@ check_opening_workflows() {
   "$xapp" resize 1360 860
   m04_open_module d a t a
   selected 'Data & backups'
-  click_named Customer
+  focus_review_control 'Customer$' 70
+  type_keys space
   type_keys d e m o Return
   expect_window 'Enter opening balance'
-  click_named 'Enter opening balance'
+  focus_review_control 'Enter opening balance$' 70
+  type_keys Return
   expect_window 'dialog Enter opening balance'
   m04_replace 'Business date' 2 0 8 3 minus 0 4 minus 0 1
   click_named 'Customer due (NPR)'

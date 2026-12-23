@@ -1,3 +1,4 @@
+import { restoreDraftCheck } from '../native/artifacts'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   getCurrentWindow,
@@ -163,6 +164,14 @@ export function DraftDialog({
     }
     window.addEventListener('beforeunload', guard)
     return () => window.removeEventListener('beforeunload', guard)
+  }, [hasDraft, busy])
+
+  useEffect(() => {
+    function protectRestore(event: Event) {
+      if (saving.current || hasDraft || busy) event.preventDefault()
+    }
+    window.addEventListener(restoreDraftCheck, protectRestore)
+    return () => window.removeEventListener(restoreDraftCheck, protectRestore)
   }, [hasDraft, busy])
 
   const protectWindow = useEffectEvent((event: CloseRequestedEvent) => {

@@ -387,3 +387,29 @@ The focused UI regressions cover preserved manual allocations when a payment dat
 | 15 · Large reports and confidentiality | AC17–18 | Check a multi-page customer statement and internal ledger in the preview, rendered PDFs and PNG pages. Extract reference counts, headings, page numbers and metadata. Exercise customer-safe fields separately. Measure native responsiveness on 5,760 customer activity rows. |
 
 Run `bash scripts/check-m02-native.sh --m11e` and the read-only `scripts/check-m11e-reconciliation.py` against the isolated profile it prints. See the [verification report](M11E_VERIFICATION.md) for the independent figures and full Linux test commands.
+
+## M12a export and recovery foundation checks
+
+- AC19. Keep a read-only WAL view open during a new commit and independently read the workbook's bound revision. Verify startup catch-up, coalesced posts, identical-request replay, and unaffected database writes when workbook delivery fails. Obstruct the managed destination and primary filename to exercise retry, previous usable content and alternate publication. Delay a candidate across newer revision publication and restore activation.
+- AC19. Reopen the XLSX through Calamine, check metadata and headers, and verify exact decimal text and names starting with `=`, `+`, `-` and `@` remain literal. File failures change export status independently of committed business history.
+- AC20 and AC15. Open a generated SQLite snapshot while the source uses WAL. Verify the manifest, leading-zero synthetic PAN, embedded photo and fiscal policy. Reject a modified database image and an unsafe manifest path. Restore a verified older synthetic image and check its revision, safe recovery copy and new publication generation. The existing migration and fiscal high-water regression tests exercise the shared restore path.
+- Run the native `--m12a-ipc` mode in an isolated Linux profile to check the allowed commands, rejected activation request, background export, recovery manifest, and SQLite CLI integrity and foreign keys for both generated images. [Commands and results](STATUS.md#m12a--export-and-recovery-foundation)
+
+## M12b workbook checks
+
+The Linux artifact IPC fixture generates format 2 in the managed and selected export paths. `scripts/check-m12-workbook.py` reads the XLSX ZIP and worksheet XML independently, checks that no formula cells were generated, and compares the raw synthetic PAN, revision and readable due with SQLite. Calamine and LibreOffice exercise the workbook reader and Office interoperability paths. The Rust tests regenerate after restart, reject stale publication and keep the last usable workbook across destination failures.
+
+## M12c backup checks
+
+Use the synthetic Rust retention fixture to advance the scheduler clock, mount and remove a temporary directory, and check separate local and external status. Reconnect the original marked directory, verify the staged settings and SQLite image, and verify that the retained manual backup survives automatic pruning. The native `--m12c-ipc` mode runs the scoped backup commands and compares the complete SQLite image in the local and external bundles. Use an isolated profile throughout.
+
+## M12d restore checks
+
+- The Rust guided-restore test prepares a real backup, cancels one token, rejects a stale review after another committed write and rejects incorrect confirmation text. It then restores the older revision and independently verifies the safety bundle and new restore generation. The AC15 regression checks reference high-water marks and invalid or failed replacements.
+- The UI draft guard test verifies that an unposted transaction review cancels the restore readiness event. The isolated native `--m12d-ipc` fixture checks the typed preview, a stale confirmation, actual activation and regenerated workbook. The `--m12d-workspace` fixture exercises the production release dialog and returns to Overview on the restored generation.
+
+## M12e independent verification
+
+The cross-module fixture compares 58 generated worksheets and three standalone images against the restored live SQLite data. The workbook check uses raw OOXML and an independent accounting and stock oracle. The LibreOffice check opens, edits, saves and reopens a copy and compares the managed XLSX and logical SQLite contents before and after. The standalone images and manifest inventory are checked separately.
+
+The Linux fault fixture injects ENOSPC on the export and external-copy flush paths, obstructs the primary export name, and uses SIGKILL at a staged export and before the fourth write to the live restore destination WAL. The Rust cases inject a rejected atomic replacement, release a delayed workbook after a restore, reject a corrupt copy on restart and reconnect, exercise destination changes during debounce, and restore a pre-failure migration image. The release workspace operates both themes. The performance run uses a populated, independently named synthetic profile. [Commands, outcomes and limitations](M12E_VERIFICATION.md)

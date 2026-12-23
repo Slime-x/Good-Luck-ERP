@@ -368,3 +368,66 @@ Each command opens a read-only SQLite connection and reads the revision first in
 The summary includes up to eight latest business activity references with their final audit action and BS/AD dates. This current section is independent of the selected activity period. The version 1 global ledger read `reporting_global_ledger` accepts a view and a report period. It returns dispatches, customer activity with dated allocation effects, supplier and material transactions, production, wage cash, packing cash or settlement coverage. Customer activity carries the immutable event `sequence` and `revision` as strings for exact same-day order. Supplier display names and wage coverage counts are read inside the same snapshot. Existing postings remain authoritative.
 
 `save_report_files` accepts one base64 PDF or an ordered set of base64 PNG pages from the local renderer. The command checks the format signatures and aggregate size and writes fixed filenames inside an app-managed report subdirectory. The schema remains 12. The customer statement model allows the selected customer's display name, collection location, statement dates, financial activity including advance used, and running balances. The separate internal model can include estimates, unknown-cost exposure and audit columns. [Independent confidentiality checks](M11E_VERIFICATION.md)
+
+## M12a artifact contracts
+
+Schema remains 12. The application-managed database directory is under the Tauri local app data path. The live database uses WAL. The local `database-origin.json` holds a UUID `databaseId` and unsigned 32-bit `restoreGeneration`. The UUID identifies the managed profile and remains stable on reopen. Restoring any supported image reserves the next generation under the destination profile's UUID. Older source metadata remains available on the backup. The sidecar is local coordination state. It is created on first use of an artifact service.
+
+### Workbook format 1 foundation
+
+The primary workbook is `exports/good-luck-footwear.xlsx` within the database directory. A fallback filename includes the database UUID, generation, revision and a unique suffix. The first sheet is `Metadata` with `Key` and `Value` columns and these keys.
+
+| Key | Value |
+|---|---|
+| `exportFormatVersion` | Decimal text identifying the workbook layout. The M12a foundation uses `1`. |
+| `schemaVersion` | SQLite schema version in decimal text. |
+| `dataRevision` | Canonical nonnegative SQLite revision in decimal text. Compare with an exact integer parser. |
+| `databaseId` | Stable managed profile UUID. |
+| `restoreGeneration` | Nonnegative restore generation in decimal text. |
+| `generatedAtUtc` | RFC 3339 UTC timestamp captured when the read view is pinned. |
+
+Within one database UUID, compare generation first and then revision. A higher generation may hold a lower data revision. Revisions from different database UUIDs are incomparable. Use the timestamp for display. IPC and manifest metadata use the same values with `origin: { databaseId, restoreGeneration }`, numeric schema and generation values, and text revision and timestamp.
+
+Foundation sheets are `Overview`, `Customer Balances`, `Regional Balances`, `Supplier Balances`, `Finished Stock` and `Material Stock`. They use M11's all-time activity and current balance and stock projections. Header row 1 carries display labels. UUID columns identify customer, supplier, article, colour and material records. A colour belongs to its article UUID. Customer rows carry the collection location label and one assigned region. Amounts use fixed two-place NPR text, material quantities use fixed six-place unit text, and whole-pair and carton counts use integer text. Explicit string cells preserve exact values and literal user-entered text. The full raw tables, ledgers and import field mapping are reserved for the M12b workbook contract before M13.
+
+### SQLite transfer and recovery
+
+`create_database_snapshot` retains its existing `{ name, schemaVersion, dataRevision }` response. It publishes a stand-alone `backups/erp-v####-rREV-UUID.sqlite3` using SQLite's backup API and DELETE journaling. A reader can validate application ID `0x474C4645`, `PRAGMA user_version`, and `data_state.revision` from the image alone. Use the schema's stable record identities and integer units. The stand-alone format carries the revision in the image. Use workbook or recovery metadata for origin and generation ordering across restores.
+
+Recovery format 1 lives under `recovery/backup-UUID/`. Its `manifest.json` contains `backupFormatVersion`, `backupId`, `metadata`, and a `files` array with one `{ name, sizeBytes, sha256 }` entry. The fixed file name is `database.sqlite3`, the size is in bytes, and the hash is lower-case hexadecimal. The 4 GiB image and 16 KiB metadata limits apply. The manifest and image are regular files and the directory may contain only those two entries. Restore stages the database separately, checks the staged size and checksum against the manifest, validates schema, integrity, foreign keys and accounting/audit history, and reuses the existing migration, fiscal counter and safety snapshot logic. The digest detects file changes against the manifest. SQLite and application checks independently validate its contents.
+
+| Main-window IPC | Response and scope |
+| --- | --- |
+| `artifact_export_status` | Live snapshot metadata when available and latest worker state with phase, attempt count, last primary publication, alternate and failure. Compare origin and revision to determine if the workbook is current. |
+| `queue_artifact_export` | Acknowledges a background wakeup through the same debounce and ordering rules. |
+| `artifact_backup_status` | Whether backup creation is running, the last verified local creation and latest creation failure code for the current process. |
+| `create_recovery_backup` | The manifest of a verified new app-managed recovery folder. |
+| `verify_recovery_backup` | The verified manifest for a supplied managed backup UUID. |
+
+Workbook and backup attempt status are process-local. Existing manifests and files remain available across restarts. Startup schedules a fresh workbook from the latest committed revision. The capability accepts a backup UUID and uses fixed managed paths. The UI has no restore activation command in M12a. Desktop preferences, automatic backup policy, external targets and backup history UI are scheduled for M12c. [Verification and handover](STATUS.md#m12a--export-and-recovery-foundation)
+
+## M12b workbook format 2
+
+The metadata keys and revision ordering from M12a carry forward. Version 2 adds Sales History, Customer Ledger, Supplier Ledger, Shoe Production, Upper Production and Department Payments. The readable sheets use the same M11 projections as desktop reports. The existing Overview carries all-time sales and realised estimates, packing adjustment and unpaid production totals. Inventory reports carry the current stock and low-stock flags.
+
+Raw sheets have a stable `Dnn` prefix and a shortened source table name. The fixed ordered table list is in [workbook_data.rs](../src-tauri/src/db/artifacts/workbook_data.rs). Header names are SQLite columns. The Audit sheet joins the audit revision to its posted UTC timestamp. Master/entity UUIDs and posted event UUIDs identify business records. A revision identifies the write and joins its headers, lines, allocations, movements and audit. Multi-line keys also include their stored position or target ID. The [SQLite schema guide](DATABASE.md) describes each documented relationship. Raw sheets omit database internals such as fingerprints and photograph bytes.
+
+Raw integers are decimal strings in their original units, including paisa and quantity millionths. Blank nullable cells represent absent values. Readable report amounts use fixed-scale decimal text, avoiding Excel's numeric precision limit. Long raw text beyond the Excel cell limit is held in the Long Text sheet. Join its sheet name, one-based spreadsheet row and column header, then concatenate parts in numeric order. Formula-like text is written as a string throughout.
+
+The Data & backups workspace accepts an existing folder path or the managed default and a delay of 1–5,000 ms. Settings are saved locally in `export-settings.json`. The worker switches destinations between attempts, coalesces writes and retries using a fresh snapshot. Export now wakes the same worker. Restart schedules a new export with persisted settings and the latest committed revision.
+
+## M12c recovery format 2 and scheduling
+
+A version 2 bundle has `manifest.json`, `database.sqlite3` and `settings.json`. The file inventory covers the latter two with byte counts and SHA-256 hashes. The SQLite image already contains the catalogue photographs and fiscal configuration. The settings file stores the shell theme when available. Export and external-drive destinations and workspace tabs belong to the current installation. Version 1 bundles continue to verify with their single database file. Stand-alone SQLite transfer and legacy pre-migration snapshots remain under `backups/`.
+
+The automatic schedule checks every 15 seconds while the app runs. The default local interval is 24 hours and the default retention is 14 automatic versions. Data & backups accepts intervals from 1 to 720 hours and retention from 1 to 365 copies. Manual and safety versions use separate directory names. Retention prunes only automatic copies after a newly verified copy exists. The same policy applies to automatic external copies from this profile. Backup history lists local recovery versions and the existing stand-alone snapshot history.
+
+An explicitly selected external folder receives a dedicated recovery subdirectory and a destination UUID marker. Automatic delivery requires the configured canonical directory and its matching marker. A disconnected drive leaves the verified local copy and independent external failure status. The delivery receipt preserves the last external success across restarts. When the destination returns, the app retries the latest verified local bundle. A pending external copy uses its own temporary directory, verifies the copied inventory and publishes the version only after all files are complete.
+
+## M12d guided restore contract
+
+`prepare_recovery_restore` takes a managed recovery UUID and its local or external location, or a recognized stand-alone snapshot name. Rust stages and verifies the selected image and any settings, then creates a verified local safety bundle. The preview returns the selected backup identity, date, schema and revision, the active database path and revision, and the safety backup manifest. The stage remains in a private temporary file bound to one token.
+
+`confirm_recovery_restore` requires that token and the exact confirmation text `RESTORE`. It verifies the safety bundle again and compares the reviewed active identity, restore generation, schema and revision at the same write boundary that activates the staged SQLite image. Later writes invalidate the review. The SQLite backup API performs activation as a destination transaction. The local generation advances before replacement, so a failed or interrupted replacement can leave a generation gap. A committed restore preserves the fiscal counter high-water marks and schedules a workbook for the new generation. `cancel_recovery_restore` releases the prepared stage.
+
+For an authorized restore, finish or discard open transaction drafts. In **Data & backups**, choose **Review restore** beside the required backup. Compare its date, revision and schema with the current database and check the safety backup identity. Type `RESTORE` and select **Restore database**. The workspace returns to Overview and refreshes its data and artifact status. Theme settings are applied when the source includes a verified theme. The local installation keeps its configured delivery paths. To recover the state from just before restore, select the recorded safety backup through the same workflow.
