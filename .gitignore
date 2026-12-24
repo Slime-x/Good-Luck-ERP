@@ -45,3 +45,6 @@ database-origin.json
 *.csv
 *.tsv
 *.pdf
+
+# Static viewer output
+/viewer/dist/

@@ -413,3 +413,15 @@ Use the synthetic Rust retention fixture to advance the scheduler clock, mount a
 The cross-module fixture compares 58 generated worksheets and three standalone images against the restored live SQLite data. The workbook check uses raw OOXML and an independent accounting and stock oracle. The LibreOffice check opens, edits, saves and reopens a copy and compares the managed XLSX and logical SQLite contents before and after. The standalone images and manifest inventory are checked separately.
 
 The Linux fault fixture injects ENOSPC on the export and external-copy flush paths, obstructs the primary export name, and uses SIGKILL at a staged export and before the fourth write to the live restore destination WAL. The Rust cases inject a rejected atomic replacement, release a delayed workbook after a restore, reject a corrupt copy on restart and reconnect, exercise destination changes during debounce, and restore a pre-failure migration image. The release workspace operates both themes. The performance run uses a populated, independently named synthetic profile. [Commands, outcomes and limitations](M12E_VERIFICATION.md)
+
+## M13a local import and projections
+
+The R10 and AC21 foundation checks use native M12 exports from the shared M11 reporting fixture and the independent M12 reconciliation. `npm run viewer:test` validates both file formats against the same expected figures when `GLF_M13_FIXTURE` points to the generated profile. The suite compares exact raw data, report periods, ledger balances and stock. It checks invalid records, unsupported files, resource limits, worker cancellation and retention of the active dataset. The separate Chromium check exercises the production worker and WASM, replacement, clearing and local asset requests. Responsive, offline and expanded platform cases remain assigned to later stages. [Commands and evidence](M13A_VERIFICATION.md)
+
+## M13b–M13d controlled viewer checks
+
+AC21 stage checks cover both Obsidian themes, keyboard import and clearing, responsive layout at 390 × 844 and 360 × 800, matching paginated reports from both export formats, BS and AD period behavior, and SQLite photo decoding. The production offline check verifies local workbook and snapshot imports, report use, cached reopening and an update that waits for existing tabs. The cache inspection compares actual keys against the build asset list. [Commands and results](M13BCD_VERIFICATION.md)
+
+## M13e independent acceptance
+
+The synthetic M12 fixture exercises all fifteen parity checks against desktop IPC and independent source arithmetic. The browser review covers the actual CSP-enabled production build in Chromium, Firefox and Linux WebKit, with documented viewport and touch emulation. The fixture runner checks rejected replacements, literal markup, exact data, local browser requests, storage, offline reopening and update recovery. The large Chromium run samples the local renderer responsiveness and browser-process memory. [Independent results and reproduction](M13E_VERIFICATION.md)

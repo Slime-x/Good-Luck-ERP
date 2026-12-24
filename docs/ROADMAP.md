@@ -84,3 +84,9 @@ M14 delivers and verifies CAL-01 before production deployment. The release gate 
 - M12a delivers revision-bound snapshots, background workbook publication and retry, backup verification, staged recovery and typed status for R10, AC19 and AC20. Stop after verification and request High reasoning.
 - With renewed authorization and High reasoning, verify M12b automatic Excel exports with the comprehensive raw and readable sheets, M12c local and external backup management, and M12d guided restore and Overview integration in sequence. Stop after M12d and request Very High reasoning.
 - M12e completed the separately authorized synthetic artifact reconciliation, disaster-recovery, native and performance review on Linux. The owner approved M12 as a development checkpoint for GitHub `main`. M13 requires separate authorization. [M12e verification report](M12E_VERIFICATION.md) · [M12a handover](STATUS.md#m12a--export-and-recovery-foundation)
+
+### M13 controlled viewer stages
+
+1. M13a covers schema-12 SQLite and workbook-format-2 imports, worker isolation, validation, exact read-only projections and shared desktop golden fixtures. The owner approved this completed stage and authorized M13b–M13d in sequence. [R10 and AC21 evidence](M13A_VERIFICATION.md)
+2. M13b covers the responsive Obsidian interface, local import and snapshot status. M13c covers the owner-facing report screens and navigation.
+3. M13d covers offline application assets, static-host integration and usage instructions. M13e covers independent release, platform, network, storage and parity verification.

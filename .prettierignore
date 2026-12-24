@@ -7,3 +7,5 @@
 /.cargo-cache/
 /dist/
 /coverage/
+/viewer/dist/
+/viewer/src/contract.generated.ts

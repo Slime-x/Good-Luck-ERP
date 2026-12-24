@@ -266,3 +266,24 @@ The owner authorized the independent R10, AC19 and AC20 review after the verifie
 ## M12 development checkpoint approval · 2026-12-23
 
 The owner approved M12 as a verified development checkpoint and authorized committing and pushing `Complete M12 automatic exports, backups and recovery` to GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Personal end-to-end acceptance remains deferred to M15. M13 requires separate authorization. [Checkpoint review](STATUS.md#m12e--independent-verification-complete-on-linux)
+
+## M13a viewer import foundation · 2026-12-23
+
+The owner authorized M13a only from published M12 at `8600b30`. The static React and TypeScript build lives in `viewer/` and uses its own Vite config. There is no desktop IPC dependency. The initial import contract is exact SQLite schema 12 and M12 workbook format 2. Standalone SQLite origin, restore generation and export time are represented as unavailable because the M12 image omits them. The viewer preserves stored posting times separately from business dates and export time.
+
+The npm lock pins SQLite WASM 3.55.0-build1, zip.js 2.28.1 and Saxes 6.0.0. The readers use one common `bigint` record and projection model. Current and date-bounded projections follow M11's effective activity, recorded allocations and stock effects, explicit wage coverage and once-only packing adjustment. Calendar data and table definitions are generated from the pinned desktop sources. The loader uses a disposable worker per attempt and retains one active dataset in memory. [SQLite WASM API](https://sqlite.org/wasm/doc/trunk/api-oo1.md) · [ZIP reader](https://gildas-lormeau.github.io/zip.js/api/classes/ZipReader.html) · [Import limits and evidence](M13A_VERIFICATION.md)
+
+## M13b–M13d controlled continuation
+
+The owner approved M13a and authorized M13b, M13c and M13d in sequence, with verification and documentation between stages. The authorization ends at the M13d local build. The viewer uses shared Obsidian tokens and stores only its theme preference. All imported data remains in its worker and transient page state. Snapshot age is stated as potentially outdated without inferring desktop synchronization or using the file modification time. [Stage review](M13BCD_VERIFICATION.md)
+
+M13d uses the default service-worker update lifecycle. A prepared update waits for existing viewer tabs to close and activates with a clean in-memory view. A scope-specific cache holds the build-time allowlist of code, fonts, install icons, manifest and WASM. Chromium verified offline reopening and update activation under CSP. [Offline lifecycle and static host options](VIEWER_GUIDE.md#static-hosting-for-a-separately-approved-release)
+
+## M13e independent viewer review · 2026-12-24
+
+The owner authorized independent R10 and AC21 verification, including fixes backed by regressions. A failed app update removes its incomplete cache. An offline reopen reuses the current service-worker registration, and explicit checks for newer builds use the online state. The phone layout uses a labelled module selector and material reports show below-minimum and negative-stock alerts independently. The format contract remains M12 workbook format 2 and standalone SQLite schema 12. Physical mobile verification, CAL-01, CORR-01 and the M15 acceptance gates remain open. [Independent verification](M13E_VERIFICATION.md)
+
+
+## M13 development checkpoint approval · 2026-12-24
+
+The owner approved the verified M13 checkpoint and authorized committing and pushing `Complete M13 offline read-only ERP web viewer` to GitHub `main`. The approval covers the R10 and AC21 development evidence. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Physical iPhone Safari and Android verification remain pending. Personal end-to-end acceptance remains deferred to M15. Public website deployment and M14 require separate authorization. [Checkpoint evidence](M13E_VERIFICATION.md)

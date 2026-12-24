@@ -15,16 +15,24 @@
     "lint": "eslint src vite.config.ts --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "viewer:dev": "vite --config viewer/vite.config.ts",
+    "viewer:build": "tsc -p viewer/tsconfig.json && vite build --config viewer/vite.config.ts",
+    "viewer:preview": "vite preview --config viewer/vite.config.ts",
+    "viewer:test": "vitest run --config viewer/vitest.config.ts",
+    "viewer:lint": "eslint \"viewer/**/*.{ts,tsx}\" --max-warnings 0"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@tauri-apps/api": "2.13.0",
+    "@zip.js/zip.js": "2.28.1",
     "clsx": "^2.1.1",
     "jspdf": "4.2.1",
     "lucide-react": "1.85.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "saxes": "6.0.0",
     "tailwind-merge": "^3.0.0"
   },
   "devDependencies": {

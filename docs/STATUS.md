@@ -1,6 +1,42 @@
 # Persistent project status
 
-Last updated 23 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 and M10 are published. M11 is published. M12a–M12e are verified on Linux and the owner approved the M12 development checkpoint for GitHub `main`. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+Last updated 24 December 2026. **M00–M07 and the owner-approved M08 subset are published. M09 and M10 are published. M11 and M12 are published. M13 is an owner-approved development checkpoint, verified for the recorded Linux desktop and browser scope. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also blocks real-data migration. Final owner-operated acceptance is deferred to M15.**
+
+## M13e · Independent viewer checkpoint verified
+
+Fresh native revision-101 workbook and SQLite exports reconcile across all 15 R10 and AC21 parity checks. The production build passed Chromium 159, Firefox 159 and Linux WebKit 27.2. Chromium touch and desktop browser viewport emulation cover phone-sized layouts. No physical mobile device was used. With the local listener disconnected, all three browsers reopened the app and imported both formats from local files. Browser and server traces showed only application asset traffic and local photo object URLs. Browser storage held no imported business data.
+
+The review fixed failed update-cache cleanup, offline registration reuse, cropped mobile navigation, and the case where a negative material also qualifies for the below-minimum warning. Chromium opened 38,152 matching stress fixture rows in 4.48 seconds from XLSX and 1.89 seconds from SQLite. Peak process-tree PSS was 703.8 MiB and 736.8 MiB, respectively. These are Linux measurements. The native large transfer action exceeded its review window. The performance SQLite image was made with the SQLite backup API and independently reconciled to the native workbook.
+
+All seven fixture-backed viewer tests, lint, type checking, formatting, the viewer production build and the full automated desktop regression passed. The native M01–M12 review completed its recorded modes, with the interrupted cumulative case covered by separate accounting and dispatch confirmations. Migration 0012 is unchanged. The local build is in `viewer/dist/`. [Report, screenshots, exact commands and remaining platform limits](M13E_VERIFICATION.md)
+
+The owner approved M13 as a verified development checkpoint and authorized `Complete M13 offline read-only ERP web viewer` on GitHub `main`. The publication review matched R10 and AC21 to the local read-only imports, exact parity, invalid-file checks, and browser privacy and offline evidence. The recorded mobile evidence covers emulation. Physical iPhone Safari and Android verification remain pending. Personal end-to-end acceptance remains deferred to M15. CAL-01 and CORR-01 remain mandatory production release requirements. Website deployment and M14 require separate authorization.
+
+## M13d · Offline production build verified
+
+The local artifact is `viewer/dist/`, approximately 1.8 MiB. The final Chromium 159 production checks passed under the generated CSP. Chromium reopened the app at a nested localhost path with network access disabled, imported both formats locally, opened a report, and cleared data. The update fixture kept revision 101 loaded while the new app version waited, then verified activation and older cache removal after the open tabs closed. The ten cache keys were application assets. The theme preference was the only page setting persisted in the online test.
+
+Viewer lint, TypeScript, production build, formatting, generated-contract and link checks passed. All seven fixture-backed viewer tests passed. `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` exited 0 with 64 frontend and 153 Rust tests, Clippy and the unbundled Linux release build. No migration was added. [Commands and evidence](M13BCD_VERIFICATION.md#m13d-offline-integration) · [Owner guide](VIEWER_GUIDE.md)
+
+The checkpoint is local, unstaged and uncommitted on `main` from `8600b30`. Review title proposed for the completed local scope is `Complete M13a–M13d viewer, reports and offline integration`. The M13d checkpoint was reviewed and the owner subsequently authorized M13e. CAL-01 and CORR-01 remain open. Personal and physical iPhone acceptance stay at M15.
+
+## M13c · Business report views verified
+
+Overview, Customers, Catalogue, Production & wages, Suppliers & materials and Reports now read exact projection pages through the local worker. Supported dates and fiscal boundaries use the desktop calendar table. Account details, ledger windows, stock histories, branch details and local SQLite PNGs are available. All seven synthetic viewer tests, lint, production build and the Chromium report check passed. Schema 12 remains current. Work advances to M13d under the same authorization. [Evidence](M13BCD_VERIFICATION.md#m13c-business-reports)
+
+## M13b · Responsive foundation verified
+
+The owner approved M13a and authorized M13b–M13d in sequence. M13b uses shared Obsidian tokens, an import screen, responsive sidebar navigation, a dashboard, searchable stock alerts and snapshot status. Theme is the sole browser preference written. Chromium 159 exercised both files and themes, keyboard entry and clearing, invalid replacement and 390 × 844 and 360 × 800 viewports. Viewer lint, production build, shared contrast checks and all six fixture-backed tests passed. Schema 12 remains current. Work advances to M13c under the same authorization. [Evidence](M13BCD_VERIFICATION.md#m13b-responsive-viewer)
+
+## M13a · Local import and projections verified
+
+The owner authorized this stage from clean, published `main` at `8600b30`. The R10 and AC21 import foundation is in `viewer/`. Desktop migration 0012 and workbook format 2 remain current. The static React and TypeScript build reads both export formats in a dedicated worker. A common `bigint` model preserves exact paisa, pairs, material millionths, recorded effects, and unknown costs. The SQLite transfer image has a revision and UTC posting times. Its profile, generation and export timestamp are unavailable.
+
+- `GLF_M13_FIXTURE=/path/to/synthetic/database npm run viewer:test` passed six tests with the fresh revision-101 exports. Both formats matched the shared M11 golden expectations. The invalid file checks covered version, schema, corruption, formula and size rejection. The loader kept the active dataset on failure or cancellation.
+- `npm run viewer:lint`, `npm run viewer:build`, `python3 viewer/generate-contract.py --check`, documentation link validation and `git diff --check` passed. Chromium 159 verified the production worker and WASM, both imports, failed replacement, keyboard clearing, local-only asset requests and empty app storage. The synthetic 6,735-revision workbook opened in 3.86 seconds with a 20 ms maximum observed timer gap.
+- `VITEST_MAX_WORKERS=2 CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true bash scripts/check-m02.sh --testTimeout=20000` passed 64 frontend and 153 Rust tests, formatting, lint, type checking, Clippy, and the Linux release build. The fresh native `--m12e` run passed the desktop IPC, M11 oracle, M12 recovery and LibreOffice checks for the paired viewer files. [Exact commands, platform limits and reproduction](M13A_VERIFICATION.md)
+
+The M13a implementation and verification are unstaged and uncommitted on `main` from `8600b30`. The proposed review checkpoint title is `Complete M13a local viewer import and reporting foundation`. The owner subsequently approved M13a and authorized M13b–M13d. CAL-01 and CORR-01 stay open and personal acceptance stays at M15.
 
 ## M12e · Independent verification complete on Linux
 
@@ -10,7 +46,7 @@ The owner authorized the 20 M12e scenarios from the verified M12d working tree o
 - `scripts/check-m02-native.sh` and its M12e fixtures exercised actual native files, availability failures, injected ENOSPC and two process interruptions. The independent workbook, SQLite and LibreOffice checkers reconciled 58 sheets and 498 raw and audit rows against the restored database and three standalone images. Both themes passed. The 6,735-revision workload exported in 11,773 ms with a measured maximum WebView timer gap of 29 ms.
 - The final automated candidate passed 64 frontend tests, 153 Rust tests, formatting, lint, type checking, Clippy and both Linux builds. All 14 focused artifact cases and 19 native modes spanning M01–M12 passed. The optional reporting performance fixture and independent M11 reports passed separately. Native logs and screenshots are retained under `src-tauri/target/m12e-verification/`. [Commands, platform limits and owner recovery procedure](M12E_VERIFICATION.md)
 
-The owner approved the M12 development checkpoint and authorized `Complete M12 automatic exports, backups and recovery` on GitHub `main`. The publication review checked the report against the scoped R10 requirements, AC19, AC20 and the AC15 recovery regressions. The read-only workbook and SQLite reconciliation and all 14 focused artifact tests passed again. M13 awaits separate owner authorization.
+The owner approved the M12 development checkpoint and authorized `Complete M12 automatic exports, backups and recovery` on GitHub `main`. The publication review checked the report against the scoped R10 requirements, AC19, AC20 and the AC15 recovery regressions. The read-only workbook and SQLite reconciliation and all 14 focused artifact tests passed again. M13a was subsequently authorized from the published checkpoint.
 
 ## M12b–M12d · Authorized sequence
 

@@ -1,3 +1,4 @@
+import golden from './m11e-report-golden.json'
 import {
   customerStatement,
   internalReport,
@@ -443,44 +444,10 @@ async function verify(fixture) {
     inventory,
   ])
     equal(report.dataRevision, now, 'Snapshot coherence')
-  equal(
-    financial(full.data),
-    [
-      '2190.00',
-      '320.00',
-      '60.00',
-      '1870.00',
-      '1660.00',
-      '60.00',
-      '1600.00',
-      '50.00',
-      '302.50',
-      '1',
-      '322.00',
-      '60.00',
-      '75.25',
-      '246.75',
-    ],
-    'Lifetime figures',
-  )
+  equal(financial(full.data), golden.lifetimeFinancial, 'Lifetime figures')
   equal(
     financial(window.data),
-    [
-      '1100.00',
-      '300.00',
-      '60.00',
-      '800.00',
-      '650.00',
-      '60.00',
-      '590.00',
-      '0.00',
-      '-100.00',
-      '0',
-      '-28.00',
-      '0.00',
-      '0.00',
-      '-28.00',
-    ],
+    golden.boundedFinancial,
     'Bounded financial figures',
   )
   equal(
@@ -498,7 +465,7 @@ async function verify(fixture) {
       year.data.financial.salesBasedEstimatedGrossMargin,
       year.data.financial.realisedEstimatedGrossMarginLessPacking.known,
     ],
-    ['-97.50', '-103.25'],
+    golden.fiscalFinancial,
     'Fiscal estimates',
   )
   equal(
@@ -515,11 +482,7 @@ async function verify(fixture) {
       balance(window.data.customerBalances.broughtForward),
       balance(window.data.customerBalances.closing),
     ],
-    [
-      ['360.00', '0.00'],
-      ['80.00', '0.00'],
-      ['290.00', '0.00'],
-    ],
+    golden.boundedCustomerBalances,
     'Date-bounded customer balances',
   )
   equal(
@@ -527,12 +490,7 @@ async function verify(fixture) {
       row.region,
       row.balances.current.outstanding,
     ]),
-    [
-      ['east', '150.00'],
-      ['west', '150.00'],
-      ['others', '0.00'],
-      ['notGiven', '60.00'],
-    ],
+    golden.regions,
     'One customer per collection region',
   )
   equal(
@@ -542,7 +500,7 @@ async function verify(fixture) {
       vendor.data.balances.closing.outstanding,
       vendor.data.balances.closing.advance,
     ],
-    ['950.00', '500.00', '50.00', '0.00'],
+    golden.supplier,
     'Supplier payments and application',
   )
   equal(
@@ -552,7 +510,7 @@ async function verify(fixture) {
       current.data.ledger.rows.length,
       current.data.balances.closing.outstanding,
     ],
-    [clearance.eventId, '500.00', 50, '150.00'],
+    [clearance.eventId, ...golden.toCurrent],
     'Exact To current transition',
   )
   equal(
@@ -561,7 +519,7 @@ async function verify(fixture) {
       betaCurrent.data.ledger.rows.length,
       betaCurrent.data.balances.closing.outstanding,
     ],
-    [null, 3, '150.00'],
+    [null, ...golden.neverCleared],
     'Never cleared account',
   )
   const resolved = await read({ mode: 'fiscalToDate', throughDate: august })
@@ -603,7 +561,7 @@ async function verify(fixture) {
       full.data.uppers.settledPairs,
       full.data.uppers.unpaidPairs,
     ],
-    ['40', '27', '13', '40', '22', '18'],
+    golden.production,
     'Explicit wage coverage',
   )
   equal(
@@ -639,7 +597,7 @@ async function verify(fixture) {
       finished(shortage.colourId).sellablePairs,
       finished(bulk.colourId).sellablePairs,
     ],
-    ['60', '5', '4', '-3', '15'],
+    golden.finishedStock,
     'Finished stock states',
   )
   const mat = (id) =>
@@ -653,7 +611,7 @@ async function verify(fixture) {
       mat(film).negative,
       mat(boxed).quantity,
     ],
-    ['4.250000', true, false, '-0.500001', true, '9.000000'],
+    golden.materialStock,
     'Material movements and alerts',
   )
   const windowStock = inventory.data.variants[0].window
@@ -663,7 +621,7 @@ async function verify(fixture) {
       windowStock.closing.quantity.unpackedPairs,
       windowStock.closing.quantity.damagedPairs,
     ],
-    ['13', '5', '3'],
+    golden.datedStock,
     'Dated stock closing and anchor',
   )
   return { current, now, sales }

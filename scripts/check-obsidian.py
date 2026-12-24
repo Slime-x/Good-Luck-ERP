@@ -20,7 +20,7 @@ def ratio(a, b):
     lower, upper = sorted((luminance(a), luminance(b)))
     return (upper + 0.05) / (lower + 0.05)
 
-css = (Path(__file__).resolve().parents[1] / "src/styles.css").read_text()
+css = (Path(__file__).resolve().parents[1] / "src/obsidian.css").read_text()
 light = tokens(css, ":root")
 dark = light | tokens(css, ":root[data-theme='dark']")
 expected = {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 const tauri = JSON.parse(
   readFileSync(new URL('./src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
@@ -20,6 +20,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    exclude: [...configDefaults.exclude, 'viewer/**'],
     setupFiles: ['./src/test/setup.ts'],
   },
 })
