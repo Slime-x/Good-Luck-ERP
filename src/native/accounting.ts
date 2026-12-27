@@ -72,6 +72,8 @@ export type ReceiptPreview = {
 
 export type ReceiptRecord = {
   posting: Posting
+  eventRevision?: string
+  effectiveDates?: CalendarDates
   postedAtUtc: string
   method: string | null
   notes: string | null

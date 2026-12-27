@@ -1,4 +1,5 @@
 import { ReceiptActions } from '../corrections/actions'
+import { ReceiptDateAction } from '../corrections/customer-records'
 import { CorrectionHistory, useCorrectionHistory } from '../corrections/review'
 import { npr } from '../opening/posting'
 import { useCallback } from 'react'
@@ -40,6 +41,7 @@ export function PaymentDetail({
         const currentCash =
           latest?.effectiveCash ?? record.accounting.actualCash
         const voided = latest?.operation === 'receiptVoid'
+        const currentDates = record.effectiveDates ?? record.accounting.dates
         return (
           <div className="space-y-5">
             <Heading title={record.posting.reference}>
@@ -51,10 +53,20 @@ export function PaymentDetail({
                 currentCash={currentCash}
                 voided={voided}
               />
+              {!voided && <ReceiptDateAction record={record} />}
             </Heading>
             <Details
               entries={[
-                ['Status', voided ? 'Voided' : latest ? 'Corrected' : 'Posted'],
+                [
+                  'Status',
+                  voided
+                    ? 'Voided'
+                    : latest ||
+                        (record.eventRevision !== undefined &&
+                          record.eventRevision !== record.posting.revision)
+                      ? 'Corrected'
+                      : 'Posted',
+                ],
                 ['Effective actual receipt cash', npr(currentCash)],
                 [
                   'Customer',
@@ -73,8 +85,16 @@ export function PaymentDetail({
                 ],
                 [
                   'Business date',
-                  `${record.accounting.dates.bs} BS · ${record.accounting.dates.ad} AD`,
+                  `${currentDates.bs} BS · ${currentDates.ad} AD`,
                 ],
+                ...(currentDates.ad === record.accounting.dates.ad
+                  ? []
+                  : [
+                      [
+                        'Originally recorded date',
+                        `${record.accounting.dates.bs} BS · ${record.accounting.dates.ad} AD`,
+                      ] as const,
+                    ]),
                 ['Method', record.method],
                 [
                   'Allocation',

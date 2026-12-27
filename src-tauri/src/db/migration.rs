@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use chrono::Utc;
 use rusqlite::{Connection, TransactionBehavior, params};
+use time::OffsetDateTime;
 
 use super::{configure, revision, snapshot};
 use crate::{
@@ -64,6 +64,46 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         name: "supplier_materials",
         sql: include_str!("../../migrations/0012_supplier_materials.sql"),
+    },
+    Migration {
+        name: "dispatch_edits",
+        sql: include_str!("../../migrations/0013_dispatch_edits.sql"),
+    },
+    Migration {
+        name: "dispatch_allocations",
+        sql: include_str!("../../migrations/0014_dispatch_allocations.sql"),
+    },
+    Migration {
+        name: "return_reconciliation",
+        sql: include_str!("../../migrations/0015_return_reconciliation.sql"),
+    },
+    Migration {
+        name: "refund_corrections",
+        sql: include_str!("../../migrations/0016_refund_corrections.sql"),
+    },
+    Migration {
+        name: "customer_opening_reconciliation",
+        sql: include_str!("../../migrations/0017_customer_opening_reconciliation.sql"),
+    },
+    Migration {
+        name: "supplier_opening_reconciliation",
+        sql: include_str!("../../migrations/0018_supplier_opening_reconciliation.sql"),
+    },
+    Migration {
+        name: "dispatch_stock_reconciliation",
+        sql: include_str!("../../migrations/0019_dispatch_stock_reconciliation.sql"),
+    },
+    Migration {
+        name: "receipt_date_reconciliation",
+        sql: include_str!("../../migrations/0020_receipt_date_reconciliation.sql"),
+    },
+    Migration {
+        name: "historical_dispatch_posts",
+        sql: include_str!("../../migrations/0021_historical_dispatch_posts.sql"),
+    },
+    Migration {
+        name: "supplier_material_reconciliation",
+        sql: include_str!("../../migrations/0022_supplier_material_reconciliation.sql"),
     },
 ];
 
@@ -228,7 +268,11 @@ fn migrate(connection: &mut Connection, from: u32, migrations: &[Migration]) -> 
         tx.execute_batch(migration.sql)?;
         tx.execute(
             "INSERT INTO schema_migrations (version, name, applied_at_utc) VALUES (?1, ?2, ?3)",
-            params![index as u32 + 1, migration.name, Utc::now().to_rfc3339()],
+            params![
+                index as u32 + 1,
+                migration.name,
+                super::timestamps::format_posted_at(OffsetDateTime::now_utc())
+            ],
         )?;
     }
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;

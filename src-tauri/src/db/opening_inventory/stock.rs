@@ -17,10 +17,15 @@ mod material;
 mod production;
 pub(in crate::db) use material::levels;
 pub use material::{MaterialImpact, MaterialStockLevel};
-pub use production::{CartonShortage, MovementChange, ProductionImpact};
+pub use production::{
+    CartonShortage, HistoricalDispatchShortage, HistoricalMaterialImpact,
+    HistoricalMaterialShortage, MovementChange, ProductionImpact,
+};
 pub(in crate::db) use production::{
-    preview_dispatch_removal, preview_return_removal, reconcile_material_transaction,
-    reconcile_observation, reconcile_production, verify_reconciliations,
+    DispatchReplacement, historical_material_impact, preview_dispatch_removal,
+    preview_dispatch_replacement, preview_return_removal, reconcile_material_transaction,
+    reconcile_observation, reconcile_production, reconcile_reviewed_dispatch_stock,
+    verify_reconciliations,
 };
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -189,7 +194,7 @@ impl MovementKind {
     }
 }
 
-#[derive(Default, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 struct Quantity {
     packed: i64,
     unpacked: i64,
@@ -547,14 +552,14 @@ fn stock_revision(db: &Connection, id: Uuid) -> Result<i64> {
         } else {
             ""
         };
-        let returned = if version >= 10 {
-            ", coalesce((SELECT max(revision) FROM customer_return_lines WHERE colour_id = ?1), 0)
+        let returned = if let Some(ends) = crate::db::dispatch::revision_ends(db)? {
+            format!(", coalesce((SELECT max(revision) FROM customer_return_lines WHERE colour_id = ?1), 0)
              , coalesce((SELECT max(v.revision) FROM customer_return_voids AS v JOIN customer_return_lines AS l
                 ON l.revision = v.return_revision WHERE l.colour_id = ?1), 0)
-             , coalesce((SELECT max(c.revision) FROM dispatch_cancellations AS c JOIN dispatch_stock_movements AS m
-                ON m.revision = c.dispatch_revision WHERE m.colour_id = ?1), 0)"
+             , coalesce((SELECT max(c.revision) FROM {ends} AS c JOIN dispatch_stock_movements AS m
+                ON m.revision = c.dispatch_revision WHERE m.colour_id = ?1), 0)")
         } else {
-            ""
+            String::new()
         };
         let materials = if version >= 12 {
             ", coalesce((SELECT max(coalesce((
@@ -594,7 +599,7 @@ fn quantity(row: &Row<'_>, offset: usize) -> rusqlite::Result<Quantity> {
 
 fn stored(db: &Connection, target: Uuid, as_of: i64) -> Result<Vec<StoredMovement>> {
     let shortage = previous_shortage_column(db)?;
-    let mut query = db.prepare(&format!(
+    let mut query = db.prepare_cached(&format!(
         "SELECT m.kind, m.kind = 'count' OR NOT EXISTS (
             SELECT 1 FROM inventory_movements AS newer
             WHERE newer.target_id = m.target_id AND newer.kind = 'openingCorrection'
@@ -658,7 +663,7 @@ fn stored_returns(
     if crate::db::migration::version(db)? < 10 {
         return Ok(Vec::new());
     }
-    let mut query = db.prepare(
+    let mut query = db.prepare_cached(
         "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date,
             w.posted_at_utc, a.reason, e.sequence, m.colour_id, m.packed_pairs, m.unpacked_pairs, m.damaged_pairs,
             NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = m.revision AND v.revision <= ?2)
@@ -845,9 +850,9 @@ pub(in crate::db) fn read_window(
                 dates,
                 kind: MovementKind::Dispatch,
                 counted: None,
-                posted_delta: row.delta.for_item(&item),
+                posted_delta: row.posted_delta.for_item(&item),
                 effective_delta,
-                reconciliation_revision: None,
+                reconciliation_revision: row.reconciliation_revision,
                 historical_cost_per_pair: None,
                 source: row.source,
             },

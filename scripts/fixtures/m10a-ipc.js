@@ -114,7 +114,7 @@ try {
     'Material stock level did not match consumption',
   )
   check(
-    (await invoke('create_database_snapshot')).schemaVersion === 12,
+    (await invoke('create_database_snapshot')).schemaVersion === 22,
     'Snapshot verification failed',
   )
   result.textContent = 'Supplier and material IPC checks passed'

@@ -2,8 +2,8 @@ mod data;
 
 use std::{fmt, str::FromStr};
 
-use chrono::{DateTime, Days, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use time::{Date, Duration, Month, OffsetDateTime, macros::offset};
 
 use crate::{Error, Result};
 
@@ -11,7 +11,7 @@ use self::data::YEARS;
 
 struct Year {
     bs: i32,
-    baisakh_one: NaiveDate,
+    baisakh_one: Date,
     month_lengths: [u8; 12],
 }
 
@@ -19,18 +19,21 @@ impl Year {
     const fn new(bs: i32, (year, month, day): (i32, u32, u32), month_lengths: [u8; 12]) -> Self {
         Self {
             bs,
-            baisakh_one: NaiveDate::from_ymd_opt(year, month, day).expect("valid calendar anchor"),
+            baisakh_one: match gregorian(year, month, day) {
+                Some(date) => date,
+                None => panic!("invalid calendar anchor"),
+            },
             month_lengths,
         }
     }
 
-    fn last_ad(&self) -> NaiveDate {
+    fn last_ad(&self) -> Date {
         let length = self
             .month_lengths
             .iter()
-            .map(|&days| u64::from(days))
-            .sum::<u64>();
-        self.baisakh_one + Days::new(length - 1)
+            .map(|&days| i64::from(days))
+            .sum::<i64>();
+        self.baisakh_one + Duration::days(length - 1)
     }
 
     fn contains_day(&self, month: u32, day: u32) -> bool {
@@ -41,7 +44,18 @@ impl Year {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct BusinessDate(NaiveDate);
+pub struct BusinessDate(Date);
+
+const fn gregorian(year: i32, month: u32, day: u32) -> Option<Date> {
+    if month < 1 || month > 12 || day > 31 {
+        return None;
+    }
+    let month = Month::January.nth_next(month as u8 - 1);
+    match Date::from_calendar_date(year, month, day as u8) {
+        Ok(date) => Some(date),
+        Err(_) => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,6 +70,25 @@ pub struct CalendarDates {
     pub bs: String,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverageState {
+    Current,
+    Expiring,
+    Expired,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarCoverage {
+    pub version: String,
+    pub first_date: CalendarDates,
+    pub last_date: CalendarDates,
+    pub nepal_date: String,
+    pub days_remaining: i64,
+    pub state: CoverageState,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BsDate {
     year: i32,
@@ -68,7 +101,7 @@ impl BusinessDate {
         let (year, month, day) = parts(value)?;
         match calendar {
             Calendar::Ad => {
-                let date = NaiveDate::from_ymd_opt(year, month, day)
+                let date = gregorian(year, month, day)
                     .ok_or(Error::InvalidInput("Invalid Gregorian date."))?;
                 let business = Self(date);
                 business.bs()?;
@@ -86,10 +119,10 @@ impl BusinessDate {
                 }
                 let earlier_months = year.month_lengths[..(month - 1) as usize]
                     .iter()
-                    .map(|&days| u64::from(days))
-                    .sum::<u64>();
+                    .map(|&days| i64::from(days))
+                    .sum::<i64>();
                 Ok(Self(
-                    year.baisakh_one + Days::new(earlier_months + u64::from(day - 1)),
+                    year.baisakh_one + Duration::days(earlier_months + i64::from(day - 1)),
                 ))
             }
         }
@@ -103,7 +136,7 @@ impl BusinessDate {
         }
     }
 
-    pub fn validate_posting(self, now: DateTime<Utc>, allow_backdate: bool) -> Result<()> {
+    pub fn validate_posting(self, now: OffsetDateTime, allow_backdate: bool) -> Result<()> {
         let today = nepal_today(now);
         if self.0 > today {
             return Err(Error::FutureDate);
@@ -156,7 +189,7 @@ impl BusinessDate {
             }
             None => {
                 let next = boundary(year.checked_add(1).ok_or(Error::DateOutOfRange)?)?;
-                Self(next.0 - Days::new(1))
+                Self(next.0 - Duration::DAY)
             }
         };
         Ok((start, end))
@@ -168,7 +201,7 @@ impl BusinessDate {
             .rev()
             .find(|year| self.0 >= year.baisakh_one)
             .ok_or(Error::DateOutOfRange)?;
-        let mut remaining = self.0.signed_duration_since(year.baisakh_one).num_days();
+        let mut remaining = (self.0 - year.baisakh_one).whole_days();
         for (month, &days) in year.month_lengths.iter().enumerate() {
             if remaining < i64::from(days) {
                 return Ok(BsDate {
@@ -183,9 +216,8 @@ impl BusinessDate {
     }
 }
 
-pub fn nepal_today(now: DateTime<Utc>) -> NaiveDate {
-    now.with_timezone(&FixedOffset::east_opt(5 * 3600 + 45 * 60).expect("valid Nepal offset"))
-        .date_naive()
+pub fn nepal_today(now: OffsetDateTime) -> Date {
+    now.to_offset(offset!(+05:45)).date()
 }
 
 pub(crate) fn valid_fiscal_boundary(month: u32, day: u32) -> bool {
@@ -203,6 +235,26 @@ pub fn supported_dates() -> (CalendarDates, CalendarDates) {
         BusinessDate(YEARS.first().expect("calendar start").baisakh_one).calendars(),
         BusinessDate(YEARS.last().expect("calendar end").last_ad()).calendars(),
     )
+}
+
+pub fn calendar_coverage(now: OffsetDateTime) -> CalendarCoverage {
+    let today = nepal_today(now);
+    let first_year = YEARS.first().expect("calendar start");
+    let last_year = YEARS.last().expect("calendar end");
+    let remaining = (last_year.last_ad() - today).whole_days();
+    let (first_date, last_date) = supported_dates();
+    CalendarCoverage {
+        version: format!("bs-{}-{}", first_year.bs, last_year.bs),
+        first_date,
+        last_date,
+        nepal_date: today.to_string(),
+        days_remaining: remaining,
+        state: match remaining {
+            ..=-1 => CoverageState::Expired,
+            0..=90 => CoverageState::Expiring,
+            _ => CoverageState::Current,
+        },
+    }
 }
 
 fn parts(value: &str) -> Result<(i32, u32, u32)> {
@@ -237,7 +289,7 @@ impl FromStr for BusinessDate {
 
 impl fmt::Display for BusinessDate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.format("%Y-%m-%d").fmt(f)
+        fmt::Display::fmt(&self.0, f)
     }
 }
 
@@ -262,6 +314,50 @@ impl Serialize for BusinessDate {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ac02_cal01_coverage_uses_the_nepal_midnight_and_inclusive_last_day() {
+        use super::{CoverageState, calendar_coverage, gregorian};
+
+        let cases = [
+            (
+                (2027, 1, 12, 18, 14),
+                "2027-01-12",
+                91,
+                CoverageState::Current,
+            ),
+            (
+                (2027, 1, 12, 18, 15),
+                "2027-01-13",
+                90,
+                CoverageState::Expiring,
+            ),
+            (
+                (2027, 4, 13, 18, 14),
+                "2027-04-13",
+                0,
+                CoverageState::Expiring,
+            ),
+            (
+                (2027, 4, 13, 18, 15),
+                "2027-04-14",
+                -1,
+                CoverageState::Expired,
+            ),
+        ];
+        for ((year, month, day, hour, minute), today, remaining, state) in cases {
+            let now = gregorian(year, month, day)
+                .unwrap()
+                .with_hms(hour, minute, 0)
+                .unwrap()
+                .assume_utc();
+            let coverage = calendar_coverage(now);
+            assert_eq!(coverage.nepal_date, today);
+            assert_eq!(coverage.days_remaining, remaining);
+            assert_eq!(coverage.state, state);
+            assert_eq!(coverage.last_date.bs, "2083-12-30");
+            assert_eq!(coverage.last_date.ad, "2027-04-13");
+        }
+    }
     use super::*;
 
     #[test]
@@ -269,7 +365,7 @@ mod tests {
         for years in YEARS.windows(2) {
             let [left, right] = years else { unreachable!() };
             assert_eq!(right.bs, left.bs + 1);
-            assert_eq!(right.baisakh_one, left.last_ad().succ_opt().unwrap());
+            assert_eq!(right.baisakh_one, left.last_ad().next_day().unwrap());
         }
         for year in YEARS {
             let mut expected = year.baisakh_one;
@@ -287,7 +383,7 @@ mod tests {
                             .bs,
                         bs
                     );
-                    expected = expected.succ_opt().unwrap();
+                    expected = expected.next_day().unwrap();
                 }
                 let invalid_day = format!("{}-{month:02}-{:02}", year.bs, length + 1);
                 assert!(
@@ -308,7 +404,7 @@ mod tests {
                 let bs = format!("{}-{month:02}-{day:02}", year.bs);
                 let start = BusinessDate::parse(Calendar::Bs, &bs).unwrap();
                 assert_eq!(start.fiscal_start_year(month, day).unwrap(), year.bs);
-                let previous = BusinessDate(start.0.pred_opt().unwrap());
+                let previous = BusinessDate(start.0.previous_day().unwrap());
                 if previous.0 >= YEARS[0].baisakh_one {
                     assert_eq!(previous.fiscal_start_year(month, day).unwrap(), year.bs - 1);
                 }

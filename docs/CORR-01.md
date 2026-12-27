@@ -4,6 +4,12 @@
 
 All five items below are release-blocking. A verified refusal is evidence that the current guard works. Each item also requires a successful implementation fixture and regressions before closure. [Acceptance cases](TEST_CASES.md#corr-01-open-acceptance-cases)
 
+The owner approved the M14a design and policy and authorized M14b. Implementation and independent evidence are tracked per substage. [M14a audit and acceptance matrix](M14A_AUDIT.md#corr-01-audit-and-implementation-map) · [Approval](DECISIONS.md#m14a-policy-approval-and-m14b-authorization) · [Implementation status](STATUS.md#m14b--historical-reconciliation)
+
+The supported and unsupported paths in the sections below describe the published M13 baseline. The M14 candidate implements reviewed dispatch and account corrections, return and refund reconciliation, customer and supplier opening corrections, and historical stock and supplier transaction replay. The desktop exposes them through the existing transaction records and entry dialogs. Review the consequence summaries before confirming and use the expandable history to inspect earlier records and references. CORR-01 stays open through independent release verification and owner sign-off. [Candidate schema](DATABASE.md) · [Backend evidence](STATUS.md#m14b--historical-reconciliation) · [Desktop and viewer evidence](STATUS.md#m14c--desktop-correction-and-reader-integration)
+
+The M14e review records the independent accounting and stock comparison, technical evidence by acceptance item and the proposed owner-operated synthetic checklist. [M14e verification](M14E_VERIFICATION.md#corr-01-technical-evidence)
+
 ## CORR-01.1 · In-place dispatch corrections
 
 - **Supported.** Posted dispatches keep their original reference and line, price, cost and packing snapshots. An eligible dispatch can be voided under that reference or reversed under a linked reference after stock and account preview.

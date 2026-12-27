@@ -26,8 +26,8 @@ check_m11e_workspace() {
   selected 'Evidence Alpha'
   "$xapp" key Alt_L Left
   selected Reports
-  click_named 'Report' 'combo box'
-  type_keys Home Down Down Down Down Return
+  focus_review_control 'Report$' 80
+  type_keys space Home Down Down Down Down Return
   expect_window 'check box To current'
   for offset in 1 2 3; do
     click_named 'Customer' 'combo box'

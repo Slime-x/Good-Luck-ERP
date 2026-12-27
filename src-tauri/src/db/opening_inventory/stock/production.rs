@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::material::{self, MaterialBalanceChange, MaterialImpact, MaterialShortage};
@@ -22,6 +22,136 @@ pub struct ProductionImpact {
     pub movements: Vec<MovementChange>,
     pub balances: Vec<BalanceChange>,
     pub shortages: Vec<CartonShortage>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dispatch_deductions: Vec<DispatchDeductionChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub manual_material_shortages: Vec<HistoricalMaterialShortage>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchDeductionChange {
+    pub event_id: Uuid,
+    pub colour_id: Uuid,
+    pub reference: String,
+    pub business_date: String,
+    pub before: StockQuantity,
+    pub after: StockQuantity,
+    pub resulting_shortage_pairs: crate::values::Pairs,
+    pub requires_shortage_confirmation: bool,
+    #[serde(skip)]
+    revision: i64,
+    #[serde(skip)]
+    delta: Quantity,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoricalDispatchShortage {
+    pub event_id: Uuid,
+    pub colour_id: Uuid,
+}
+
+impl ProductionImpact {
+    pub(in crate::db) fn review_values(&self) -> serde_json::Value {
+        let movements = self
+            .movements
+            .iter()
+            .map(|movement| {
+                (
+                    item_id(&movement.item),
+                    movement.event_id,
+                    &movement.reference,
+                    &movement.business_date,
+                    &movement.before,
+                    &movement.after,
+                )
+            })
+            .collect::<Vec<_>>();
+        let balances = self
+            .balances
+            .iter()
+            .map(|balance| (item_id(&balance.item), &balance.before, &balance.after))
+            .collect::<Vec<_>>();
+        serde_json::json!((
+            movements,
+            balances,
+            &self.shortages,
+            &self.dispatch_deductions,
+            &self.manual_material_shortages
+        ))
+    }
+
+    pub(in crate::db) fn dispatch_shortages(&self) -> Vec<HistoricalDispatchShortage> {
+        self.dispatch_deductions
+            .iter()
+            .filter(|change| change.requires_shortage_confirmation)
+            .map(|change| HistoricalDispatchShortage {
+                event_id: change.event_id,
+                colour_id: change.colour_id,
+            })
+            .collect()
+    }
+
+    pub(in crate::db) fn save_dispatch_deductions(
+        &self,
+        db: &Connection,
+        revision: i64,
+    ) -> Result<()> {
+        if self.dispatch_deductions.is_empty() {
+            return Ok(());
+        }
+        let mut insert = db.prepare(
+            "INSERT INTO dispatch_stock_reconciliations VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for change in &self.dispatch_deductions {
+            insert.execute(params![
+                revision,
+                change.revision,
+                change.colour_id.to_string(),
+                change.delta.packed,
+                change.delta.unpacked,
+                change.delta.shortage
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::db) fn verify_dispatch_deductions(
+        &self,
+        db: &Connection,
+        revision: i64,
+    ) -> Result<()> {
+        if migration::version(db)? < 19 {
+            return Ok(());
+        }
+        let mut query = db.prepare(
+            "SELECT dispatch_revision,colour_id,packed_pairs,unpacked_pairs,shortage_pairs
+             FROM dispatch_stock_reconciliations WHERE revision=?1",
+        )?;
+        let actual: Movements = query
+            .query_map([revision], |row| {
+                Ok((
+                    (row.get(0)?, uuid_column(row, 1)?),
+                    Quantity {
+                        packed: row.get(2)?,
+                        unpacked: row.get(3)?,
+                        shortage: row.get(4)?,
+                        ..Quantity::default()
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let expected: Movements = self
+            .dispatch_deductions
+            .iter()
+            .map(|change| ((change.revision, change.colour_id), change.delta))
+            .collect();
+        if actual != expected {
+            return Err(Error::InvalidSnapshot);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -44,14 +174,55 @@ pub struct BalanceChange {
     pub below_minimum: bool,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CartonShortage {
     pub material_id: Uuid,
     pub reference: String,
     pub business_date: String,
     pub cartons_used: MaterialQuantity,
     pub resulting_quantity: MaterialQuantity,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoricalMaterialShortage {
+    pub event_id: Uuid,
+    pub material_id: Uuid,
+    pub reference: String,
+    pub business_date: String,
+    pub required: MaterialQuantity,
+    pub resulting_quantity: MaterialQuantity,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoricalMaterialImpact {
+    pub production: ProductionImpact,
+    pub balances: Vec<MaterialBalanceChange>,
+    pub manual_shortages: Vec<HistoricalMaterialShortage>,
+}
+
+impl HistoricalMaterialImpact {
+    pub(in crate::db) fn review_values(&self) -> serde_json::Value {
+        let balances = self
+            .balances
+            .iter()
+            .map(|balance| (item_id(&balance.item), balance.before, balance.after))
+            .collect::<Vec<_>>();
+        serde_json::json!((
+            self.production.review_values(),
+            balances,
+            &self.manual_shortages
+        ))
+    }
+}
+
+fn item_id(item: &StockItem) -> Uuid {
+    match item {
+        StockItem::Finished { colour_id, .. } => *colour_id,
+        StockItem::Material { material_id, .. } => *material_id,
+    }
 }
 
 #[derive(Clone)]
@@ -80,6 +251,7 @@ enum Step {
         lines: Vec<Line>,
     },
     Dispatch(dispatch::StoredDispatch),
+    ProposedDispatch(Uuid, dispatch::Demand),
     Return(super::ReturnMovement),
     Material(material::StoredMovement),
 }
@@ -98,7 +270,9 @@ struct Effect {
 struct Replay {
     stock: BTreeMap<Uuid, Projection>,
     effects: BTreeMap<MovementKey, Effect>,
+    dispatch: BTreeMap<MovementKey, Effect>,
     manual: BTreeMap<MovementKey, Effect>,
+    proposed_dispatch: Vec<dispatch::Plan>,
 }
 
 impl Replay {
@@ -179,11 +353,29 @@ fn replay(db: &Connection, as_of: i64) -> Result<Replay> {
 }
 
 fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -> Result<Replay> {
+    replay_stock(db, as_of, excluded, None, false)
+}
+
+pub(in crate::db) struct DispatchReplacement<'a> {
+    pub event_id: Uuid,
+    pub business_date: &'a str,
+    pub sequence: i64,
+    pub demand: BTreeMap<Uuid, dispatch::Demand>,
+    pub recalculate_dispatch_stock: bool,
+}
+
+fn replay_stock(
+    db: &Connection,
+    as_of: i64,
+    excluded: Option<Uuid>,
+    replacement: Option<DispatchReplacement<'_>>,
+    recalculate_dispatch_stock: bool,
+) -> Result<Replay> {
     // Load the effective production source and the effective physical stock anchors at
     // the same revision. Group by business date and the original event sequence.
     let mut steps = BTreeMap::<(String, i64), Vec<Step>>::new();
     let mut targets = std::collections::BTreeSet::new();
-    let mut query = db.prepare(
+    let mut query = db.prepare_cached(
         "SELECT a.business_date, e.sequence, a.revision, e.event_id, e.reference,
                 l.colour_id, l.carton_material_id, l.pairs_per_carton, l.pairs
          FROM production_writes AS p JOIN audit_log AS a USING (revision)
@@ -251,6 +443,18 @@ fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -
             .or_default()
             .push(Step::Material(row));
     }
+    if let Some(replacement) = replacement {
+        targets.extend(replacement.demand.keys().copied());
+        let day = steps
+            .entry((replacement.business_date.to_owned(), replacement.sequence))
+            .or_default();
+        day.extend(
+            replacement
+                .demand
+                .into_iter()
+                .map(|(colour, demand)| Step::ProposedDispatch(colour, demand)),
+        );
+    }
     for target in targets {
         for anchor in super::stored(db, target, as_of)?
             .into_iter()
@@ -303,8 +507,39 @@ fn replay_excluding_event(db: &Connection, as_of: i64, excluded: Option<Uuid>) -
                 }
             }
             Step::Produce { source, lines } => result.produce(source, lines)?,
+            Step::ProposedDispatch(colour, demand) => {
+                let stock = result.stock.entry(colour).or_default();
+                if demand.cartons.pairs() > stock.quantity.packed / demand.capacity {
+                    return Err(Error::StockReconciliation(
+                        "The corrected date and stock history do not support the requested sealed cartons. Review the documented packing or physical count.",
+                    ));
+                }
+                let plan = dispatch::plan_from_balance(colour, demand, stock.quantity)?;
+                stock.apply(plan.delta)?;
+                result.proposed_dispatch.push(plan);
+            }
             Step::Dispatch(row) => {
-                row.apply(result.stock.entry(row.target).or_default())?;
+                let stock = result.stock.entry(row.target).or_default();
+                let delta = if recalculate_dispatch_stock {
+                    row.recalculate(stock)?
+                } else {
+                    row.apply(stock)?
+                };
+                let revision = crate::db::parse_revision(&row.source.posting.revision)?;
+                result.dispatch.insert(
+                    (revision, row.target),
+                    Effect {
+                        source: ProductionSource {
+                            revision,
+                            event_id: row.source.posting.event_id,
+                            reference: row.source.posting.reference,
+                            date: row.source.business_date,
+                        },
+                        delta,
+                        ending: stock.quantity,
+                        material: false,
+                    },
+                );
             }
             Step::Return(row) => result
                 .stock
@@ -377,13 +612,55 @@ impl Reconciliation {
         guard_manual_shortages(&self.before, &self.after, revision)
     }
 
-    fn impact(&self, db: &Connection, additional_colours: &[Uuid]) -> Result<ProductionImpact> {
+    fn impact(
+        &self,
+        db: &Connection,
+        additional_colours: &[Uuid],
+        recalculate_dispatch_stock: bool,
+    ) -> Result<ProductionImpact> {
         let mut items: BTreeMap<_, _> = additional_colours
             .iter()
             .copied()
             .map(|id| (id, InventoryTarget::Finished { colour_id: id }))
             .collect();
         let mut movements = Vec::new();
+        let mut dispatch_deductions = Vec::new();
+        if recalculate_dispatch_stock {
+            for (&(revision, colour_id), updated) in &self.after.dispatch {
+                let Some(original) = self.before.dispatch.get(&(revision, colour_id)) else {
+                    continue;
+                };
+                let shortage_after = updated
+                    .ending
+                    .shortage
+                    .max(-updated.ending.sellable()?.pairs());
+                let shortage_before = original
+                    .ending
+                    .shortage
+                    .max(-original.ending.sellable()?.pairs());
+                let requires_shortage_confirmation = updated.delta.shortage
+                    > original.delta.shortage
+                    || shortage_after > shortage_before;
+                if original.delta == updated.delta && !requires_shortage_confirmation {
+                    continue;
+                }
+                let target = InventoryTarget::Finished { colour_id };
+                let (item, _) = target.resolve(db)?;
+                items.insert(colour_id, target);
+                dispatch_deductions.push(DispatchDeductionChange {
+                    event_id: updated.source.event_id,
+                    colour_id,
+                    reference: updated.source.reference.clone(),
+                    business_date: updated.source.date.clone(),
+                    before: original.delta.for_item(&item),
+                    after: updated.delta.for_item(&item),
+                    resulting_shortage_pairs: crate::values::Pairs::from_pairs(shortage_after),
+                    requires_shortage_confirmation,
+                    revision,
+                    delta: updated.delta,
+                });
+            }
+        }
         // Pair replacement rows with their old source when the business date stays the same.
         let mut by_event = BTreeMap::new();
         for &(source_revision, id) in self.changes.keys() {
@@ -461,6 +738,12 @@ impl Reconciliation {
             movements,
             balances,
             shortages: Self::shortages(&self.before, &self.after),
+            dispatch_deductions,
+            manual_material_shortages: if recalculate_dispatch_stock {
+                material_shortage_changes(&self.before, &self.after)
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -502,7 +785,7 @@ pub(in crate::db) fn reconcile_production(
 ) -> Result<ProductionImpact> {
     let planned = Reconciliation::plan(db, revision)?;
     planned.guard_manual_shortages(revision)?;
-    let impact = planned.impact(db, &[])?;
+    let impact = planned.impact(db, &[], false)?;
     if let Some(confirmed) = confirmed {
         if !confirmed && !impact.shortages.is_empty() {
             return Err(Error::CartonShortage);
@@ -512,10 +795,56 @@ pub(in crate::db) fn reconcile_production(
     Ok(impact)
 }
 
+pub(in crate::db) fn reconcile_reviewed_dispatch_stock(
+    db: &Connection,
+    revision: i64,
+    review: &ProductionImpact,
+) -> Result<()> {
+    let planned = Reconciliation::plan(db, revision)?;
+    if Reconciliation::shortages(&planned.before, &planned.after) != review.shortages {
+        return Err(Error::CartonShortage);
+    }
+    if material_shortage_changes(&planned.before, &planned.after)
+        != review.manual_material_shortages
+    {
+        return Err(Error::MaterialShortage);
+    }
+    planned.record(db, revision)
+}
+
+pub(in crate::db) fn preview_dispatch_replacement(
+    db: &Connection,
+    revision: i64,
+    replacement: DispatchReplacement<'_>,
+) -> Result<(Vec<dispatch::Plan>, ProductionImpact)> {
+    let mut colours = replacement.demand.keys().copied().collect::<Vec<_>>();
+    for row in dispatch::stored(db, None, revision)? {
+        if row.effective && row.source.posting.event_id == replacement.event_id {
+            colours.push(row.target);
+        }
+    }
+    let before = replay(db, revision)?;
+    let recalculate = replacement.recalculate_dispatch_stock;
+    let mut after = replay_stock(
+        db,
+        revision,
+        Some(replacement.event_id),
+        Some(replacement),
+        recalculate,
+    )?;
+    let plans = std::mem::take(&mut after.proposed_dispatch);
+    let reconciliation = Reconciliation::between(revision, before, revision, after);
+    if !recalculate {
+        reconciliation.guard_manual_shortages(revision + 1)?;
+    }
+    Ok((plans, reconciliation.impact(db, &colours, recalculate)?))
+}
+
 pub(in crate::db) fn preview_dispatch_removal(
     db: &Connection,
     revision: i64,
     event_id: Uuid,
+    recalculate: bool,
 ) -> Result<(Vec<MovementChange>, ProductionImpact)> {
     let mut colours = Vec::new();
     let mut removed = Vec::new();
@@ -537,7 +866,10 @@ pub(in crate::db) fn preview_dispatch_removal(
             reference: row.source.posting.reference,
         });
     }
-    Ok((removed, preview_removal(db, revision, event_id, &colours)?))
+    Ok((
+        removed,
+        preview_removal(db, revision, event_id, &colours, recalculate)?,
+    ))
 }
 
 pub(in crate::db) fn preview_return_removal(
@@ -550,7 +882,7 @@ pub(in crate::db) fn preview_return_removal(
         .filter(|row| row.effective && row.source.posting.event_id == event_id)
         .map(|row| row.target)
         .collect();
-    preview_removal(db, revision, event_id, &colours)
+    preview_removal(db, revision, event_id, &colours, false)
 }
 
 fn preview_removal(
@@ -558,12 +890,15 @@ fn preview_removal(
     revision: i64,
     event_id: Uuid,
     colours: &[Uuid],
+    recalculate: bool,
 ) -> Result<ProductionImpact> {
     let before = replay(db, revision)?;
-    let after = replay_excluding_event(db, revision, Some(event_id))?;
+    let after = replay_stock(db, revision, Some(event_id), None, recalculate)?;
     let planned = Reconciliation::between(revision, before, revision, after);
-    planned.guard_manual_shortages(0)?;
-    planned.impact(db, colours)
+    if !recalculate {
+        planned.guard_manual_shortages(0)?;
+    }
+    planned.impact(db, colours, recalculate)
 }
 
 pub(in crate::db) fn reconcile_observation(db: &Connection, revision: i64) -> Result<()> {
@@ -634,20 +969,7 @@ pub(in crate::db) fn reconcile_material_transaction(
     db: &Connection,
     revision: i64,
 ) -> Result<MaterialImpact> {
-    let mut query = db.prepare(
-        "SELECT DISTINCT l.material_id FROM material_transaction_lines AS l
-         JOIN audit_log AS a USING (revision)
-         JOIN audit_log AS current ON current.event_id = a.event_id
-         WHERE current.revision = ?1 AND (
-             l.revision = ?1 OR l.revision = (
-                 SELECT max(revision) FROM audit_log WHERE event_id = a.event_id AND revision < ?1
-             )
-         )
-         ORDER BY l.material_id",
-    )?;
-    let targets = query
-        .query_map([revision], |row| uuid_column(row, 0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let targets = supplier_material_targets(db, revision)?;
     if targets.is_empty() {
         return Ok(MaterialImpact::default());
     }
@@ -658,25 +980,12 @@ pub(in crate::db) fn reconcile_material_transaction(
             "This change would create or worsen a later carton shortage. Review the affected production first.",
         ));
     }
-    let mut impact = MaterialImpact::default();
+    let balances = material_balance_changes(db, &planned, &targets)?;
+    let mut impact = MaterialImpact {
+        balances,
+        ..MaterialImpact::default()
+    };
     for material_id in targets {
-        let (item, _) = InventoryTarget::Material { material_id }.resolve(db)?;
-        let StockItem::Material { minimum_stock, .. } = item else {
-            return Err(Error::Storage);
-        };
-        let projected = |at| {
-            Ok::<_, Error>(MaterialQuantity::from_millionths(
-                super::balance_at(db, material_id, at, "9999-12-31")?.material,
-            ))
-        };
-        let before = projected(revision - 1)?;
-        let after = projected(revision)?;
-        impact.balances.push(MaterialBalanceChange {
-            item,
-            before,
-            after,
-            below_minimum: after < minimum_stock,
-        });
         if let Some(effect) = planned
             .after
             .manual
@@ -698,6 +1007,104 @@ pub(in crate::db) fn reconcile_material_transaction(
         }
     }
     Ok(impact)
+}
+
+pub(in crate::db) fn historical_material_impact(
+    db: &Connection,
+    revision: i64,
+    record: bool,
+) -> Result<HistoricalMaterialImpact> {
+    let planned = Reconciliation::plan(db, revision)?;
+    let targets = supplier_material_targets(db, revision)?;
+    let manual_shortages = material_shortage_changes(&planned.before, &planned.after);
+    let balances = material_balance_changes(db, &planned, &targets)?;
+    let production = planned.impact(db, &[], false)?;
+    if record {
+        planned.record(db, revision)?;
+    }
+    Ok(HistoricalMaterialImpact {
+        production,
+        balances,
+        manual_shortages,
+    })
+}
+
+fn material_shortage_changes(before: &Replay, after: &Replay) -> Vec<HistoricalMaterialShortage> {
+    let previous: BTreeMap<_, _> = before
+        .manual
+        .iter()
+        .map(|((_, id), effect)| ((effect.source.event_id, *id), effect))
+        .collect();
+    after
+        .manual
+        .iter()
+        .filter_map(|((_, id), updated)| {
+            if updated.ending.material >= 0
+                || previous
+                    .get(&(updated.source.event_id, *id))
+                    .is_some_and(|prior| {
+                        updated.source.date == prior.source.date
+                            && updated.ending.material >= prior.ending.material
+                            && updated.delta.material >= prior.delta.material
+                    })
+            {
+                return None;
+            }
+            Some(HistoricalMaterialShortage {
+                event_id: updated.source.event_id,
+                material_id: *id,
+                reference: updated.source.reference.clone(),
+                business_date: updated.source.date.clone(),
+                required: MaterialQuantity::from_millionths(-updated.delta.material),
+                resulting_quantity: MaterialQuantity::from_millionths(updated.ending.material),
+            })
+        })
+        .collect()
+}
+
+fn supplier_material_targets(db: &Connection, revision: i64) -> Result<Vec<Uuid>> {
+    let mut query = db.prepare(
+        "SELECT DISTINCT l.material_id FROM material_transaction_lines AS l
+         JOIN audit_log AS a USING (revision)
+         JOIN audit_log AS current ON current.event_id = a.event_id
+         WHERE current.revision = ?1 AND (
+             l.revision = ?1 OR l.revision = (
+                 SELECT max(revision) FROM audit_log WHERE event_id = a.event_id AND revision < ?1
+             )
+         )
+         ORDER BY l.material_id",
+    )?;
+    Ok(query
+        .query_map([revision], |row| uuid_column(row, 0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn material_balance_changes(
+    db: &Connection,
+    planned: &Reconciliation,
+    targets: &[Uuid],
+) -> Result<Vec<MaterialBalanceChange>> {
+    let mut balances = Vec::with_capacity(targets.len());
+    for &material_id in targets {
+        let (item, _) = InventoryTarget::Material { material_id }.resolve(db)?;
+        let StockItem::Material { minimum_stock, .. } = item else {
+            return Err(Error::Storage);
+        };
+        let projected = |at| {
+            Ok::<_, Error>(MaterialQuantity::from_millionths(
+                super::balance_at(db, material_id, at, "9999-12-31")?.material,
+            ))
+        };
+        let before = projected(planned.before_revision)?;
+        let after = projected(planned.after_revision)?;
+        balances.push(MaterialBalanceChange {
+            item,
+            before,
+            after,
+            below_minimum: after < minimum_stock,
+        });
+    }
+    Ok(balances)
 }
 
 pub(super) struct StoredEffect {
@@ -824,10 +1231,28 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
     } else {
         ""
     };
+    let edit_approvals = if version >= 13 {
+        "UNION ALL SELECT 1 FROM dispatch_edits
+         WHERE revision = ?1 AND json_array_length(request, '$.cartonShortages') > 0"
+    } else {
+        ""
+    };
+    let historical_approvals = if version >= 21 {
+        "UNION ALL SELECT 1 FROM historical_dispatch_posts
+         WHERE revision = ?1 AND json_array_length(request, '$.cartonShortages') > 0"
+    } else {
+        ""
+    };
+    let material_approvals = if version >= 22 {
+        "UNION ALL SELECT 1 FROM historical_supplier_writes
+         WHERE revision = ?1 AND json_array_length(request, '$.cartonShortages') > 0"
+    } else {
+        ""
+    };
     let mut shortage_approved = db.prepare(&format!(
         "SELECT EXISTS (
              SELECT 1 FROM production_writes WHERE revision = ?1 AND shortage_confirmed = 1
-             {correction_approvals}
+             {correction_approvals} {edit_approvals} {historical_approvals} {material_approvals}
          )",
     ))?;
     let mut manual_approval = if version >= 12 {
@@ -867,11 +1292,28 @@ pub(in crate::db) fn verify_reconciliations(db: &Connection) -> Result<()> {
         {
             return Err(Error::InvalidSnapshot);
         }
-        guard_manual_shortages(&previous, &after, revision).map_err(|_| Error::InvalidSnapshot)?;
+        let reviewed_material = version >= 22
+            && db
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM historical_supplier_writes WHERE revision=?1)",
+                )?
+                .query_row([revision], |row| row.get::<_, bool>(0))?;
+        let reviewed_dispatch = version >= 22 && db.prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM dispatch_edits WHERE revision=?1 AND json_type(request,'$.draft.recalculateDispatchStock')='true'
+                UNION ALL SELECT 1 FROM dispatch_cancellations WHERE revision=?1 AND json_type(request,'$.draft.recalculateDispatchStock')='true'
+                UNION ALL SELECT 1 FROM historical_dispatch_posts WHERE revision=?1
+            )",
+        )?.query_row([revision], |row| row.get::<_, bool>(0))?;
+        if !reviewed_material && !reviewed_dispatch {
+            guard_manual_shortages(&previous, &after, revision)
+                .map_err(|_| Error::InvalidSnapshot)?;
+        }
         if after
             .manual
             .iter()
             .any(|(&(source, _), effect)| source == revision && effect.ending.material < 0)
+            && !reviewed_material
             && !manual_approval
                 .as_mut()
                 .ok_or(Error::InvalidSnapshot)?

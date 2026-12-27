@@ -85,7 +85,7 @@ try {
   for (const report of [summary, customer, supplier, material]) {
     check(
       report.contractVersion === 1 &&
-        report.schemaVersion === 12 &&
+        report.schemaVersion === 22 &&
         report.dataRevision === receipt.revision,
       'Report envelope or revision differs',
     )

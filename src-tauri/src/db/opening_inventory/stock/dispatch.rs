@@ -54,7 +54,7 @@ impl Demand {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchStockBalance {
     pub packed_cartons: Pairs,
@@ -76,7 +76,7 @@ impl DispatchStockBalance {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchStockImpact {
     pub colour_id: Uuid,
@@ -92,7 +92,7 @@ pub struct DispatchStockImpact {
 
 pub(in crate::db) struct Plan {
     pub impact: DispatchStockImpact,
-    delta: Quantity,
+    pub(super) delta: Quantity,
 }
 
 impl Plan {
@@ -139,7 +139,10 @@ pub(in crate::db) fn plan(
             row.apply(&mut projection)?;
         }
     }
-    let before = projection.quantity;
+    plan_from_balance(colour_id, demand, projection.quantity)
+}
+
+pub(super) fn plan_from_balance(colour_id: Uuid, demand: Demand, before: Quantity) -> Result<Plan> {
     let delta = demand.deduction(before)?;
     let after = before.add(delta)?;
     Ok(Plan {
@@ -167,12 +170,27 @@ pub(super) struct StoredDispatch {
     pub(super) sequence: i64,
     pub(super) target: Uuid,
     pub(super) delta: Quantity,
+    pub(super) posted_delta: Quantity,
+    pub(super) reconciliation_revision: Option<String>,
     pub(super) effective: bool,
     demand: Demand,
     shortage_confirmed: bool,
 }
 
 impl StoredDispatch {
+    pub(super) fn recalculate(&self, projection: &mut Projection) -> Result<Quantity> {
+        let delta = self.demand.deduction(projection.quantity)?;
+        if delta != self.delta
+            && self.demand.cartons.pairs() > projection.quantity.packed / self.demand.capacity
+        {
+            return Err(Error::StockReconciliation(
+                "The historical stock cannot support the recorded sealed cartons. Review the original dispatch and physical count.",
+            ));
+        }
+        projection.apply(delta)?;
+        Ok(delta)
+    }
+
     pub(super) fn apply(&self, projection: &mut Projection) -> Result<Quantity> {
         let incompatible = || {
             Error::StockReconciliation(
@@ -203,43 +221,68 @@ pub(super) fn stored(
     } else {
         ""
     };
-    let effective = if crate::db::migration::version(db)? >= 10 {
-        "NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c WHERE c.dispatch_revision = m.revision AND c.revision <= ?2)"
-    } else {
-        "1"
+    let effective = match crate::db::dispatch::revision_ends(db)? {
+        Some(ends) => format!(
+            "NOT EXISTS (SELECT 1 FROM {ends} AS c WHERE c.dispatch_revision = m.revision AND c.revision <= ?2)"
+        ),
+        None => "1".to_owned(),
     };
-    let mut query = db.prepare(&format!(
+    let (reconciled, join) = if crate::db::migration::version(db)? >= 19 {
+        (
+            "coalesce(x.packed_pairs, m.packed_pairs), coalesce(x.unpacked_pairs, m.unpacked_pairs),
+             coalesce(x.shortage_pairs, m.shortage_pairs), x.revision",
+            "LEFT JOIN dispatch_stock_reconciliations AS x
+               ON x.dispatch_revision=m.revision AND x.colour_id=m.colour_id
+              AND x.revision=(SELECT max(r.revision) FROM dispatch_stock_reconciliations AS r
+                              WHERE r.dispatch_revision=m.revision AND r.colour_id=m.colour_id AND r.revision <= ?2)",
+        )
+    } else {
+        (
+            "m.packed_pairs, m.unpacked_pairs, m.shortage_pairs, NULL",
+            "",
+        )
+    };
+    let mut query = db.prepare_cached(&format!(
         "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date,
             w.posted_at_utc, a.reason, e.sequence,
             m.colour_id, m.packed_pairs, m.unpacked_pairs, m.shortage_pairs,
             sum(l.cartons), sum(l.loose_pairs), max(l.pairs_per_carton), max(l.archived_variant),
-            d.shortage_confirmed, {effective}
+            d.shortage_confirmed, {effective}, {reconciled}
          FROM dispatch_stock_movements AS m JOIN dispatches AS d USING (revision)
          JOIN audit_log AS a USING (revision) JOIN write_requests AS w USING (revision)
          JOIN posted_events AS e USING (event_id)
          JOIN dispatch_lines AS l USING (revision, colour_id)
+         {join}
          WHERE m.revision <= ?2 {colour_filter}
          GROUP BY m.revision, m.colour_id ORDER BY m.revision, m.colour_id",
     ))?;
     Ok(query
         .query_map(params![target.map(|id| id.to_string()), as_of], |row| {
+            let reconciled: Option<i64> = row.get(21)?;
             Ok(StoredDispatch {
                 source: source(row, 0)?,
                 sequence: row.get(7)?,
                 target: uuid_column(row, 8)?,
-                delta: Quantity {
+                posted_delta: Quantity {
                     packed: row.get(9)?,
                     unpacked: row.get(10)?,
                     shortage: row.get(11)?,
                     ..Quantity::default()
                 },
+                delta: Quantity {
+                    packed: row.get(18)?,
+                    unpacked: row.get(19)?,
+                    shortage: row.get(20)?,
+                    ..Quantity::default()
+                },
+                reconciliation_revision: reconciled.map(|revision| revision.to_string()),
                 demand: Demand {
                     cartons: Pairs::from_pairs(row.get(12)?),
                     loose_pairs: Pairs::from_pairs(row.get(13)?),
                     capacity: row.get(14)?,
                     archived: row.get(15)?,
                 },
-                shortage_confirmed: row.get(16)?,
+                shortage_confirmed: row.get::<_, bool>(16)? || reconciled.is_some(),
                 effective: row.get(17)?,
             })
         })?

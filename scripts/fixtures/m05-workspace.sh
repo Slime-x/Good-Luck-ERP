@@ -201,7 +201,9 @@ check_inventory_production_integration() {
   type_keys 0 0 0 1
   click_named Edit
   expect_window 'dialog Edit shoe production'
-  m04_replace 'Pairs 1' 1 8 0
+  m04_replace 'Pairs 1' 1
+  type_keys 8
+  type_keys 0
   click_named 'Correction reason'
   type_keys r e c o u n t
   click_named 'Review entry'

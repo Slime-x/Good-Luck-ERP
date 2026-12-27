@@ -1,5 +1,8 @@
 use std::sync::{Arc, Barrier};
 
+#[path = "fixtures/m14e_evidence.rs"]
+mod m14e_evidence;
+
 use good_luck_footwear_erp::{
     Error,
     db::{Database, opening_inventory::Posting, wages::WageWrite},
@@ -153,6 +156,124 @@ impl Fixture {
                 .unwrap(),
         )
     }
+}
+
+#[test]
+fn ac14_ac16_m14b_carton_shortage_retiming_keeps_production_settlement() {
+    let f = Fixture::new();
+    let db = &f.db;
+    let carton = "00000000-0000-4000-8000-000000000002";
+    let other_carton = "00000000-0000-4000-8000-000000000003";
+    let unit = "00000000-0000-4000-8000-000000000001";
+    let material = |id| {
+        db.inventory_stock(decode(
+            json!({"target":{"kind":"material","materialId":id}}),
+        ))
+        .unwrap()
+    };
+    let initial = material(carton);
+    let other = value(material(other_carton))["quantity"].clone();
+    db.write_opening_inventory(&decode(json!({
+        "requestId":Uuid::new_v4(),"businessDate":FIRST,"allowBackdate":true,
+        "change":{"operation":"count","reason":"Synthetic carton count","expectedStockRevision":initial.stock_revision,
+            "count":{"kind":"material","materialId":carton,"unitId":unit,"quantity":"10"}}
+    }))).unwrap();
+    f.produce("shoe", FIRST, "210");
+    let location = create(
+        db,
+        json!({"kind":"location","name":"Synthetic dispatch location"}),
+    );
+    let buyer = create(
+        db,
+        json!({"kind":"customer","name":"Synthetic buyer","pan":"000000001","collectionLocationId":location}),
+    );
+    let sale = db.write_dispatch(&decode(json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":db.status().unwrap().data_revision,"allowBackdate":true,
+        "draft":{"businessDate":SECOND,"customerId":buyer,"lines":[
+            {"articleId":f.article,"colourId":f.colour,"cartons":"0","loosePairs":"10"}]}
+    }))).unwrap();
+    let early_production = f.produce("shoe", THIRD, "10");
+    let supplier = create(
+        db,
+        json!({"kind":"supplier","name":"Synthetic carton supplier","supplierType":"business"}),
+    );
+    let purchase = db.write_supplier_material(&decode(json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":db.status().unwrap().data_revision,"allowBackdate":true,
+        "draft":{"businessDate":THIRD,"change":{"operation":"post","transaction":{
+            "kind":"purchase","supplierId":supplier,"pricing":{"mode":"totalOnly","total":"20"},
+            "lines":[{"materialId":carton,"unitId":unit,"quantity":"1"}]
+        }}}
+    }))).unwrap();
+    let late_production = f.produce("shoe", FOURTH, "10");
+    let payment = post(db, wage(FOURTH, "shoe", "partial", "125"));
+    let settlement = post(
+        db,
+        settle(
+            FOURTH,
+            "shoe",
+            selected(&[early_production.event_id, late_production.event_id]),
+            Some(payment.event_id),
+        ),
+    );
+    let settled = value(db.wage_settlement_record(settlement.event_id).unwrap());
+    let before = db.create_snapshot().unwrap();
+    let draft = json!({
+        "dispatchId":sale.event_id,"operation":"void","reason":"Synthetic duplicate dispatch note",
+        "recalculateDispatchStock":true,
+    });
+    let preview = db
+        .preview_dispatch_cancellation(&decode(draft.clone()))
+        .unwrap();
+    assert_eq!(preview.stock.stock.shortages.len(), 1);
+    let shortage = &preview.stock.stock.shortages[0];
+    assert_eq!(shortage.reference, early_production.reference);
+    assert_eq!(shortage.resulting_quantity.millionths(), -1_000_000);
+    let review = preview.accounting.unwrap();
+    let mut write = json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":preview.stock.data_revision,
+        "expectedDispatchRevision":sale.revision,"confirmed":true,"allowCartonShortage":true,"draft":draft,
+        "accountingReview":{"origin":review.origin,"review":review.review,"manualReceipts":[],"cartonShortages":[]}
+    });
+    assert!(matches!(
+        db.write_dispatch_cancellation(&decode(write.clone())),
+        Err(Error::CartonShortage)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, before.data_revision);
+    write["accountingReview"]["cartonShortages"] = value(&preview.stock.stock.shortages);
+    let correction = db.write_dispatch_cancellation(&decode(write)).unwrap();
+    let check = || {
+        assert_eq!(
+            value(db.wage_settlement_record(settlement.event_id).unwrap()),
+            settled
+        );
+        assert_eq!(summary(db, "shoe", json!({}))["actualPayments"], "125.00");
+        assert_eq!(summary(db, "shoe", json!({}))["settledPairs"], "20");
+        let cartons = value(material(carton));
+        assert_eq!(cartons["quantity"]["quantity"], "0.000000");
+        let entries = cartons["history"].as_array().unwrap();
+        let earlier = entries
+            .iter()
+            .find(|row| row["source"]["posting"]["eventId"] == json!(early_production.event_id))
+            .unwrap();
+        assert_eq!(earlier["effectiveDelta"]["quantity"], "-1.000000");
+        assert_eq!(earlier["reconciliationRevision"], correction.revision);
+        assert!(
+            entries
+                .iter()
+                .any(|row| row["source"]["posting"]["eventId"] == json!(purchase.event_id))
+        );
+        assert_eq!(value(material(other_carton))["quantity"], other);
+    };
+    check();
+    let after = db.create_snapshot().unwrap();
+    m14e_evidence::preserve(f.dir.path(), "settlement", &before.name, &after.name);
+    db.restore_snapshot(&before.name).unwrap();
+    assert_eq!(
+        value(db.wage_settlement_record(settlement.event_id).unwrap()),
+        settled
+    );
+    db.restore_snapshot(&after.name).unwrap();
+    check();
 }
 
 #[test]
@@ -503,7 +624,7 @@ fn ac14_replay_stale_preview_atomic_failure_and_verified_restore() {
     assert_eq!(coverage.reference, "WSET-83/0001");
 
     let snapshot = db.create_snapshot().unwrap();
-    assert_eq!(snapshot.schema_version, 12);
+    assert_eq!(snapshot.schema_version, 22);
     let corrupt = db.create_snapshot().unwrap();
     let altered = Connection::open(f.dir.path().join("backups").join(&corrupt.name)).unwrap();
     let trigger: String = altered

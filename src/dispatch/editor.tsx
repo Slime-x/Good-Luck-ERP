@@ -1,5 +1,19 @@
 import { useCallback, useRef, useState } from 'react'
 import { Button } from '../components/ui/button'
+import { DispatchSnapshots } from '../corrections/dispatch-edit'
+import {
+  CustomerImpact,
+  HistoricalStockImpact,
+  customerConfirmation,
+  dispatchShortages,
+  stockConfirmations,
+} from '../corrections/impact'
+import {
+  CustomerInstructionFields,
+  EvidenceField,
+  advanceAmendments,
+  manualReplacements,
+} from '../corrections/instructions'
 import { useList, useQuery, type RecordOf } from '../master/data'
 import {
   money,
@@ -16,6 +30,7 @@ import {
   type DispatchPreview,
 } from '../native/dispatch'
 import { openingInventory, type Posting } from '../native/opening-inventory'
+import { historical, reviewed } from '../native/historical'
 import { DatedPostingEditor, exact, npr, whole } from '../opening/posting'
 
 type Article = RecordOf<'article'>
@@ -373,12 +388,14 @@ export function DispatchEditor({
   colours,
   onDismiss,
   onPosted,
+  historicalEntry = false,
 }: {
   customers: Customer[]
   articles: Article[]
   colours: Colour[]
   onDismiss: () => void
   onPosted: (posting: Posting) => void
+  historicalEntry?: boolean
 }) {
   const [customerId, setCustomer] = useState('')
   const advance = useQuery(
@@ -396,11 +413,12 @@ export function DispatchEditor({
       ? branches.data.filter((row) => row.customerId === customerId)
       : []
   const [rows, setRows] = useState([1])
+  const [historicalId] = useState(() => (historicalEntry ? requestId() : ''))
   const next = useRef(2)
 
   return (
     <DatedPostingEditor
-      title="New dispatch"
+      title={historicalEntry ? 'Record historical dispatch' : 'New dispatch'}
       className="dispatch-dialog"
       onDismiss={onDismiss}
       onPosted={onPosted}
@@ -461,6 +479,24 @@ export function DispatchEditor({
             articles={articles}
             colours={colours}
           />
+          {historicalEntry && (
+            <>
+              <EvidenceField label="Historical shipment and price evidence" />
+              <p className="text-sm">
+                Enter the documented selling price and estimated cost for each
+                line.
+              </p>
+              {customerId && (
+                <CustomerInstructionFields
+                  customerId={customerId}
+                  additionalObligation={{
+                    id: historicalId,
+                    reference: 'New historical dispatch',
+                  }}
+                />
+              )}
+            </>
+          )}
         </>
       }
       prepare={async (form, businessDate, allowBackdate) => {
@@ -502,6 +538,62 @@ export function DispatchEditor({
           branchId,
           lines,
           ...(advanceOverride !== null && { advanceOverride }),
+        }
+        if (historicalEntry) {
+          const history = {
+            dispatchId: historicalId,
+            dispatch: draft,
+            evidence: value(form, 'evidence'),
+            manualReplacements: manualReplacements(form),
+            advanceAmendments: advanceAmendments(form),
+          }
+          const result = await historical.historicalDispatch.preview(history)
+          const id = requestId()
+          return {
+            summary: (
+              <>
+                <Details
+                  entries={[
+                    ['Dispatch reference', result.reference],
+                    ['Dispatch revenue', npr(result.totals.revenue)],
+                    ['Pairs', result.totals.pairs],
+                    ['Estimated cost', npr(result.totals.estimatedCost)],
+                  ]}
+                />
+                <DispatchSnapshots lines={result.lines} />
+                <CustomerImpact
+                  plan={result.accounting}
+                  customerId={customerId}
+                />
+                <HistoricalStockImpact
+                  stock={result.stock}
+                  target={result.dispatchStock}
+                />
+              </>
+            ),
+            confirmations: [
+              ...customerConfirmation(result.accounting),
+              ...stockConfirmations(result.stock, result.stockShortages),
+              ...(result.requiresArchiveConfirmation
+                ? ['Confirm dispatch of the recorded archived stock.']
+                : []),
+            ],
+            commit: () =>
+              historical.historicalDispatch.commit({
+                ...reviewed(result, id, history),
+                confirmed: true,
+                allowArchivedStock: result.requiresArchiveConfirmation,
+                stockShortages: result.stockShortages,
+                cartonShortages: result.stock.shortages,
+                historicalDispatchShortages: dispatchShortages(result.stock),
+                manualMaterialShortages:
+                  result.stock.manualMaterialShortages ?? [],
+                manualReceipts: result.accounting.affectedManualReceipts,
+                advanceDispatches: result.accounting.approvedAdvanceChanges.map(
+                  (row) => row.dispatchId,
+                ),
+              }),
+          }
         }
         const preview = await dispatch.preview(draft)
         const archived = preview.stock.some((row) => row.archived)

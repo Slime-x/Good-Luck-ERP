@@ -181,10 +181,34 @@ fn allocation_effects(
             effects.entry(row.get(0)?).or_default().known_margin +=
                 i128::from(row.get::<_, i64>(1)?);
         }
-        let mut query = db.prepare_cached(
+        if crate::db::migration::version(db)? >= 15 {
+            let mut query = db.prepare_cached(
+                "SELECT x.return_revision, x.kind, x.amount_paisa, x.realised_margin_paisa,
+                    x.opening_revision IS NOT NULL AND NOT EXISTS (
+                      SELECT 1 FROM opening_accounts AS o WHERE o.revision = x.opening_revision
+                        AND o.party_id = r.customer_id AND o.historical_cost_paisa IS NOT NULL)
+                 FROM customer_return_replay AS x JOIN customer_returns AS r ON r.revision = x.return_revision
+                 WHERE r.customer_id = ?1 AND x.kind IN ('cash', 'obligation')",
+            )?;
+            let mut rows = query.query([customer])?;
+            while let Some(row) = rows.next()? {
+                let entry = effects.entry(row.get(0)?).or_default();
+                if row.get::<_, String>(1)? == "cash" {
+                    let cash = i128::from(row.get::<_, i64>(2)?);
+                    entry.allocated += cash;
+                    if row.get::<_, bool>(4)? {
+                        entry.unknown_cash += cash;
+                    }
+                } else if let Some(margin) = row.get::<_, Option<i64>>(3)? {
+                    entry.known_margin += i128::from(margin);
+                }
+            }
+        }
+        let corrections = super::financial_corrections::replay_relation(db)?;
+        let mut query = db.prepare_cached(&format!(
             "SELECT event_revision, cash_paisa, waiver_paisa, realised_margin_paisa
-             FROM customer_allocation_replay WHERE customer_id = ?1",
-        )?;
+             FROM {corrections} WHERE customer_id = ?1",
+        ))?;
         let mut rows = query.query([customer])?;
         while let Some(row) = rows.next()? {
             let entry = effects.entry(row.get(0)?).or_default();
@@ -345,10 +369,11 @@ fn period_activity(
     let customer = input.customer_id.to_string();
     let has_returns = crate::db::migration::version(db)? >= 10;
     let mut effects = allocation_effects(db, &customer, has_returns)?;
-    let effective_dispatch = if has_returns {
-        "AND NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c WHERE c.dispatch_revision = d.revision)"
-    } else {
-        ""
+    let effective_dispatch = match crate::db::dispatch::revision_ends(db)? {
+        Some(ends) => format!(
+            "AND NOT EXISTS (SELECT 1 FROM {ends} AS c WHERE c.dispatch_revision = d.revision)"
+        ),
+        None => String::new(),
     };
     let (effective_cash, receipt_filter) = if has_returns {
         (
@@ -361,16 +386,22 @@ fn period_activity(
         ("r.cash_paisa", "")
     };
     let adjustments = if has_returns {
-        "UNION ALL
+        let refund_amount = crate::db::returns::refunds::amount_expression(db, "f", "1")?;
+        let return_lines = if crate::db::migration::version(db)? >= 15 {
+            "effective_return_lines"
+        } else {
+            "customer_return_lines"
+        };
+        format!("UNION ALL
          SELECT r.revision, 'return', -sum(l.credit_paisa),
             sum(coalesce(l.cost_per_pair_paisa, 0) * (l.packed_pairs + l.unpacked_pairs)), 0,
             r.dispatch_revision, 'dispatch', NULL, NULL, NULL,
             sum(CASE WHEN l.cost_per_pair_paisa IS NULL
                 THEN l.packed_pairs + l.unpacked_pairs + l.damaged_pairs ELSE 0 END)
-         FROM customer_returns AS r JOIN customer_return_lines AS l USING (revision)
+         FROM customer_returns AS r JOIN {return_lines} AS l USING (revision)
          WHERE r.customer_id = ?1 AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = r.revision)
          GROUP BY r.revision
-         UNION ALL SELECT f.revision, 'refund', 0, 0, -f.cash_paisa, r.revision, 'return', NULL, NULL, NULL, 0
+         UNION ALL SELECT f.revision, 'refund', 0, 0, -({refund_amount}), r.revision, 'return', NULL, NULL, NULL, 0
          FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
          WHERE r.customer_id = ?1
          UNION ALL SELECT v.revision, 'returnVoid', 0, 0, 0, r.revision, 'return', NULL, NULL, NULL, 0
@@ -387,6 +418,14 @@ fn period_activity(
          UNION ALL SELECT c.revision, 'receiptCorrection', 0, 0, 0, r.revision, 'payment', NULL, NULL, NULL, 0
          FROM customer_receipt_metadata_corrections AS c
          JOIN customer_receipts AS r ON r.revision = c.receipt_revision
+         WHERE r.customer_id = ?1")
+    } else {
+        String::new()
+    };
+    let receipt_date = super::date_corrections::effective_date_expression(db, "a", "1")?;
+    let receipt_date_audit = if crate::db::migration::version(db)? >= 20 {
+        "UNION ALL SELECT c.revision, 'receiptCorrection', 0, 0, 0, r.revision, 'payment', NULL, NULL, NULL, 0
+         FROM customer_receipt_date_corrections AS c JOIN customer_receipts AS r ON r.revision = c.receipt_revision
          WHERE r.customer_id = ?1"
     } else {
         ""
@@ -407,16 +446,16 @@ fn period_activity(
             SELECT revision, CASE mode WHEN 'settlement' THEN 'settlement' ELSE 'payment' END,
                 0, 0, {effective_cash}, NULL, NULL, NULL, NULL, NULL, 0
             FROM customer_receipts AS r WHERE customer_id = ?1 {receipt_filter}
-            {adjustments}
+            {adjustments} {receipt_date_audit}
          )
-         SELECT v.revision, v.kind, v.charge, v.cost, v.cash, a.business_date, e.event_id, e.reference,
+         SELECT v.revision, v.kind, v.charge, v.cost, v.cash, {receipt_date} AS effective_date, e.event_id, e.reference,
              original.event_id, original.reference, v.original_kind,
              coalesce(v.audit_action, a.action), coalesce(v.audit_reason, a.reason), w.posted_at_utc, v.effective_cash, v.unknown_return_pairs, e.sequence
          FROM events AS v JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN write_requests AS w USING (revision)
          LEFT JOIN posted_events AS original ON original.created_revision = v.original_revision
-         WHERE ?3 OR ?2 IS NULL OR a.business_date <= ?2
-         ORDER BY a.business_date, e.sequence, v.revision",
+         WHERE ?3 OR ?2 IS NULL OR {receipt_date} <= ?2
+         ORDER BY effective_date, e.sequence, v.revision",
     ))?;
     let mut rows = query.query(params![customer, input.through_date, options.track_current])?;
     let mut visible = Vec::new();
@@ -683,10 +722,13 @@ fn dispatch_advance_applications(
     replay: bool,
 ) -> Result<Vec<AdvanceApplication>> {
     let corrections = if replay {
-        "UNION ALL SELECT receipt_revision, cash_paisa, realised_margin_paisa
-         FROM customer_allocation_replay WHERE dispatch_revision = ?1 AND event_revision = ?1"
+        let relation = super::financial_corrections::replay_relation(db)?;
+        format!(
+            "UNION ALL SELECT receipt_revision, cash_paisa, realised_margin_paisa
+         FROM {relation} WHERE dispatch_revision = ?1 AND event_revision = ?1"
+        )
     } else {
-        ""
+        String::new()
     };
     let mut query = db.prepare(&format!(
         "WITH applied AS (

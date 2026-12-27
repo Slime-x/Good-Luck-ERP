@@ -393,7 +393,7 @@ function Viewer() {
                   <FileSpreadsheet size={24} />
                 </span>
                 <strong>Open Excel file</strong>
-                <small>.xlsx · ERP workbook format 2</small>
+                <small>.xlsx · ERP workbook formats 2 and 3</small>
                 <ArrowRight
                   size={19}
                   className="file-arrow"
@@ -405,7 +405,7 @@ function Viewer() {
                   <Database size={24} />
                 </span>
                 <strong>Open SQLite snapshot</strong>
-                <small>.sqlite3 · ERP schema 12</small>
+                <small>.sqlite3 · ERP schemas 12 and 22</small>
                 <ArrowRight
                   size={19}
                   className="file-arrow"

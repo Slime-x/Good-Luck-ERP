@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
+import { MistakenRefundAction } from '../corrections/customer-records'
+import { CorrectionHistory, useCorrectionHistory } from '../corrections/review'
 import { useList, useQuery } from '../master/data'
 import { requestId, value } from '../master/editor'
 import {
@@ -245,6 +247,7 @@ export function RefundDetail({
   onOpen: (tab: TabId) => void
 }) {
   const query = useRefundRecord(id)
+  const history = useCorrectionHistory(id)
   return (
     <Load queries={[query]}>
       {() => {
@@ -255,10 +258,18 @@ export function RefundDetail({
               <Button variant="outline" onClick={() => onOpen('payments')}>
                 Payments
               </Button>
+              <MistakenRefundAction record={row} />
             </Heading>
             <Details
               entries={[
-                ['Status', 'Posted refund'],
+                [
+                  'Status',
+                  row.cashOut === '0.00'
+                    ? 'Voided mistaken entry'
+                    : row.source.eventRevision === row.source.posting.revision
+                      ? 'Posted refund'
+                      : 'Corrected refund',
+                ],
                 ['Business date', `${row.dates.bs} BS · ${row.dates.ad} AD`],
                 [
                   'Customer',
@@ -279,11 +290,16 @@ export function RefundDetail({
                   </Button>,
                 ],
                 ['Actual cash out', npr(row.cashOut)],
+                [
+                  'Originally recorded cash out',
+                  npr(row.originallyRecordedCashOut ?? row.cashOut),
+                ],
                 ['Method', row.method],
                 ['Notes', row.notes],
                 ['Recorded at (UTC)', row.source.postedAtUtc],
               ]}
             />
+            <CorrectionHistory query={history} />
           </div>
         )
       }}

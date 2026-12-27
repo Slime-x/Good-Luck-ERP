@@ -2,6 +2,15 @@ import { invoke } from '@tauri-apps/api/core'
 
 export type CalendarDates = { ad: string; bs: string }
 
+export type CalendarCoverage = {
+  version: string
+  firstDate: CalendarDates
+  lastDate: CalendarDates
+  nepalDate: string
+  daysRemaining: number
+  state: 'current' | 'expiring' | 'expired'
+}
+
 export type DatabaseStatus = {
   schemaVersion: number
   dataRevision: string
@@ -31,6 +40,7 @@ export type DatabaseSnapshot = {
 
 export const database = {
   status: () => invoke<DatabaseStatus>('database_status'),
+  calendarCoverage: () => invoke<CalendarCoverage>('calendar_coverage'),
   convertDate: (calendar: 'ad' | 'bs', date: string) =>
     invoke<CalendarDates>('convert_date', { input: { calendar, date } }),
   fiscalPolicy: () => invoke<FiscalPolicy>('get_fiscal_policy'),

@@ -1,5 +1,3 @@
-use chrono::DateTime;
-
 use super::*;
 use crate::db::write::fingerprint;
 
@@ -28,7 +26,7 @@ fn verify(db: &Connection) -> Result<()> {
         let reason: Option<String> = row.get(5)?;
         let request_id: String = row.get(6)?;
         let digest: Vec<u8> = row.get(7)?;
-        let posted_at = DateTime::parse_from_rfc3339(&row.get::<_, String>(8)?)
+        let posted_at = crate::db::timestamps::parse_posted_at(&row.get::<_, String>(8)?)
             .map_err(|_| Error::InvalidSnapshot)?;
         let request: String = match (prefix.as_str(), row.get(9)?, row.get(10)?) {
             (PAYMENT_PREFIX, Some(request), None) | (SETTLEMENT_PREFIX, None, Some(request)) => {
@@ -48,7 +46,7 @@ fn verify(db: &Connection) -> Result<()> {
         input
             .draft
             .business_date
-            .validate_posting(posted_at.with_timezone(&Utc), input.allow_backdate)?;
+            .validate_posting(posted_at, input.allow_backdate)?;
         let (expected, effect) = prepare(db, &input.draft, revision)?;
         match expected {
             EventAction::Post { .. } if action == "post" && reason.is_none() => {}

@@ -1,0 +1,21 @@
+[[permission]]
+identifier = "allow-historical-corrections"
+description = "Review and post typed historical ERP corrections and read their original versions."
+commands.allow = [
+    "preview_dispatch_edit",
+    "write_dispatch_edit",
+    "dispatch_versions",
+    "preview_historical_dispatch",
+    "write_historical_dispatch",
+    "preview_receipt_date_correction",
+    "write_receipt_date_correction",
+    "preview_refund_correction",
+    "write_refund_correction",
+    "refund_correction_sources",
+    "preview_customer_opening_correction",
+    "write_customer_opening_correction",
+    "preview_supplier_opening_correction",
+    "write_supplier_opening_correction",
+    "preview_historical_supplier_correction",
+    "write_historical_supplier_correction",
+]

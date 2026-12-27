@@ -20,7 +20,7 @@ use crate::{
 };
 
 const PRIMARY_NAME: &str = "good-luck-footwear.xlsx";
-pub const EXPORT_FORMAT_VERSION: u32 = 2;
+pub const EXPORT_FORMAT_VERSION: u32 = 3;
 const INITIAL_RETRY: Duration = Duration::from_secs(2);
 const MAX_RETRY: Duration = Duration::from_secs(30);
 const MAX_BATCH_DELAY: Duration = Duration::from_secs(5);

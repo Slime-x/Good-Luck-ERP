@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { CalendarCoverageNotice } from '../calendar/coverage'
 import { errorMessage, useDataRefresh, useQuery } from '../master/data'
 import { DraftDialog, FormError, requestId, value } from '../master/editor'
 import { Field, Select, Text } from '../master/ui'
@@ -48,7 +49,7 @@ export const nepalDate = () =>
 
 export type DateEntry = { calendar: 'bs' | 'ad'; date: string }
 
-function BusinessDate({
+export function BusinessDate({
   initialDate,
   fixed,
   onDate,
@@ -88,6 +89,7 @@ function BusinessDate({
   }
   return (
     <div className="grid gap-3 sm:grid-cols-2">
+      <CalendarCoverageNotice className="sm:col-span-2" />
       <Field label="Calendar">
         <Select
           value={calendar}
@@ -166,6 +168,7 @@ export function PostingEditor({
 }
 
 type PostingReview = {
+  confirmations?: string[]
   summary: ReactNode
   confirmation?: string
   confirmationError?: string
@@ -206,6 +209,7 @@ export function DatedPostingEditor({
   >()
   const [confirmed, setConfirmed] = useState(false)
   const [additional, setAdditional] = useState(false)
+  const [checked, setChecked] = useState<string[]>([])
   const heading = useRef<HTMLHeadingElement>(null)
   const refresh = useDataRefresh()
   useEffect(() => {
@@ -257,6 +261,23 @@ export function DatedPostingEditor({
                 {review.confirmation}
               </label>
             )}
+            {review.confirmations?.map((label) => (
+              <label key={label} className="flex items-start gap-2 text-sm">
+                <input
+                  className="mt-0.5"
+                  type="checkbox"
+                  checked={checked.includes(label)}
+                  onChange={(event) =>
+                    setChecked(
+                      event.target.checked
+                        ? [...checked, label]
+                        : checked.filter((item) => item !== label),
+                    )
+                  }
+                />
+                {label}
+              </label>
+            ))}
           </div>
         )
       }
@@ -264,6 +285,7 @@ export function DatedPostingEditor({
         setReview(undefined)
         setConfirmed(false)
         setAdditional(false)
+        setChecked([])
       }}
       onDismiss={onDismiss}
       submitLabel={review ? 'Confirm and post' : 'Review entry'}
@@ -278,7 +300,25 @@ export function DatedPostingEditor({
               review.confirmationError ??
                 'Confirm the stock shortage to post this entry.',
             )
-          const posted = await review.commit(additional)
+          if (review.confirmations?.some((label) => !checked.includes(label)))
+            throw new Error('Confirm each reviewed effect before posting.')
+          let posted: Posting
+          try {
+            posted = await review.commit(additional)
+          } catch (error) {
+            if (
+              typeof error === 'object' &&
+              error &&
+              'code' in error &&
+              error.code === 'staleRevision'
+            ) {
+              setReview(undefined)
+              setConfirmed(false)
+              setAdditional(false)
+              setChecked([])
+            }
+            throw error
+          }
           onDismiss()
           refresh()
           onPosted(posted)

@@ -10,6 +10,7 @@ pub mod reporting;
 pub mod returns;
 mod snapshot;
 pub mod suppliers;
+mod timestamps;
 pub mod wages;
 mod write;
 
@@ -144,6 +145,30 @@ fn check_regular_if_present(path: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
+}
+
+fn open_regular_input(path: &Path) -> Result<fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        let descriptor = open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        fs::File::from(descriptor)
+    };
+    #[cfg(not(unix))]
+    let file = {
+        check_regular_if_present(path)?;
+        fs::File::open(path)?
+    };
+    // Validate the opened descriptor as well as refusing a final-component link.
+    if !file.metadata()?.is_file() {
+        return Err(Error::InvalidSnapshot);
+    }
+    Ok(file)
 }
 
 fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection> {

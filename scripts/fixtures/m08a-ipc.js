@@ -363,7 +363,7 @@ try {
     'Dispatch reversal or audited return void failed',
   )
   const snapshot = await invoke('create_database_snapshot')
-  check(snapshot.schemaVersion === 12, 'Corrected snapshot failed')
+  check(snapshot.schemaVersion === 22, 'Corrected snapshot failed')
   result.textContent = 'Returns and corrections IPC checks passed'
 } catch (error) {
   result.textContent = `Returns and corrections IPC check failed: ${error.message ?? error}`

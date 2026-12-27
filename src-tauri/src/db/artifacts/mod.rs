@@ -11,15 +11,13 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock, mpsc::SyncSender},
 };
 
-use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{
-    DATABASE_FILE, Database, check_regular_if_present, migration, open_connection, revision,
-};
+use super::{DATABASE_FILE, Database, migration, open_connection, revision};
 use crate::{Error, Result};
 
 pub use backup::{BackupManifest, BackupStatus, BackupTheme, BackupWorkspace};
@@ -138,7 +136,7 @@ impl Database {
             origin: current,
             schema_version: migration::version(&view)?,
             data_revision: at.to_string(),
-            generated_at_utc: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            generated_at_utc: super::timestamps::format_export_time(OffsetDateTime::now_utc()),
         };
         drop(origin);
         read(&view, metadata, at)
@@ -222,9 +220,8 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
 }
 
 fn read_metadata_bytes(path: &Path) -> Result<Vec<u8>> {
-    check_regular_if_present(path)?;
     let mut bytes = Vec::new();
-    File::open(path)?
+    super::open_regular_input(path)?
         .take(MAX_METADATA_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_METADATA_BYTES {

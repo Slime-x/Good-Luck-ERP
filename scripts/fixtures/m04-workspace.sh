@@ -53,13 +53,17 @@ check_opening_workflows() {
   m04_preview_and_post
   click_named 'Correct opening balance'
   expect_window 'dialog Correct opening balance'
-  click_named 'Historical production cost (NPR, blank if unknown)'
-  type_keys 0
-  click_named 'Correction reason'
-  type_keys p a p e r
-  m04_preview_and_post
+  expect_window 'Historical cost remains unknown'
+  m04_replace 'Customer due (NPR)' 1 9 5 0 0
+  m04_replace 'Correction reason' p a p e r
+  focus_review_control 'Review correction' 55
+  type_keys Return
+  expect_window 'Review historical correction'
+  focus_review_control 'Confirm correction' 55
+  type_keys Return
+  expect_window 'Opening balance saved'
   expect_window 'Correct opening balance'
-  printf 'M04b native customer picker, opening preview, backdate confirmation, zero-cost correction and history passed.\n'
+  printf 'M04b native customer picker, opening preview, backdate confirmation, corrected due and preserved unknown cost passed.\n'
 
   m04_open_module s u p p l i e r s
   selected Suppliers
@@ -143,7 +147,7 @@ check_opening_workflows() {
       WHERE target_id IN (SELECT id FROM materials WHERE carton_mode IS NOT NULL);
     PRAGMA integrity_check;
     PRAGMA foreign_key_check;
-  ")" = $'customer|2000000|unknown\ncustomer|2000000|0\nsupplier|50025|unknown\nopening|200|10|2|0|10|0\ncount|200|8|2|0|-2|0\nopening|0|0|0|1234567|0|1234567\ncount|0|0|0|934567|0|-300000\n0\nok'
+  ")" = $'customer|2000000|unknown\ncustomer|1950000|unknown\nsupplier|50025|unknown\nopening|200|10|2|0|10|0\ncount|200|8|2|0|-2|0\nopening|0|0|0|1234567|0|1234567\ncount|0|0|0|934567|0|-300000\n0\nok'
   printf 'Native material opening and exact count passed. SQLite verified opening dues, adjustments and zero carton usage.\n'
 }
 

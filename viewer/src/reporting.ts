@@ -8,7 +8,15 @@ import {
 import { inPeriod, resolvePeriod, type Period } from './calendar'
 import { inventory } from './inventory'
 import type { SourceData } from './model'
-import { groupBy, indexBy, needed, postingOrder, postings } from './postings'
+import {
+  effectiveSupplierAllocations,
+  endedDispatches,
+  groupBy,
+  indexBy,
+  needed,
+  postingOrder,
+  postings,
+} from './postings'
 import { requireValue } from './validation'
 
 const all: Period = { mode: 'all' }
@@ -26,9 +34,7 @@ export function projectDataset(dataset: SourceData) {
   const supplierIdentity = indexBy(r.suppliers, (row) => row.id)
   const branches = groupBy(r.customer_branches, (row) => row.customer_id)
   const dispatchLines = groupBy(r.dispatch_lines, (row) => row.revision)
-  const cancellations = new Set(
-    r.dispatch_cancellations.map((row) => row.dispatch_revision),
-  )
+  const cancellations = endedDispatches(r)
   const sales = r.dispatches
     .map((row) => {
       const lines = needed(dispatchLines, row.revision, 'Dispatch Lines')
@@ -74,7 +80,7 @@ export function projectDataset(dataset: SourceData) {
     (row) => row.revision,
   )
   const supplierAllocations = groupBy(
-    r.supplier_allocations,
+    effectiveSupplierAllocations(r),
     (row) => row.revision,
   )
   const supplierTransactions = r.supplier_material_writes

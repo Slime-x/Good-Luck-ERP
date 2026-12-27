@@ -2,7 +2,17 @@ import { invoke } from '@tauri-apps/api/core'
 
 import type { CalendarDates } from './database'
 import type { Posting, Source } from './opening-inventory'
-import type { ProductionImpact, StockMovementChange } from './production'
+import type { StockMovementChange } from './production'
+import type {
+  AdvanceAmendment,
+  BoundedReview,
+  CartonShortage,
+  DispatchShortage,
+  ManualReplacement,
+  MaterialShortage,
+  Origin,
+  ReviewedStock,
+} from './historical'
 
 // Quantities are whole pairs or cartons. Monetary strings are exact decimal NPR.
 export type DispatchDraft = {
@@ -118,13 +128,16 @@ export type DispatchVoidStockPreview = {
   dataRevision: string
   dispatch: Source
   removedMovements: StockMovementChange[]
-  stock: ProductionImpact
+  stock: ReviewedStock
 }
 
 export type DispatchCancellationDraft = {
   dispatchId: string
   operation: 'void' | 'reverse'
   reason: string
+  recalculateDispatchStock?: boolean
+  manualReplacements?: ManualReplacement[]
+  advanceAmendments?: AdvanceAmendment[]
 }
 
 export type DispatchCancellationPreview = {
@@ -136,6 +149,7 @@ export type DispatchCancellationPreview = {
   outstandingBefore: string
   outstandingAfter: string
   realisedMarginChange: string
+  accounting?: BoundedReview
 }
 
 export type DispatchCancellationWrite = {
@@ -145,6 +159,15 @@ export type DispatchCancellationWrite = {
   confirmed: boolean
   allowCartonShortage?: boolean
   draft: DispatchCancellationDraft
+  accountingReview?: {
+    origin: Origin
+    review: number[]
+    manualReceipts: string[]
+    confirmAdvanceAmendments?: string[]
+    cartonShortages: CartonShortage[]
+    historicalDispatchShortages?: DispatchShortage[]
+    manualMaterialShortages?: MaterialShortage[]
+  }
 }
 
 export const dispatch = {

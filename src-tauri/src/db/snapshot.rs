@@ -29,14 +29,24 @@ pub struct Snapshot {
 
 impl Database {
     pub fn create_snapshot(&self) -> Result<Snapshot> {
+        let backups = self.directory.join("backups");
+        let temporary = NamedTempFile::new_in(&backups)?;
+        let destination = self.copy_snapshot(temporary.path())?;
+        let (schema_version, at) = verify_copy(destination, temporary.path())?;
+        persist_snapshot(temporary, &backups, schema_version, at)
+    }
+
+    pub(super) fn copy_snapshot(&self, path: &Path) -> Result<Connection> {
         let mut source = open_connection(
             &self.directory.join(DATABASE_FILE),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         let view = source.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        // Pin the WAL view before the backup starts.
+        // Pin a committed WAL view for the copy. Verification only reads the private copy.
         revision(&view)?;
-        publish(&view, &self.directory.join("backups"))
+        let mut destination = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        copy_image(&view, &mut destination)?;
+        Ok(destination)
     }
 
     pub(super) fn list_snapshots(&self) -> Result<Vec<Snapshot>> {
@@ -120,6 +130,15 @@ impl Database {
 pub(super) fn publish(source: &Connection, backups: &Path) -> Result<Snapshot> {
     let temporary = NamedTempFile::new_in(backups)?;
     let (schema_version, at) = write_image(source, temporary.path())?;
+    persist_snapshot(temporary, backups, schema_version, at)
+}
+
+fn persist_snapshot(
+    temporary: NamedTempFile,
+    backups: &Path,
+    schema_version: u32,
+    at: i64,
+) -> Result<Snapshot> {
     let data_revision = at.to_string();
     temporary.as_file().sync_all()?;
     let name = format!(
@@ -141,6 +160,10 @@ pub(super) fn publish(source: &Connection, backups: &Path) -> Result<Snapshot> {
 pub(super) fn write_image(source: &Connection, path: &Path) -> Result<(u32, i64)> {
     let mut destination = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     copy_image(source, &mut destination)?;
+    verify_copy(destination, path)
+}
+
+fn verify_copy(destination: Connection, path: &Path) -> Result<(u32, i64)> {
     let mode: String =
         destination.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
     if mode != "delete" {
@@ -219,11 +242,11 @@ fn parse_name(name: &str) -> Result<(u32, i64)> {
 }
 
 pub(super) fn stage(source: &Path, directory: &Path) -> Result<NamedTempFile> {
-    let metadata = fs::symlink_metadata(source).map_err(|_| Error::InvalidSnapshot)?;
-    if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
+    let mut input = super::open_regular_input(source).map_err(|_| Error::InvalidSnapshot)?;
+    let metadata = input.metadata().map_err(|_| Error::InvalidSnapshot)?;
+    if metadata.len() > MAX_IMAGE_BYTES {
         return Err(Error::InvalidSnapshot);
     }
-    let mut input = File::open(source).map_err(|_| Error::InvalidSnapshot)?;
     let mut header = [0; 20];
     input
         .read_exact(&mut header)

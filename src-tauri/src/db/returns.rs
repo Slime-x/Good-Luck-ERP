@@ -1,11 +1,12 @@
 mod history;
 mod posting;
 pub use history::{ArticleReturnRow, RefundOption, RefundRecord, ReturnHistoryRow, ReturnRecord};
-mod refunds;
+mod refund_corrections;
+pub(super) mod refunds;
 mod verify;
 mod voids;
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -21,6 +22,9 @@ use crate::{
     values::{Money, Pairs},
 };
 pub use posting::{CustomerReturnDraft, CustomerReturnPreview, CustomerReturnWrite};
+pub use refund_corrections::{
+    RefundCorrectionDraft, RefundCorrectionPreview, RefundCorrectionSource, RefundCorrectionWrite,
+};
 pub use refunds::{RefundDraft, RefundPreview, RefundWrite};
 pub(super) use verify::verify;
 pub use voids::{ReturnVoidDraft, ReturnVoidPreview, ReturnVoidWrite};
@@ -89,7 +93,7 @@ impl Database {
     /// effective return history, financial eligibility and a full reconciliation.
     pub fn quote_linked_return(&self, draft: &LinkedReturnDraft) -> Result<LinkedReturnQuote> {
         let date: BusinessDate = draft.business_date.parse()?;
-        date.validate_posting(chrono::Utc::now(), true)?;
+        date.validate_posting(time::OffsetDateTime::now_utc(), true)?;
         let db = self.connection()?;
         let before = revision(&db)?.checked_add(1).ok_or(Error::Overflow)?;
         quote_linked(
@@ -111,7 +115,7 @@ fn quote_linked(
     inputs: &[LinkedReturnLine],
     before: i64,
 ) -> Result<LinkedReturnQuote> {
-    let original = dispatch::read(db, dispatch_id)?;
+    let original = dispatch::history::read_at(db, dispatch_id, before)?;
     if original.customer_id != customer {
         return Err(Error::InvalidInput(
             "Select a dispatch from the returning customer's account.",
@@ -143,7 +147,11 @@ fn quote_linked(
     if dispatch_revision >= before || !dispatch::is_effective(db, dispatch_revision, before)? {
         return Err(Error::EventUnavailable);
     }
-    let has_returns = migration::version(db)? >= 10;
+    let returned = if migration::version(db)? >= 10 {
+        dispatch::history::previously_returned(db, dispatch_revision, before)?
+    } else {
+        Default::default()
+    };
     for input in inputs {
         let index = input.position.checked_sub(1).ok_or(Error::InvalidInput(
             "Select a valid original dispatch line.",
@@ -157,18 +165,10 @@ fn quote_linked(
             .ok_or(Error::InvalidInput(
                 "Enter each original dispatch line once.",
             ))?;
-        let previous = if has_returns {
-            db.query_row(
-                    "SELECT coalesce(sum(l.packed_pairs + l.unpacked_pairs + l.damaged_pairs), 0)
-                     FROM customer_return_lines AS l JOIN customer_returns AS r USING (revision)
-                     WHERE r.dispatch_revision = ?1 AND l.dispatch_position = ?2 AND r.revision < ?3
-                       AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = r.revision AND v.revision < ?3)",
-                    params![dispatch_revision, input.position, before],
-                    |row| Ok(Pairs::from_pairs(row.get(0)?)),
-                )?
-        } else {
-            Pairs::from_pairs(0)
-        };
+        let previous = returned
+            .get(&i64::from(input.position))
+            .copied()
+            .unwrap_or(Pairs::from_pairs(0));
         let line = quote_line(input, original, previous)?;
         quote.requested_credit = quote.requested_credit.checked_add(line.requested_credit)?;
         quote.sellable_cost_to_reverse = quote

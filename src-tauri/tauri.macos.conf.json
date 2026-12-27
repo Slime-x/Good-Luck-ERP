@@ -1,0 +1,8 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "icon": ["icons/icon.icns"],
+    "targets": ["dmg"],
+    "macOS": { "minimumSystemVersion": "13.0" }
+  }
+}

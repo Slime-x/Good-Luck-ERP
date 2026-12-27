@@ -22,12 +22,12 @@ def near(value):
 
 
 class Evidence:
-    def __init__(self, path):
+    def __init__(self, path, schema=12):
         self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         self.db.execute("PRAGMA query_only=ON")
         assert self.rows("PRAGMA integrity_check") == [("ok",)]
         assert self.rows("PRAGMA foreign_key_check") == []
-        assert self.rows("PRAGMA user_version") == [(12,)]
+        assert self.rows("PRAGMA user_version") == [(schema,)]
         self.customers = dict(self.rows("SELECT id, name FROM customers"))
         self.dates = dict(self.rows("SELECT revision, business_date FROM audit_log WHERE business_date IS NOT NULL"))
         self.sequence = dict(self.rows("SELECT a.revision, e.sequence FROM audit_log a JOIN posted_events e USING(event_id)"))
@@ -174,7 +174,8 @@ class Evidence:
         self.verify_supplier_and_stock()
         print("Financial read-only oracle [gross, credits, costs recovered, cash, refunds, waiver, sales estimate, unknown pairs, realised, unknown cash]:", totals(self.rows_by_day))
         print("Regions in paisa:", dict(sorted(regions.items())), "packing-adjusted known paisa: 24675")
-        print("Brought forward/closing due Jul 21–24: 8000/29000 paisa; latest clearance Jul 22; schema 12; revision", self.rows("SELECT revision FROM data_state")[0][0])
+        print("Brought forward/closing due Jul 21–24: 8000/29000 paisa; latest clearance Jul 22; schema",
+              self.rows("PRAGMA user_version")[0][0], "revision", self.rows("SELECT revision FROM data_state")[0][0])
 
         return closing
 
@@ -274,5 +275,5 @@ def artifacts(folder):
 
 
 if __name__ == "__main__":
-    Evidence(Path(sys.argv[1])).verify()
+    Evidence(Path(sys.argv[1]), schema=int(sys.argv[3]) if len(sys.argv) > 3 else 12).verify()
     artifacts(Path(sys.argv[2]))

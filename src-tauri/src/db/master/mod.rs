@@ -2,9 +2,9 @@ mod photo;
 mod rows;
 mod save;
 
-use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::Database;
@@ -286,7 +286,7 @@ impl Database {
         };
         // Bound the payload before the common write boundary fingerprints the request.
         photo::check_input(photo.as_ref())?;
-        self.write_and_read(request.request_id, &("master", request), Utc::now, |tx, revision, _| {
+        self.write_and_read(request.request_id, &("master", request), OffsetDateTime::now_utc, |tx, revision, _| {
             let (id, action, previous) = match &request.change {
                 MasterChange::Create { data, photo } => {
                     let id = Uuid::new_v4();

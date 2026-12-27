@@ -53,8 +53,8 @@ try {
   }
   const workbook = state?.export.lastSuccess
   check(
-    workbook?.exportFormatVersion === 2 &&
-      workbook.metadata.schemaVersion === 12 &&
+    workbook?.exportFormatVersion === 3 &&
+      workbook.metadata.schemaVersion === 22 &&
       workbook.metadata.dataRevision === opening.revision &&
       workbook.metadata.origin.databaseId === state.current.origin.databaseId &&
       workbook.metadata.origin.restoreGeneration === 0 &&

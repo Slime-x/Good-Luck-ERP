@@ -8,7 +8,7 @@ import { npr } from '../opening/posting'
 import type { ProductionImpact } from '../native/production'
 import type { StockItem, StockQuantity } from '../native/opening-inventory'
 
-function quantity(value: StockQuantity, capacity?: number) {
+export function formatStockQuantity(value: StockQuantity, capacity?: number) {
   if (value.kind === 'material') return value.quantity
   const packed = capacity
     ? BigInt(value.packedPairs) / BigInt(capacity)
@@ -44,8 +44,8 @@ export function StockReview({ stock }: { stock: ProductionImpact }) {
                 key={item.kind === 'finished' ? item.colourId : item.materialId}
               >
                 <td>{label(item)}</td>
-                <td>{quantity(before, capacity)}</td>
-                <td>{quantity(after, capacity)}</td>
+                <td>{formatStockQuantity(before, capacity)}</td>
+                <td>{formatStockQuantity(after, capacity)}</td>
               </tr>
             )
           })}
@@ -69,9 +69,17 @@ export function StockReview({ stock }: { stock: ProductionImpact }) {
                 </td>
                 <td>{label(row.item)}</td>
                 <td>
-                  {quantity(row.before, finished?.packing.pairsPerCarton)}
+                  {formatStockQuantity(
+                    row.before,
+                    finished?.packing.pairsPerCarton,
+                  )}
                 </td>
-                <td>{quantity(row.after, finished?.packing.pairsPerCarton)}</td>
+                <td>
+                  {formatStockQuantity(
+                    row.after,
+                    finished?.packing.pairsPerCarton,
+                  )}
+                </td>
               </tr>
             )
           })}

@@ -74,6 +74,8 @@ pub(super) fn read_receipt(db: &Connection, revision: i64) -> Result<ReceiptReco
     let accounting = prepare(db, revision, date, &draft)?;
     verify_allocations(db, revision, &customer.to_string(), &accounting.allocations)?;
     Ok(ReceiptRecord {
+        event_revision: revision.to_string(),
+        effective_dates: date.calendars(),
         posting,
         posted_at_utc,
         method: draft.method,
@@ -103,6 +105,7 @@ fn verify(db: &Connection) -> Result<()> {
         return Err(Error::InvalidSnapshot);
     }
     corrections::verify(db, version)?;
+    super::date_corrections::verify(db)?;
 
     let current = crate::db::revision(db)?;
     let prior: i64 = db.query_row(
@@ -110,8 +113,15 @@ fn verify(db: &Connection) -> Result<()> {
         [],
         |row| row.get(0),
     )?;
+    let reviewed_opening = if version >= 17 {
+        "AND NOT EXISTS (SELECT 1 FROM customer_opening_reconciliations AS c
+            WHERE c.revision = o.revision AND c.customer_id = o.party_id)"
+    } else {
+        ""
+    };
     let inconsistent: bool = db.query_row(
-        "SELECT EXISTS (
+        &format!(
+            "SELECT EXISTS (
             SELECT 1 FROM posted_events AS e LEFT JOIN customer_receipts AS r
                 ON r.revision = e.created_revision
             WHERE e.prefix = ?2 AND e.created_revision > ?1 AND r.revision IS NULL
@@ -121,17 +131,20 @@ fn verify(db: &Connection) -> Result<()> {
             WHERE a.action <> 'post' OR e.prefix IS NOT ?2 OR e.created_revision IS NOT r.revision
                 OR r.revision <= ?1
                 OR EXISTS (SELECT 1 FROM posted_events WHERE reverses_event_id = e.event_id)
-                OR EXISTS (SELECT 1 FROM opening_accounts WHERE party_id = r.customer_id AND revision > r.revision)
+                OR EXISTS (SELECT 1 FROM opening_accounts AS o
+                    WHERE o.party_id = r.customer_id AND o.revision > r.revision {reviewed_opening})
                 OR NOT EXISTS (SELECT 1 FROM audit_log
                     WHERE master_id = r.customer_id AND revision < r.revision)
         ) OR EXISTS (
-            SELECT 1 FROM dispatches WHERE (revision <= ?1) <> (advance_override_paisa IS -1)
+            SELECT 1 FROM dispatches AS d JOIN audit_log AS original USING (revision)
+            WHERE original.action = 'post' AND (d.revision <= ?1) <> (advance_override_paisa IS -1)
         ) OR EXISTS (
             SELECT 1 FROM customer_allocations AS x
             LEFT JOIN customer_receipts AS r USING (revision)
             LEFT JOIN dispatches AS d USING (revision)
             WHERE r.revision IS NULL AND (d.revision IS NULL OR d.revision <= ?1)
-        )",
+        )"
+        ),
         params![prior, PREFIX],
         |row| row.get(0),
     )?;
@@ -143,12 +156,18 @@ fn verify(db: &Connection) -> Result<()> {
     for revision in receipts.query_map([], |row| row.get(0))? {
         read_receipt(db, revision?)?;
     }
-    let mut dispatches = db.prepare(
+    let ordinary_dispatch = if version >= 21 {
+        "AND NOT EXISTS (SELECT 1 FROM historical_dispatch_posts WHERE revision=d.revision)"
+    } else {
+        ""
+    };
+    let mut dispatches = db.prepare(&format!(
         "SELECT d.revision, d.customer_id, d.revenue_paisa, d.estimated_cost_paisa,
                 d.advance_override_paisa, a.business_date, e.event_id, e.reference
          FROM dispatches AS d JOIN audit_log AS a USING (revision)
-         JOIN posted_events AS e USING (event_id) WHERE d.revision > ?1 ORDER BY d.revision",
-    )?;
+         JOIN posted_events AS e USING (event_id) WHERE d.revision > ?1 AND a.action = 'post'
+         {ordinary_dispatch} ORDER BY d.revision",
+    ))?;
     let mut rows = dispatches.query([prior])?;
     while let Some(row) = rows.next()? {
         let customer = uuid_column(row, 1)?;

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::DateTime;
 use rusqlite::{OptionalExtension, Row, params};
 
 use super::*;
@@ -54,6 +53,8 @@ pub struct SupplierMaterialRecord {
     pub notes: Option<String>,
     pub allocation_mode: Option<String>,
     pub shortage_confirmed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub historical_evidence: Option<String>,
     pub lines: Vec<MaterialLine>,
     pub allocations: Vec<Allocation>,
 }
@@ -146,9 +147,38 @@ const LINE_COLUMNS: &str =
 const ALLOCATION_COLUMNS: &str = "payment.event_id, x.payment_revision, target.event_id,
      target.revision, x.opening_revision IS NOT NULL, x.amount_paisa";
 
-const ALLOCATION_SOURCE: &str =
-    "supplier_allocations AS x JOIN audit_log AS payment ON payment.revision = x.payment_revision
+const ALLOCATION_JOINS: &str =
+    "JOIN audit_log AS payment ON payment.revision = x.payment_revision
      JOIN audit_log AS target ON target.revision = coalesce(x.opening_revision, x.purchase_revision)";
+
+pub(super) fn effective_allocation_relation(
+    db: &Connection,
+    cutoff: &str,
+) -> Result<(&'static str, String)> {
+    Ok(if crate::db::migration::version(db)? >= 18 {
+        ("supplier_allocation_history", format!(
+            "AND x.correction_revision = coalesce((SELECT max(v.revision) FROM supplier_allocation_versions AS v
+                  WHERE v.event_revision = x.revision AND v.revision <= {cutoff}), 0)"
+        ))
+    } else {
+        ("supplier_allocations", String::new())
+    })
+}
+
+pub(super) fn effective_allocations(
+    db: &Connection,
+    revision: i64,
+    at: i64,
+) -> Result<Vec<Allocation>> {
+    let (relation, effective) = effective_allocation_relation(db, "?2")?;
+    let mut query = db.prepare_cached(&format!(
+        "SELECT {ALLOCATION_COLUMNS} FROM {relation} AS x {ALLOCATION_JOINS}
+         WHERE x.revision = ?1 AND ?2 >= x.revision {effective} ORDER BY x.position"
+    ))?;
+    Ok(query
+        .query_map(params![revision, at], |row| allocation(row, 0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
 
 fn record(row: &Row<'_>) -> Result<SupplierMaterialRecord> {
     let source = source(row, 0)?;
@@ -166,6 +196,7 @@ fn record(row: &Row<'_>) -> Result<SupplierMaterialRecord> {
         notes: row.get(13)?,
         allocation_mode: row.get(14)?,
         shortage_confirmed: row.get(15)?,
+        historical_evidence: None,
         lines: Vec::new(),
         allocations: Vec::new(),
     })
@@ -209,7 +240,8 @@ pub(super) fn at_revision(db: &Connection, revision: i64) -> Result<SupplierMate
         .query_map([revision], |row| line(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut allocations = db.prepare_cached(&format!(
-        "SELECT {ALLOCATION_COLUMNS} FROM {ALLOCATION_SOURCE} WHERE x.revision = ?1 ORDER BY x.position"
+        "SELECT {ALLOCATION_COLUMNS} FROM supplier_allocations AS x {ALLOCATION_JOINS}
+         WHERE x.revision = ?1 ORDER BY x.position"
     ))?;
     record.allocations = allocations
         .query_map([revision], |row| allocation(row, 0))?
@@ -265,6 +297,7 @@ pub(in crate::db) fn verify_state(db: &Connection) -> Result<()> {
 }
 
 fn verify(db: &Connection) -> Result<()> {
+    let version = crate::db::migration::version(db)?;
     let mut query = db.prepare(
         "SELECT a.revision, e.event_id, e.prefix, e.sequence, a.business_date, a.action, a.reason,
                 r.request_id, r.fingerprint, r.posted_at_utc, w.request
@@ -277,6 +310,16 @@ fn verify(db: &Connection) -> Result<()> {
     while let Some(row) = rows.next()? {
         let revision: i64 = row.get(0)?;
         let event_id = uuid_column(row, 1)?;
+        if version >= 22
+            && let Some((prior, request)) = db.query_row(
+                "SELECT prior_revision,request FROM historical_supplier_writes WHERE revision=?1",
+                [revision],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            ).optional()?
+        {
+            super::historical::verify(db, revision, prior, event_id, serde_json::from_str(&request)?)?;
+            continue;
+        }
         let prefix: String = row.get(2)?;
         let sequence = row.get(3)?;
         let date: String = row.get(4)?;
@@ -284,7 +327,7 @@ fn verify(db: &Connection) -> Result<()> {
         let reason: Option<String> = row.get(6)?;
         let request_id = uuid_column(row, 7)?;
         let digest: Vec<u8> = row.get(8)?;
-        let now = DateTime::parse_from_rfc3339(&row.get::<_, String>(9)?)
+        let now = crate::db::timestamps::parse_posted_at(&row.get::<_, String>(9)?)
             .map_err(|_| Error::InvalidSnapshot)?;
         let request: SupplierMaterialWrite = serde_json::from_str(&row.get::<_, String>(10)?)?;
         if request.request_id != request_id
@@ -298,7 +341,7 @@ fn verify(db: &Connection) -> Result<()> {
         request
             .draft
             .business_date
-            .validate_posting(now.with_timezone(&Utc), request.allow_backdate)?;
+            .validate_posting(now, request.allow_backdate)?;
         let valid_action = match request.draft.change.action()? {
             EventAction::Post { .. } => action == "post" && reason.is_none(),
             EventAction::Edit {
@@ -339,9 +382,19 @@ fn verify(db: &Connection) -> Result<()> {
         .prepare("SELECT revision, party_id FROM opening_accounts WHERE party_kind = 'supplier'")?;
     let mut rows = openings.query([])?;
     while let Some(row) = rows.next()? {
-        ledger::guard_opening(db, uuid_column(row, 1)?, row.get(0)?)?;
+        let revision: i64 = row.get(0)?;
+        if version >= 18
+            && db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM supplier_opening_reconciliations WHERE revision=?1)",
+                [revision],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            continue;
+        }
+        ledger::guard_opening(db, uuid_column(row, 1)?, revision)?;
     }
-    Ok(())
+    super::opening_corrections::verify(db)
 }
 
 pub(in crate::db) fn transaction_history(
@@ -380,6 +433,20 @@ pub(in crate::db) fn transaction_history(
         indexes.insert(row.get::<_, i64>(2)?, records.len());
         records.push(record(row)?);
     }
+    if crate::db::migration::version(db)? >= 22 {
+        let mut reviews = db.prepare(&format!(
+            "{SELECTED} SELECT h.revision,json_extract(h.request,'$.draft.evidence'),
+                json_array_length(h.request,'$.manualShortages') > 0
+                OR json_array_length(h.request,'$.cartonShortages') > 0
+             FROM historical_supplier_writes AS h JOIN selected ON selected.revision = h.revision"
+        ))?;
+        let mut rows = reviews.query(args)?;
+        while let Some(row) = rows.next()? {
+            let index = *indexes.get(&row.get::<_, i64>(0)?).ok_or(Error::Storage)?;
+            records[index].historical_evidence = row.get(1)?;
+            records[index].shortage_confirmed = row.get(2)?;
+        }
+    }
     let mut lines = db.prepare(&format!(
         "{SELECTED} SELECT l.revision, {LINE_COLUMNS} FROM material_transaction_lines AS l
          JOIN selected ON selected.revision = l.revision ORDER BY l.revision, l.position",
@@ -389,9 +456,14 @@ pub(in crate::db) fn transaction_history(
         let index = *indexes.get(&row.get::<_, i64>(0)?).ok_or(Error::Storage)?;
         records[index].lines.push(line(row, 1)?);
     }
+    let (relation, effective) = if include {
+        ("supplier_allocations", String::new())
+    } else {
+        effective_allocation_relation(db, "(SELECT revision FROM data_state WHERE singleton = 1)")?
+    };
     let mut allocations = db.prepare(&format!(
-        "{SELECTED} SELECT x.revision, {ALLOCATION_COLUMNS} FROM {ALLOCATION_SOURCE}
-         JOIN selected ON selected.revision = x.revision ORDER BY x.revision, x.position",
+        "{SELECTED} SELECT x.revision, {ALLOCATION_COLUMNS} FROM {relation} AS x {ALLOCATION_JOINS}
+         JOIN selected ON selected.revision = x.revision WHERE 1 {effective} ORDER BY x.revision, x.position",
     ))?;
     let mut rows = allocations.query(args)?;
     while let Some(row) = rows.next()? {

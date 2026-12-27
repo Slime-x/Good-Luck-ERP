@@ -18,7 +18,7 @@ Each milestone is a bounded task, not a single enormous prompt. If a milestone i
 | M11 | Reporting/dashboard: global ledgers, regional balances, filters, BS/AD, “To current”, internal/customer-safe report models, PDF/PNG A4. | AC17–18; actual exported outputs inspected; no sensitive info leaks. |
 | M12 | XLSX raw+readable exports, debounced post-commit revisions, snapshot export, locked file retry, backup scheduling/external drive and restore UI. | AC19–20; export failure independent from DB, stable snapshots, actual restore drill. |
 | M13 | Separate static viewer (local XLSX/SQLite import, validation, shared golden read projections, mobile responsive tables/cards, offline if supported). No app editing API or server. | AC21; same totals both formats, no network uploads, test mobile separately. |
-| M14 | Hardening, Linux release packaging, OS-portability checks, docs, complete regression/security and migration tests. macOS/Windows packages/tests on actual suitable runners/devices, not claimed without evidence. | AC22, [CAL-01](#cal-01--production-calendar-readiness) and signed-off [CORR-01 resolution](#corr-01--mandatory-historical-correction-checkpoint) before final production release. Reproducible install, update and restore with data preserved. |
+| M14 | Historical correction audit and implementation, calendar and correction UI integration, hardening and packaging, then independent release verification. Build and test on each platform with suitable evidence. | Original AC13, AC22, [CAL-01](#cal-01--production-calendar-readiness) and signed-off [CORR-01 resolution](#corr-01--mandatory-historical-correction-checkpoint). Reproducible install, update and restore with data preserved. |
 | M15 | Owner-operated pilot with dummy data, manual paper reconciliation, then controlled opening-data migration after explicit approval. | AC23, all blocking bugs fixed, verified backups, rollback/export plan and owner sign-off. The [CORR-01 checkpoint](#corr-01--mandatory-historical-correction-checkpoint) must be signed off before any real-data migration. |
 
 M01 is the first implementation milestone and requires separate owner authorization after M00 verification. Do not implement future phases simply because their tables might be needed. Add extension points only when justified; migrate without breaking earlier data. Every phase includes integration checks as applicable.
@@ -90,3 +90,13 @@ M14 delivers and verifies CAL-01 before production deployment. The release gate 
 1. M13a covers schema-12 SQLite and workbook-format-2 imports, worker isolation, validation, exact read-only projections and shared desktop golden fixtures. The owner approved this completed stage and authorized M13b–M13d in sequence. [R10 and AC21 evidence](M13A_VERIFICATION.md)
 2. M13b covers the responsive Obsidian interface, local import and snapshot status. M13c covers the owner-facing report screens and navigation.
 3. M13d covers offline application assets, static-host integration and usage instructions. M13e covers independent release, platform, network, storage and parity verification.
+
+## M14 controlled release stages
+
+1. M14a audits the complete published ERP and proposes the historical replay design and release acceptance matrix. Stop for owner review and approval of new business policy.
+2. M14b implements the approved Rust and SQLite correction engine, with distinct dispatch, customer finance, returns/refunds, opening and joint inventory/supplier checkpoints. Verify each before proceeding. Stop after M14b.
+3. M14c delivers CAL-01 subject to verified contiguous source data, the Obsidian correction review workflow and desktop, recovery, export and viewer integration. Verify and stop.
+4. M14d delivers separately authorized security hardening, performance, packages and platform tests, owner documentation and local static viewer artifacts. Verify and stop.
+5. M14e independently verifies CORR-01, CAL-01, AC22 and the full regression across the claimed platforms, with an evidence report and owner sign-off gate. Stop before further publication, deployment or M15.
+
+[Audit, decisions and acceptance matrix](M14A_AUDIT.md) · [Independent review](M14E_VERIFICATION.md)

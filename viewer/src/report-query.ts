@@ -1,4 +1,4 @@
-import { fromAd } from './calendar'
+import { fromAd, inPeriod } from './calendar'
 import type { Bounds, Period } from './calendar'
 import type { CustomerRow, SupplierRow } from './accounts'
 import {
@@ -7,7 +7,7 @@ import {
   pairs as formatPairs,
   stockStatus,
 } from './format'
-import { groupBy, indexBy } from './postings'
+import { groupBy, indexBy, postings } from './postings'
 import type { Projection } from './reporting'
 
 export type Calendar = 'bs' | 'ad'
@@ -35,6 +35,7 @@ export type View =
   | 'supplierActivity'
   | 'regions'
   | 'materialMovements'
+  | 'correctionHistory'
 
 export interface ReportQuery {
   readonly view: View
@@ -145,6 +146,15 @@ export function createReportReader(projection: Projection) {
   const materials = indexBy(r.materials, (row) => row.id)
   const phones = groupBy(r.customer_phones, (row) => row.customer_id)
   const entities = indexBy(r.master_entities, (row) => row.id)
+  const editedDispatches = new Set(
+    r.dispatch_edits.map((row) => row.superseded_revision),
+  )
+  const dispatchStatus = (revision: bigint, effective: boolean) =>
+    effective
+      ? 'Effective'
+      : editedDispatches.has(revision)
+        ? 'Superseded'
+        : 'Cancelled'
   const variantName = (id: string) => {
     const colour = colours.get(id)
     return colour
@@ -439,6 +449,8 @@ export function createReportReader(projection: Projection) {
                     'Unpacked after',
                     'Damaged after',
                     'Historical cost per pair',
+                    'Originally deducted (packed · loose · shortage)',
+                    'Effective deduction (packed · loose · shortage)',
                   ],
                   money: [8],
                   unknown: [8],
@@ -456,6 +468,24 @@ export function createReportReader(projection: Projection) {
                       row.kind === 'opening' || row.kind === 'openingCorrection'
                         ? row.historicalCostPerPair
                         : 'Unavailable',
+                      row.originalQuantity
+                        ? [
+                            row.originalQuantity.packed,
+                            row.originalQuantity.unpacked,
+                            row.originalQuantity.shortage,
+                          ]
+                            .map(formatPairs)
+                            .join(' · ')
+                        : '—',
+                      row.originalQuantity
+                        ? [
+                            row.quantity.packed,
+                            row.quantity.unpacked,
+                            row.quantity.shortage,
+                          ]
+                            .map(formatPairs)
+                            .join(' · ')
+                        : '—',
                     ]),
                   ),
                 }
@@ -724,6 +754,9 @@ export function createReportReader(projection: Projection) {
         case 'materialMovements':
           table = materialMovements(report.materialMovements)
           break
+        case 'correctionHistory':
+          table = correctionHistory()
+          break
         default:
           table = { headings: [], rows: [] }
       }
@@ -802,7 +835,7 @@ export function createReportReader(projection: Projection) {
                 row.total_pairs,
                 row.revenue_paisa,
                 row.estimated_cost_paisa,
-                effective ? 'Effective' : 'Cancelled',
+                dispatchStatus(row.revision, effective),
               ],
               String(row.revision),
             ),
@@ -810,6 +843,11 @@ export function createReportReader(projection: Projection) {
       }
     }
     function dispatchLines(variant?: string): Table {
+      const candidates =
+        selection && !variant ? projection.report().sales : report.sales
+      const eventId = candidates.find(
+        ({ row }) => String(row.revision) === selection,
+      )?.posting.eventId
       return {
         headings: [
           'Date',
@@ -822,10 +860,10 @@ export function createReportReader(projection: Projection) {
           'Status',
         ],
         money: [5, 6],
-        rows: report.sales
+        rows: candidates
           .filter(
-            ({ row }) =>
-              !selection || variant || String(row.revision) === selection,
+            ({ posting }) =>
+              !selection || variant || posting.eventId === eventId,
           )
           .flatMap(({ row, posting, lines, effective }) =>
             lines
@@ -838,10 +876,190 @@ export function createReportReader(projection: Projection) {
                   line.total_pairs,
                   line.selling_price_paisa,
                   line.estimated_cost_paisa * line.total_pairs,
-                  effective ? 'Effective' : 'Cancelled',
+                  dispatchStatus(row.revision, effective),
                 ]),
               ),
           ),
+      }
+    }
+    function correctionHistory(): Table {
+      const p = postings(r)
+      const rows: Row[] = []
+      function add(
+        kind: string,
+        revision: bigint,
+        originalRevision: bigint,
+        original: Cell,
+        revised: Cell,
+        key = '',
+      ) {
+        const changed = p.source(revision)
+        if (!inPeriod(changed.dates.ad, report.bounds)) return
+        const prior = p.source(originalRevision)
+        rows.push(
+          record(`${revision}:${kind}:${key}`, [
+            ...postingCell(changed),
+            kind,
+            prior.dates[calendar],
+            original,
+            revised,
+            changed.reason,
+            String(revision),
+          ]),
+        )
+      }
+      const dispatches = indexBy(r.dispatches, (row) => row.revision)
+      const sale = (row: (typeof r.dispatches)[number] | undefined) =>
+        row &&
+        `${formatPairs(row.total_pairs)} pairs · ${formatMoney(row.revenue_paisa)} revenue · ${formatMoney(row.estimated_cost_paisa)} cost`
+      for (const row of r.dispatch_edits) {
+        add(
+          'Dispatch',
+          row.revision,
+          row.superseded_revision,
+          sale(dispatches.get(row.superseded_revision)) ?? null,
+          sale(dispatches.get(row.revision)) ?? null,
+        )
+      }
+      for (const row of r.customer_receipt_date_corrections) {
+        add(
+          'Receipt date',
+          row.revision,
+          row.receipt_revision,
+          p.source(row.receipt_revision).dates[calendar],
+          p.source(row.revision).dates[calendar],
+        )
+      }
+      const refunds = indexBy(r.customer_refunds, (row) => row.revision)
+      for (const row of r.customer_refund_corrections) {
+        const original = refunds.get(row.refund_revision)
+        add(
+          'Refund',
+          row.revision,
+          row.refund_revision,
+          original ? formatMoney(original.cash_paisa) : null,
+          formatMoney(row.cash_paisa),
+        )
+      }
+      const returnLines = new Map(
+        r.customer_return_lines.map((row) => [
+          `${row.revision}:${row.position}`,
+          row,
+        ]),
+      )
+      const returnChanges = r.customer_return_replay
+        .filter((row) => row.kind === 'line')
+        .sort((a, b) =>
+          a.revision < b.revision ? -1 : a.revision > b.revision ? 1 : 0,
+        )
+      const returnValues = new Map<
+        string,
+        { credit: bigint; cost: bigint | null }
+      >()
+      const returnAmount = ({
+        credit,
+        cost,
+      }: {
+        credit: bigint
+        cost: bigint | null
+      }) =>
+        `${formatMoney(credit)} credit · ${cost === null ? 'Unknown cost' : `${formatMoney(cost)} cost per pair`}`
+      for (const row of returnChanges) {
+        const key = `${row.return_revision}:${row.line_position}`
+        const line = returnLines.get(key)
+        if (!line) continue
+        const prior = returnValues.get(key) ?? {
+          credit: line.credit_paisa,
+          cost: line.cost_per_pair_paisa,
+        }
+        const next = {
+          credit: prior.credit + row.amount_paisa,
+          cost: prior.cost === null ? null : prior.cost + row.cost_paisa,
+        }
+        add(
+          'Return line',
+          row.revision,
+          row.return_revision,
+          returnAmount(prior),
+          returnAmount(next),
+          key,
+        )
+        returnValues.set(key, next)
+      }
+      const openingPrior = new Map<
+        string,
+        (typeof r.opening_accounts)[number]
+      >()
+      const opening = [...r.opening_accounts].sort((a, b) =>
+        a.revision < b.revision ? -1 : a.revision > b.revision ? 1 : 0,
+      )
+      const openingValue = (row: (typeof r.opening_accounts)[number]) =>
+        row.party_kind === 'supplier'
+          ? formatMoney(row.amount_paisa)
+          : `${formatMoney(row.amount_paisa)} · ${row.historical_cost_paisa === null ? 'Unknown cost' : `${formatMoney(row.historical_cost_paisa)} cost`}`
+      for (const row of opening) {
+        const prior = openingPrior.get(row.party_id)
+        if (prior && openingValue(prior) !== openingValue(row))
+          add(
+            `${label(row.party_kind)} opening`,
+            row.revision,
+            prior.revision,
+            openingValue(prior),
+            openingValue(row),
+            row.party_id,
+          )
+        openingPrior.set(row.party_id, row)
+      }
+      const supplyPrior = new Map<
+        string,
+        (typeof r.supplier_material_writes)[number]
+      >()
+      const historical = new Set(
+        r.historical_supplier_writes.map((row) => row.revision),
+      )
+      const materialLines = groupBy(
+        r.material_transaction_lines,
+        (row) => row.revision,
+      )
+      const supply = [...r.supplier_material_writes].sort((a, b) =>
+        a.revision < b.revision ? -1 : a.revision > b.revision ? 1 : 0,
+      )
+      function supplierValue(row: (typeof supply)[number]) {
+        return [
+          row.amount_paisa === null ? '' : formatMoney(row.amount_paisa),
+          ...(materialLines.get(row.revision) ?? []).map(
+            (line) =>
+              `${materials.get(line.material_id)?.name ?? line.material_id} ${formatQuantity(line.quantity_millionths)}`,
+          ),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      }
+      for (const row of supply) {
+        const event = p.source(row.revision)
+        const prior = supplyPrior.get(event.eventId)
+        if (prior && historical.has(row.revision))
+          add(
+            label(row.kind),
+            row.revision,
+            prior.revision,
+            supplierValue(prior),
+            supplierValue(row),
+          )
+        supplyPrior.set(event.eventId, row)
+      }
+      return {
+        headings: [
+          'Effective date',
+          'Reference',
+          'Correction',
+          'Previous date',
+          'Previous values',
+          'Corrected values',
+          'Reason',
+          'Audit revision',
+        ],
+        rows,
       }
     }
     function production(variant?: string): Table {
@@ -881,7 +1099,7 @@ export function createReportReader(projection: Projection) {
           'Material',
           'Movement',
           'Status',
-          'Change (units)',
+          'Movement quantity (units)',
           'On hand after',
         ],
         quantity: [5, 6],
@@ -891,7 +1109,9 @@ export function createReportReader(projection: Projection) {
             materials.get(row.targetId)?.name ?? null,
             label(row.kind),
             row.effective ? 'Effective' : 'Superseded',
-            row.after.material - row.before.material,
+            row.observed
+              ? row.after.material - row.before.material
+              : row.quantity.material,
             row.after.material,
           ]),
         ),

@@ -2,15 +2,12 @@ import init, {
   type Database,
   type Sqlite3Static,
 } from '@sqlite.org/sqlite-wasm'
-import {
-  catalogDigest,
-  catalogEntries,
-  contract,
-  schemaVersion,
-} from './contract.generated'
+import { contract, supportedContracts } from './contract.generated'
 import {
   rawRow,
   tables,
+  tablesFor,
+  isSupportedSchema,
   validateLinks,
   type Records,
   type SourceData,
@@ -183,11 +180,13 @@ export async function readSnapshot(file: Blob): Promise<SourceData> {
       'unsupported_file',
       'This SQLite file was created by another application.',
     )
+    const schemaVersion = Number(db.selectValue('PRAGMA user_version'))
     requireValue(
-      Number(db.selectValue('PRAGMA user_version')) === schemaVersion,
+      isSupportedSchema(schemaVersion),
       'unsupported_version',
-      'Supported SQLite transfer snapshots use schema 12. Create a fresh snapshot in the supported ERP.',
+      'This viewer opens ERP SQLite transfer snapshots using schema 12 or 22. Create a fresh snapshot from a supported ERP version.',
     )
+    const { catalogDigest, catalogEntries } = supportedContracts[schemaVersion]
     const definition = db.selectArrays(
       `SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name LIMIT ${catalogEntries + 1}`,
     )
@@ -201,7 +200,7 @@ export async function readSnapshot(file: Blob): Promise<SourceData> {
     requireValue(
       definition.length === catalogEntries && hex === catalogDigest,
       'invalid_schema',
-      'The SQLite structure differs from ERP schema 12. Export a new transfer snapshot.',
+      `The SQLite structure differs from ERP schema ${schemaVersion}. Export a new transfer snapshot.`,
     )
     const checks = db.selectValues('PRAGMA quick_check(1)')
     requireValue(
@@ -228,8 +227,10 @@ export async function readSnapshot(file: Blob): Promise<SourceData> {
     )
 
     const budget = new ImportBudget()
+    const active = new Set(tablesFor(schemaVersion))
     const data = Object.fromEntries(
       tables.map((table) => {
+        if (!active.has(table)) return [table, []]
         const fields = contract[table].columns.map(([name, type]) => {
           const field =
             name === 'posted_at_utc' && table === 'audit_log'
@@ -312,7 +313,7 @@ export async function readSnapshot(file: Blob): Promise<SourceData> {
         restoreGeneration: null,
         generatedAtUtc: null,
         warnings: [
-          'Schema 12 transfer snapshots do not record the export time or restore generation.',
+          'SQLite transfer snapshots do not record the export time or restore generation.',
         ],
       },
       records,

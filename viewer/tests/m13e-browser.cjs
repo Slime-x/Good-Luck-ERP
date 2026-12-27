@@ -525,8 +525,11 @@ async function run() {
       const rejected = [
         ['truncated.sqlite3', /SQLite page count does not match/],
         ['truncated.xlsx', /file could not be read/],
-        ['unsupported.sqlite3', /snapshots use schema 12/],
-        ['old-workbook.xlsx', /workbook format 2 and schema 12/],
+        ['unsupported.sqlite3', /snapshots using schema 12 or 22/],
+        [
+          'old-workbook.xlsx',
+          /workbook format 2 \(schema 12\) and format 3 \(schema 22\)/,
+        ],
         ['missing-sheet.xlsx', /relationships do not match/],
         ['missing-id.xlsx', /Missing required field id/],
         ['malformed-id.xlsx', /Invalid identifier in pan/],
@@ -762,7 +765,10 @@ async function run() {
       await new Promise((done) => app.server.close(done))
   }
 }
-run().catch((error) => {
-  console.error(error)
-  process.exitCode = 1
-})
+module.exports = { hostBuild, browserStorage, stagePath }
+
+if (require.main === module)
+  run().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+  })

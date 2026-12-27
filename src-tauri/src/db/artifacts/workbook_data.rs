@@ -10,7 +10,7 @@ use crate::{
     db::reporting::{GlobalLedger, LedgerView, ReportSummary, project_ledger, project_supplier},
 };
 
-const RAW_TABLES: &[&str] = &[
+const LEGACY_RAW_TABLES: &[&str] = &[
     "master_entities",
     "fiscal_policies",
     "articles",
@@ -56,6 +56,30 @@ const RAW_TABLES: &[&str] = &[
     "supplier_allocations",
 ];
 
+const CORRECTION_RAW_TABLES: &[&str] = &[
+    "dispatch_edits",
+    "dispatch_allocation_replay",
+    "dispatch_advance_amendments",
+    "customer_return_replay",
+    "customer_refund_corrections",
+    "customer_refund_correction_sources",
+    "customer_opening_reconciliations",
+    "supplier_opening_reconciliations",
+    "supplier_allocation_versions",
+    "supplier_allocation_replay",
+    "dispatch_stock_reconciliations",
+    "customer_receipt_date_corrections",
+    "historical_dispatch_posts",
+    "historical_supplier_writes",
+];
+
+fn raw_tables() -> impl Iterator<Item = &'static str> {
+    LEGACY_RAW_TABLES
+        .iter()
+        .chain(CORRECTION_RAW_TABLES)
+        .copied()
+}
+
 const REPORT_TABS: &[&str] = &[
     "Sales History",
     "Customer Ledger",
@@ -81,12 +105,11 @@ pub(super) fn verify_sheets<R: Read + Seek>(book: &mut Xlsx<R>) -> Result<()> {
                 | "Material Stock"
         )
     });
-    if names.len() != REPORT_TABS.len() + RAW_TABLES.len() {
+    if names.len() != REPORT_TABS.len() + raw_tables().count() {
         return Err(Error::InvalidWorkbook);
     }
     for name in REPORT_TABS.iter().copied().map(str::to_owned).chain(
-        RAW_TABLES
-            .iter()
+        raw_tables()
             .enumerate()
             .map(|(index, name)| raw_tab(index, name)),
     ) {
@@ -317,7 +340,7 @@ pub(super) fn append(
         "SELECT a.*, w.posted_at_utc FROM audit_log a JOIN write_requests w USING (revision) ORDER BY a.revision",
         &mut overflow,
     )?;
-    for (index, table) in RAW_TABLES.iter().enumerate() {
+    for (index, table) in raw_tables().enumerate() {
         raw(
             book,
             db,

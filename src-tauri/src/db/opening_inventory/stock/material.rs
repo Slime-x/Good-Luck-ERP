@@ -20,7 +20,7 @@ pub(super) fn stored(
     if migration::version(db)? < 12 {
         return Ok(Vec::new());
     }
-    let mut query = db.prepare(
+    let mut query = db.prepare_cached(
         "SELECT e.event_id, e.reference, a.revision, latest.revision, a.business_date, w.posted_at_utc,
                 a.reason, e.sequence, l.material_id, l.quantity_millionths
          FROM material_transaction_lines AS l JOIN audit_log AS a USING (revision)

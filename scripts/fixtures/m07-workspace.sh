@@ -87,8 +87,8 @@ check_settlement_workspace() {
   m04_replace 'Business date' 2 0 8 3 minus 0 4 minus 0 6
   expect_window 'NPR 10,000.00'
   m04_replace 'Actual cash received (NPR)' 7 0 0 0
-  click_named 'Payment method'
-  type_keys Home Down Return
+  focus_review_control 'Payment method$' 50
+  type_keys space Home Down Return
   m04_replace 'Allocate cash to D-83/0002' 7 0 0 0
   m04_replace 'Waive debt on D-83/0002' 3 0 0 0
   review_payment

@@ -10,7 +10,7 @@ export function DispatchWorkspace({ onOpen }: { onOpen: (id: TabId) => void }) {
   const customers = useList('customer', undefined, false)
   const articles = useList('article')
   const colours = useList('colour')
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<'new' | 'historical'>()
   const [notice, setNotice] = useState('')
   const ready = !!customers.data?.length && !!colours.data?.length
 
@@ -20,9 +20,16 @@ export function DispatchWorkspace({ onOpen }: { onOpen: (id: TabId) => void }) {
         <Button
           variant="primary"
           disabled={!ready}
-          onClick={() => setEditing(true)}
+          onClick={() => setEditing('new')}
         >
           New dispatch
+        </Button>
+        <Button
+          variant="outline"
+          disabled={!ready}
+          onClick={() => setEditing('historical')}
+        >
+          Record historical dispatch
         </Button>
       </Heading>
       {notice && (
@@ -45,7 +52,8 @@ export function DispatchWorkspace({ onOpen }: { onOpen: (id: TabId) => void }) {
           customers={customers.data ?? []}
           articles={articles.data ?? []}
           colours={colours.data ?? []}
-          onDismiss={() => setEditing(false)}
+          historicalEntry={editing === 'historical'}
+          onDismiss={() => setEditing(undefined)}
           onPosted={(posted) =>
             setNotice(`Dispatch posted · ${posted.reference}`)
           }

@@ -1,5 +1,5 @@
 import { fromAd, type CalendarDate } from './calendar'
-import type { Records } from './model'
+import type { Records, Row } from './model'
 import { requireValue } from './validation'
 
 export function indexBy<T, K>(rows: readonly T[], key: (row: T) => K) {
@@ -56,6 +56,36 @@ export interface Posting {
   readonly reason: string | null
 }
 
+export function endedDispatches(records: Records) {
+  return new Set([
+    ...records.dispatch_cancellations.map((row) => row.dispatch_revision),
+    ...records.dispatch_edits.map((row) => row.superseded_revision),
+  ])
+}
+
+export function effectiveSupplierAllocations(records: Records) {
+  const latest = latestBy(
+    records.supplier_allocation_versions,
+    (row) => row.event_revision,
+  )
+  const rows: Row<'supplier_allocations'>[] =
+    records.supplier_allocations.filter((row) => !latest.has(row.revision))
+  for (const row of records.supplier_allocation_replay) {
+    if (latest.get(row.event_revision)?.revision === row.revision) {
+      rows.push({
+        revision: row.event_revision,
+        position: row.position,
+        supplier_id: row.supplier_id,
+        payment_revision: row.payment_revision,
+        opening_revision: row.opening_revision,
+        purchase_revision: row.purchase_revision,
+        amount_paisa: row.amount_paisa,
+      })
+    }
+  }
+  return rows
+}
+
 export function postings(records: Records) {
   const events = indexBy(records.posted_events, (row) => row.event_id)
   const dates = new Map<string, CalendarDate>()
@@ -90,7 +120,18 @@ export function postings(records: Records) {
   const source = (revision: bigint) => needed(byRevision, revision, 'Audit')
   const current = (revision: bigint) =>
     needed(latest, source(revision).eventId, 'Audit').revision === revision
-  return { source, current }
+  const receiptDates = latestBy(
+    records.customer_receipt_date_corrections,
+    (row) => row.receipt_revision,
+  )
+  const receipt = (revision: bigint) => {
+    const original = source(revision)
+    const correction = receiptDates.get(revision)
+    return correction
+      ? { ...original, dates: source(correction.revision).dates }
+      : original
+  }
+  return { source, current, receipt }
 }
 
 export type Postings = ReturnType<typeof postings>

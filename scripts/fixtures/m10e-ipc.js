@@ -342,7 +342,7 @@ async function snapshot() {
   const saved = await invoke('create_database_snapshot')
   equal(
     [saved.schemaVersion, saved.dataRevision],
-    [12, overview.dataRevision],
+    [22, overview.dataRevision],
     'Verified snapshot',
   )
 }

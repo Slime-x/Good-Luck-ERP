@@ -1,9 +1,11 @@
 import { BlobReader, ZipReader, type FileEntry } from '@zip.js/zip.js'
 import { SaxesParser, type SaxesTagNS } from 'saxes'
-import { contract, schemaVersion, workbookVersion } from './contract.generated'
+import { contract, supportedContracts } from './contract.generated'
 import {
   rawRow,
   tables,
+  tablesFor,
+  isSupportedSchema,
   validateLinks,
   type SourceData,
   type Table,
@@ -448,16 +450,21 @@ export async function readWorkbook(file: Blob): Promise<SourceData> {
       )
       keys.set(key, value)
     })
+    const schemaVersion = Number(keys.get('schemaVersion'))
     requireValue(
-      keys.get('exportFormatVersion') === String(workbookVersion) &&
-        keys.get('schemaVersion') === String(schemaVersion),
+      isSupportedSchema(schemaVersion) &&
+        keys.get('schemaVersion') === String(schemaVersion) &&
+        keys.get('exportFormatVersion') ===
+          String(supportedContracts[schemaVersion].workbookVersion),
       'unsupported_version',
-      'Supported Excel exports use workbook format 2 and schema 12. Export a fresh workbook from the supported ERP.',
+      'This viewer opens ERP workbook format 2 (schema 12) and format 3 (schema 22). Export a fresh workbook from a supported ERP version.',
     )
+    const workbookVersion = supportedContracts[schemaVersion].workbookVersion
+    const active = tablesFor(schemaVersion)
     requireValue(
-      sheets.size === 58,
+      sheets.size === active.length + reports.length + 2,
       'invalid_schema',
-      'Workbook format 2 must contain 58 worksheets.',
+      'The worksheets do not match this version of the ERP workbook.',
     )
     const databaseId = keys.get('databaseId')
     const generatedAtUtc = keys.get('generatedAtUtc')
@@ -487,9 +494,9 @@ export async function readWorkbook(file: Blob): Promise<SourceData> {
     const longBudget = new ImportBudget()
     const raw = new Map<Table, (string | null)[][]>()
     const tableBySheet = new Map<string, Table>(
-      tables.map((name) => [contract[name].sheet, name]),
+      active.map((name) => [contract[name].sheet, name]),
     )
-    for (const table of tables) {
+    for (const table of active) {
       const name = contract[table].sheet
       const data: (string | null)[][] = []
       await rows(name, (cells, row) => {
@@ -595,7 +602,7 @@ export async function readWorkbook(file: Blob): Promise<SourceData> {
     const budget = new ImportBudget()
     const data = Object.fromEntries(
       tables.map((table) => {
-        const values = raw.get(table)!
+        const values = raw.get(table) ?? []
         raw.delete(table)
         return [
           table,
@@ -614,7 +621,9 @@ export async function readWorkbook(file: Blob): Promise<SourceData> {
         databaseId,
         restoreGeneration,
         generatedAtUtc,
-        warnings: ['Excel format 2 does not embed product photographs.'],
+        warnings: [
+          `Excel format ${workbookVersion} does not embed product photographs.`,
+        ],
       },
       records,
       photos: new Map(),

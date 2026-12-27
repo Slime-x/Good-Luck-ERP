@@ -14,8 +14,14 @@ pub(in crate::db) fn verify(db: &Connection) -> Result<()> {
 }
 
 fn verify_inner(db: &Connection) -> Result<()> {
+    let refund_corrections = if crate::db::migration::version(db)? >= 16 {
+        "AND NOT EXISTS (SELECT 1 FROM customer_refund_corrections
+            WHERE revision = a.revision AND refund_revision = e.created_revision)"
+    } else {
+        ""
+    };
     let missing = db.query_row(
-        "SELECT EXISTS (
+        &format!("SELECT EXISTS (
             SELECT 1 FROM posted_events AS e WHERE
                 (e.prefix = 'RET' AND NOT EXISTS (SELECT 1 FROM customer_returns WHERE revision = e.created_revision))
                 OR (e.prefix = 'REF' AND NOT EXISTS (SELECT 1 FROM customer_refunds WHERE revision = e.created_revision))
@@ -25,8 +31,9 @@ fn verify_inner(db: &Connection) -> Result<()> {
                 SELECT 1 FROM audit_log AS a WHERE a.event_id = e.event_id AND a.revision <> e.created_revision
                    AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v
                        WHERE v.revision = a.revision AND v.return_revision = e.created_revision AND a.action = 'void')
+                   {refund_corrections}
             ))
-        )",
+        )"),
         [],
         |row| row.get::<_, bool>(0),
     )?;
@@ -180,7 +187,8 @@ fn verify_inner(db: &Connection) -> Result<()> {
                 .map(|(receipt, cash)| json!([receipt, cash.paisa()])),
         )?;
     }
-    super::voids::verify(db)
+    super::voids::verify(db)?;
+    super::refund_corrections::verify(db)
 }
 
 fn check_rows(

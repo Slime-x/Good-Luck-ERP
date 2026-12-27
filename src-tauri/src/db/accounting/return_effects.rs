@@ -58,11 +58,11 @@ pub struct CashEffect {
 }
 
 #[derive(Debug)]
-struct CashSource {
-    revision: i64,
-    id: Uuid,
-    reference: String,
-    remaining: Money,
+pub(in crate::db) struct CashSource {
+    pub revision: i64,
+    pub id: Uuid,
+    pub reference: String,
+    pub remaining: Money,
 }
 
 #[derive(Debug, Serialize)]
@@ -170,35 +170,73 @@ pub(in crate::db) fn plan(
     cost_to_reverse: Money,
 ) -> Result<ReturnAccounting> {
     let mut rows = ledger::obligations(db, customer, Some(revision))?;
-    let prior_due = ledger::outstanding(&rows)?;
+    let prior_advance = ledger::available(&ledger::funding(db, customer, Some(revision))?)?;
+    if let Some(source) = &original
+        && !rows.iter().any(|row| row.revision == source.revision)
+    {
+        let previous = db.query_row(
+            "SELECT coalesce(sum(cost_reversal_paisa), 0) FROM effective_return_obligation_effects
+             WHERE dispatch_revision = ?1 AND revision < ?2",
+            params![source.revision, revision],
+            |row| Ok(Money::from_paisa(row.get(0)?)),
+        )?;
+        rows.push(Obligation {
+            event_id: source.event_id,
+            reference: source.reference.clone(),
+            business_date: source.date.clone(),
+            kind: ObligationKind::Dispatch,
+            face: ZERO,
+            estimated_cost: Some(source.original_cost.checked_sub(previous)?),
+            allocated_cash: ZERO,
+            waived: ZERO,
+            outstanding: ZERO,
+            revision: source.revision,
+        });
+    }
+    apply_return(
+        &mut rows,
+        ReturnApplication {
+            date,
+            source: original.as_ref().map(|source| source.revision),
+            credit,
+            cost_to_reverse,
+        },
+        prior_advance,
+        |target, amount| released_sources(db, target, revision, amount),
+    )
+}
+
+pub(in crate::db) struct ReturnApplication<'a> {
+    pub date: &'a str,
+    pub source: Option<i64>,
+    pub credit: Money,
+    pub cost_to_reverse: Money,
+}
+
+pub(in crate::db) fn apply_return(
+    rows: &mut [Obligation],
+    application: ReturnApplication<'_>,
+    prior_advance: Money,
+    release_cash: impl FnOnce(i64, Money) -> Result<Vec<CashSource>>,
+) -> Result<ReturnAccounting> {
+    let ReturnApplication {
+        date,
+        source,
+        credit,
+        cost_to_reverse,
+    } = application;
+    let prior_due = ledger::outstanding(rows)?;
     let mut effects = Vec::new();
     let mut cash_effects = Vec::new();
     let mut advances = BTreeMap::new();
-    if let Some(original) = original {
-        let mut source = if let Some(index) = rows
+    if let Some(original) = source {
+        let index = rows
             .iter()
-            .position(|row| row.revision == original.revision)
-        {
-            rows.remove(index)
-        } else {
-            let previous = db.query_row(
-                "SELECT coalesce(sum(cost_reversal_paisa), 0) FROM effective_return_obligation_effects
-                 WHERE dispatch_revision = ?1 AND revision < ?2",
-                params![original.revision, revision], |row| Ok(Money::from_paisa(row.get(0)?)),
-            )?;
-            Obligation {
-                event_id: original.event_id,
-                reference: original.reference,
-                business_date: original.date,
-                kind: ObligationKind::Dispatch,
-                face: ZERO,
-                estimated_cost: Some(original.original_cost.checked_sub(previous)?),
-                allocated_cash: ZERO,
-                waived: ZERO,
-                outstanding: ZERO,
-                revision: original.revision,
-            }
-        };
+            .position(|row| row.revision == original && row.business_date.as_str() <= date)
+            .ok_or(Error::InvalidInput(
+                "The original dispatch must be effective before its return.",
+            ))?;
+        let source = &mut rows[index];
         if source.waived > ZERO {
             return Err(Error::InvalidInput(
                 "This dispatch has a recorded waiver. Returns against previously waived obligations require a separate treatment.",
@@ -210,24 +248,24 @@ pub(in crate::db) fn plan(
             ));
         }
         let released = credit.checked_sub(credit.min(source.outstanding))?;
-        let mut funding = released_sources(db, source.revision, revision, released)?;
+        let mut funding = release_cash(source.revision, released)?;
         for released in &funding {
             cash_effects.push(cash_effect(
                 released,
-                &source,
+                source,
                 ZERO.checked_sub(released.remaining)?,
             ));
         }
         effects.push(revise(
-            &mut source,
+            source,
             credit,
             cost_to_reverse,
             ZERO.checked_sub(released)?,
         )?);
-        for row in rows
-            .iter_mut()
-            .filter(|row| row.business_date.as_str() <= date)
-        {
+        for (position, row) in rows.iter_mut().enumerate() {
+            if position == index || row.business_date.as_str() > date {
+                continue;
+            }
             let mut applied = ZERO;
             let mut capacity = row.outstanding;
             for source in funding.iter_mut().rev() {
@@ -246,7 +284,6 @@ pub(in crate::db) fn plan(
         advances.extend(funding.into_iter().filter_map(|source| {
             (source.remaining > ZERO).then_some((source.revision, source.remaining))
         }));
-        rows.push(source);
     } else {
         let mut unallocated = credit;
         for row in rows
@@ -265,11 +302,10 @@ pub(in crate::db) fn plan(
             ));
         }
     }
-    let outstanding_after = ledger::outstanding(&rows)?;
+    let outstanding_after = ledger::outstanding(rows)?;
     let advance_created = advances
         .values()
         .try_fold(ZERO, |sum, amount| sum.checked_add(*amount))?;
-    let prior_advance = ledger::available(&ledger::funding(db, customer, Some(revision))?)?;
     Ok(ReturnAccounting {
         debt_reduction: prior_due.checked_sub(outstanding_after)?,
         advance_created,

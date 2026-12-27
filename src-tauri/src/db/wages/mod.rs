@@ -1,9 +1,9 @@
 pub(super) mod history;
 mod verify;
 
-use chrono::Utc;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
@@ -343,7 +343,9 @@ fn correction_target(
 impl Database {
     pub fn preview_wage(&self, draft: &WageDraft) -> Result<WagePreview> {
         let db = self.connection()?;
-        draft.business_date.validate_posting(Utc::now(), true)?;
+        draft
+            .business_date
+            .validate_posting(OffsetDateTime::now_utc(), true)?;
         let current = revision(&db)?;
         let (_, effect) = prepare(&db, draft, current.checked_add(1).ok_or(Error::Overflow)?)?;
         Ok(WagePreview {
@@ -363,7 +365,7 @@ impl Database {
         let receipt = self.write_and_read(
             input.request_id,
             &(REQUEST_KIND, input),
-            Utc::now,
+            OffsetDateTime::now_utc,
             |tx, revision, now| {
                 if revision - 1 != expected {
                     return Err(Error::StaleRevision);

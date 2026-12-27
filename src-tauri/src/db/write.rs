@@ -1,7 +1,7 @@
-use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Database, revision};
@@ -101,7 +101,7 @@ impl Database {
         self.write(
             request_id,
             &("fiscal_policy", expected_version, month, day),
-            Utc::now,
+            OffsetDateTime::now_utc,
             |tx, revision, _| {
                 if !valid_fiscal_boundary(month, day) {
                     return Err(Error::InvalidInput(
@@ -135,7 +135,7 @@ impl Database {
         request: &EventRequest<P>,
         apply_effects: impl FnOnce(&Transaction<'_>, &WriteReceipt, &EventRequest<P>) -> Result<()>,
     ) -> Result<WriteReceipt> {
-        self.write_event_with_clock(request, Utc::now, apply_effects)
+        self.write_event_with_clock(request, OffsetDateTime::now_utc, apply_effects)
     }
 
     pub(super) fn preview_event<P, T>(
@@ -143,17 +143,30 @@ impl Database {
         request: &EventRequest<P>,
         preview: impl FnOnce(&Transaction<'_>, &WriteReceipt) -> Result<T>,
     ) -> Result<T> {
+        self.preview_event_with_id(request, None, preview)
+    }
+
+    pub(super) fn preview_event_with_id<P, T>(
+        &self,
+        request: &EventRequest<P>,
+        event_id: Option<Uuid>,
+        preview: impl FnOnce(&Transaction<'_>, &WriteReceipt) -> Result<T>,
+    ) -> Result<T> {
         let mut conn = self.connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         request.business_date.validate_posting(now, true)?;
         let next = revision(&tx)?.checked_add(1).ok_or(Error::Overflow)?;
         tx.execute(
             "INSERT INTO write_requests (revision, request_id, fingerprint, posted_at_utc)
              VALUES (?1, ?2, zeroblob(32), ?3)",
-            params![next, Uuid::new_v4().to_string(), now.to_rfc3339()],
+            params![
+                next,
+                Uuid::new_v4().to_string(),
+                super::timestamps::format_posted_at(now)
+            ],
         )?;
-        append_event(&tx, next, request)?;
+        append_event_with_id(&tx, next, request, event_id)?;
         let result = preview(&tx, &receipt(&tx, next)?)?;
         tx.rollback()?;
         Ok(result)
@@ -162,7 +175,7 @@ impl Database {
     pub(super) fn write_event_with_clock<P: Serialize>(
         &self,
         request: &EventRequest<P>,
-        clock: impl FnOnce() -> DateTime<Utc>,
+        clock: impl FnOnce() -> OffsetDateTime,
         apply_effects: impl FnOnce(&Transaction<'_>, &WriteReceipt, &EventRequest<P>) -> Result<()>,
     ) -> Result<WriteReceipt> {
         self.write(
@@ -184,8 +197,8 @@ impl Database {
         &self,
         request_id: Uuid,
         input: &impl Serialize,
-        clock: impl FnOnce() -> DateTime<Utc>,
-        apply: impl FnOnce(&Transaction<'_>, i64, DateTime<Utc>) -> Result<()>,
+        clock: impl FnOnce() -> OffsetDateTime,
+        apply: impl FnOnce(&Transaction<'_>, i64, OffsetDateTime) -> Result<()>,
     ) -> Result<WriteReceipt> {
         self.write_and_read(request_id, input, clock, apply, receipt)
     }
@@ -194,8 +207,8 @@ impl Database {
         &self,
         request_id: Uuid,
         input: &impl Serialize,
-        clock: impl FnOnce() -> DateTime<Utc>,
-        apply: impl FnOnce(&Transaction<'_>, i64, DateTime<Utc>) -> Result<()>,
+        clock: impl FnOnce() -> OffsetDateTime,
+        apply: impl FnOnce(&Transaction<'_>, i64, OffsetDateTime) -> Result<()>,
         read_result: impl FnOnce(&Connection, i64) -> Result<T>,
     ) -> Result<T> {
         if request_id.is_nil() {
@@ -224,7 +237,12 @@ impl Database {
         tx.execute(
             "INSERT INTO write_requests (revision, request_id, fingerprint, posted_at_utc)
              VALUES (?1, ?2, ?3, ?4)",
-            params![next, request_id, &fingerprint[..], now.to_rfc3339()],
+            params![
+                next,
+                request_id,
+                &fingerprint[..],
+                super::timestamps::format_posted_at(now)
+            ],
         )?;
         apply(&tx, next, now)?;
         tx.execute(
@@ -270,11 +288,12 @@ fn insert_event(
     date: BusinessDate,
     revision: i64,
     target: Option<Uuid>,
+    id: Option<Uuid>,
 ) -> Result<Uuid> {
     let (policy, month, day) = latest_policy(tx)?;
     let year = date.fiscal_start_year(month, day)?;
     let next = allocate_reference(tx, prefix, year)?;
-    let uuid = Uuid::new_v4();
+    let uuid = id.unwrap_or_else(Uuid::new_v4);
     let sequence: i64 = tx.query_row(
         "SELECT coalesce(max(sequence), 0) FROM posted_events",
         [],
@@ -364,10 +383,19 @@ pub(super) fn append_event<P>(
     revision: i64,
     request: &EventRequest<P>,
 ) -> Result<()> {
+    append_event_with_id(tx, revision, request, None)
+}
+
+pub(super) fn append_event_with_id<P>(
+    tx: &Transaction<'_>,
+    revision: i64,
+    request: &EventRequest<P>,
+    id: Option<Uuid>,
+) -> Result<()> {
     let date = request.business_date;
     let (event, action, reason) = match &request.action {
         EventAction::Post { prefix } => (
-            insert_event(tx, &prefix.0, date, revision, None)?,
+            insert_event(tx, &prefix.0, date, revision, None, id)?,
             "post",
             None,
         ),
@@ -394,7 +422,7 @@ pub(super) fn append_event<P>(
         } => {
             let prefix = correction_target(tx, *event_id, *expected_revision, reason)?;
             (
-                insert_event(tx, &prefix, date, revision, Some(*event_id))?,
+                insert_event(tx, &prefix, date, revision, Some(*event_id), None)?,
                 "reverse",
                 Some(reason.trim()),
             )

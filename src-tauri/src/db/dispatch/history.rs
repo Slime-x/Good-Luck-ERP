@@ -31,6 +31,14 @@ pub struct DispatchRecord {
 }
 
 pub(in crate::db) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRecord> {
+    read_at(db, event_id, i64::MAX)
+}
+
+pub(in crate::db) fn read_at(
+    db: &Connection,
+    event_id: Uuid,
+    before: i64,
+) -> Result<DispatchRecord> {
     let (
         source,
         revision,
@@ -48,8 +56,8 @@ pub(in crate::db) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRec
                 d.shortage_confirmed, d.total_pairs, d.revenue_paisa, d.estimated_cost_paisa
          FROM dispatches AS d JOIN audit_log AS a USING (revision)
          JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
-         WHERE e.event_id = ?1",
-            [event_id.to_string()],
+         WHERE e.event_id = ?1 AND d.revision < ?2 ORDER BY d.revision DESC LIMIT 1",
+            params![event_id.to_string(), before],
             |row| {
                 Ok((
                     source(row, 0)?,
@@ -67,7 +75,7 @@ pub(in crate::db) fn read(db: &Connection, event_id: Uuid) -> Result<DispatchRec
         .optional()?
         .ok_or(Error::EventUnavailable)?;
     let totals = DispatchTotals::new(pairs, revenue, cost)?;
-    let effective = super::is_effective(db, revision, i64::MAX)?;
+    let effective = super::is_effective(db, revision, before)?;
     let date: BusinessDate = source.business_date.parse()?;
     let mut query = db.prepare(
         "SELECT article_id, colour_id, pairs_per_carton, carton_material_id, cartons, loose_pairs,
@@ -172,11 +180,20 @@ pub struct DispatchHistoryRow {
     pub estimated_gross_margin: Money,
 }
 
-fn effective_column(db: &Connection) -> Result<&'static str> {
-    Ok(if crate::db::migration::version(db)? < 10 {
-        "1"
+fn effective_column(db: &Connection) -> Result<String> {
+    Ok(match super::revision_ends(db)? {
+        Some(ends) => {
+            format!("NOT EXISTS (SELECT 1 FROM {ends} WHERE dispatch_revision = d.revision)")
+        }
+        None => "1".to_owned(),
+    })
+}
+
+fn latest_condition(db: &Connection) -> Result<&'static str> {
+    Ok(if crate::db::migration::version(db)? >= 13 {
+        "AND NOT EXISTS (SELECT 1 FROM dispatch_edits WHERE superseded_revision = d.revision)"
     } else {
-        "NOT EXISTS (SELECT 1 FROM dispatch_cancellations WHERE dispatch_revision = d.revision)"
+        ""
     })
 }
 
@@ -187,6 +204,7 @@ pub(in crate::db) fn list(
 ) -> Result<Vec<DispatchHistoryRow>> {
     range.validate()?;
     let effective = effective_column(db)?;
+    let latest = latest_condition(db)?;
     let mut query = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.business_date, d.customer_id, c.name, b.name,
             (SELECT sum(cartons) FROM dispatch_lines WHERE revision = d.revision),
@@ -199,7 +217,7 @@ pub(in crate::db) fn list(
          JOIN customers AS c ON c.id = d.customer_id
          LEFT JOIN customer_branches AS b ON b.id = d.branch_id
          WHERE a.business_date BETWEEN coalesce(?1, '0000-01-01') AND coalesce(?2, '9999-12-31')
-           AND (?3 IS NULL OR d.customer_id = ?3)
+           AND (?3 IS NULL OR d.customer_id = ?3) {latest}
          ORDER BY a.business_date DESC, e.sequence DESC",
     ))?;
     let mut rows = query.query(params![
@@ -255,12 +273,13 @@ pub struct ArticleDispatchColour {
 
 pub(super) fn article(db: &Connection, article_id: Uuid) -> Result<Vec<ArticleDispatch>> {
     let effective = effective_column(db)?;
+    let latest = latest_condition(db)?;
     let mut query = db.prepare(&format!(
         "SELECT e.event_id, e.reference, a.business_date, c.id, c.name, l.colour_id, sum(l.total_pairs), {effective}
          FROM dispatch_lines AS l JOIN dispatches AS d USING (revision)
          JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN customers AS c ON c.id = d.customer_id
-         WHERE l.article_id = ?1 GROUP BY l.revision, l.colour_id
+         WHERE l.article_id = ?1 {latest} GROUP BY l.revision, l.colour_id
          ORDER BY a.business_date DESC, e.sequence DESC, min(l.position)",
     ))?;
     let mut rows = query.query([article_id.to_string()])?;
@@ -301,6 +320,13 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
     } else {
         ""
     };
+    let source = if crate::db::migration::version(db)? >= 13 {
+        "(a.action <> 'post' OR e.created_revision IS NOT d.revision) AND NOT EXISTS (
+            SELECT 1 FROM dispatch_edits WHERE revision = d.revision AND a.action = 'edit'
+        )"
+    } else {
+        "a.action <> 'post' OR e.created_revision IS NOT d.revision"
+    };
     let inconsistent: bool = db.query_row(
         &format!("WITH sums AS (
             SELECT revision, count(*) AS lines, max(position) AS last_position,
@@ -312,7 +338,7 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
             SELECT 1 FROM dispatches AS d JOIN audit_log AS a USING (revision)
             LEFT JOIN posted_events AS e USING (event_id) LEFT JOIN sums AS s USING (revision)
             LEFT JOIN dispatch_obligations AS o ON o.dispatch_revision = d.revision
-            WHERE a.action <> 'post' OR e.prefix IS NOT ?1 OR e.created_revision IS NOT d.revision
+            WHERE ({source}) OR e.prefix IS NOT ?1
                 OR (SELECT json_extract(master_record, '$.archived') FROM audit_log
                     WHERE master_id = d.customer_id AND revision < d.revision
                     ORDER BY revision DESC LIMIT 1) IS NOT 0
@@ -355,8 +381,9 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
 fn verify_line_snapshots(db: &Connection) -> Result<()> {
     let mut query = db.prepare(
         "SELECT l.price_source, l.cost_source, l.selling_price_paisa, l.estimated_cost_paisa,
-            l.archived_variant, article.master_record, colour.master_record, negotiated.master_record
+            l.archived_variant, article.master_record, colour.master_record, negotiated.master_record, posting.action
          FROM dispatch_lines AS l JOIN dispatches AS d USING (revision)
+         JOIN audit_log AS posting USING (revision)
          LEFT JOIN audit_log AS article ON article.revision = (
             SELECT max(revision) FROM audit_log WHERE master_id = l.article_id AND revision < l.revision
          )
@@ -401,8 +428,9 @@ fn verify_line_snapshots(db: &Connection) -> Result<()> {
             _ => return Err(Error::InvalidSnapshot),
         };
         if row.get::<_, bool>(4)? != (article.archived || colour.archived)
-            || !matches_unit_amount(row, 0, 2, negotiated, selling_price, "customer")?
-            || !matches_unit_amount(row, 1, 3, colour_cost, production_cost, "colour")?
+            || (row.get::<_, String>(8)? == "post"
+                && (!matches_unit_amount(row, 0, 2, negotiated, selling_price, "customer")?
+                    || !matches_unit_amount(row, 1, 3, colour_cost, production_cost, "colour")?))
         {
             return Err(Error::InvalidSnapshot);
         }
@@ -435,4 +463,65 @@ fn matches_unit_amount(
         preferred_source,
     )?;
     Ok((amount, source) == expected)
+}
+
+pub(in crate::db) fn carry_line_position(
+    db: &Connection,
+    mut version: i64,
+    current: i64,
+    mut position: i64,
+) -> Result<i64> {
+    while version < current {
+        let next = db
+            .query_row(
+                "SELECT edit.revision, CAST(line.key AS INTEGER) + 1 FROM dispatch_edits AS edit,
+                json_each(edit.request, '$.draft.lines') AS line
+             WHERE edit.superseded_revision = ?1 AND edit.revision <= ?2
+                AND json_extract(line.value, '$.priorPosition') = ?3",
+                params![version, current, position],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::InvalidInput(
+                "A linked physical return needs its original dispatch line.",
+            ))?;
+        (version, position) = next;
+    }
+    if version != current {
+        return Err(Error::InvalidSnapshot);
+    }
+    Ok(position)
+}
+
+pub(in crate::db) fn previously_returned(
+    db: &Connection,
+    dispatch_revision: i64,
+    before: i64,
+) -> Result<std::collections::BTreeMap<i64, Pairs>> {
+    let linked_version = if crate::db::migration::version(db)? >= 15 {
+        "source.event_id = (SELECT event_id FROM audit_log WHERE revision = ?1)"
+    } else {
+        "r.dispatch_revision = ?1"
+    };
+    let mut statement = db.prepare(&format!(
+        "SELECT r.dispatch_revision, l.dispatch_position, l.packed_pairs + l.unpacked_pairs + l.damaged_pairs
+         FROM customer_returns AS r JOIN customer_return_lines AS l USING (revision)
+         JOIN audit_log AS source ON source.revision = r.dispatch_revision
+         WHERE {linked_version} AND r.dispatch_revision <= ?1 AND r.revision < ?2
+           AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = r.revision AND v.revision < ?2)",
+    ))?;
+    let mut quantities = std::collections::BTreeMap::new();
+    for row in statement.query_map(params![dispatch_revision, before], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            Pairs::from_pairs(row.get(2)?),
+        ))
+    })? {
+        let (source, position, pairs) = row?;
+        let mapped = carry_line_position(db, source, dispatch_revision, position)?;
+        let total = quantities.entry(mapped).or_insert(Pairs::from_pairs(0));
+        *total = total.checked_add(pairs)?;
+    }
+    Ok(quantities)
 }

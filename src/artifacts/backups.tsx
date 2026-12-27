@@ -20,12 +20,17 @@ export function BackupManagement() {
   }>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'snapshot' | 'backup' | 'settings'>()
+  const busy = !!pending
   const [limit, setLimit] = useState(10)
   const restore = useRestoreFlow()
 
-  async function run(operation: () => Promise<string>) {
-    setBusy(true)
+  async function run(
+    kind: NonNullable<typeof pending>,
+    operation: () => Promise<string>,
+  ) {
+    if (pending) return
+    setPending(kind)
     setMessage('')
     setError('')
     try {
@@ -33,7 +38,7 @@ export function BackupManagement() {
     } catch (failure) {
       setError(storageErrorMessage(failure))
     } finally {
-      setBusy(false)
+      setPending(undefined)
     }
   }
 
@@ -79,7 +84,7 @@ export function BackupManagement() {
             variant="primary"
             disabled={busy || status?.running}
             onClick={() =>
-              void run(async () => {
+              void run('backup', async () => {
                 const manifest = await artifacts.createRecoveryBackup()
                 return `Local backup verified · ${backupSummary(manifest)}`
               })
@@ -91,7 +96,7 @@ export function BackupManagement() {
             variant="outline"
             disabled={busy}
             onClick={() =>
-              void run(async () => {
+              void run('snapshot', async () => {
                 const snapshot = await database.snapshot()
                 return `SQLite transfer snapshot saved · revision ${snapshot.dataRevision} · ${snapshot.name}`
               })
@@ -100,11 +105,17 @@ export function BackupManagement() {
             Create SQLite transfer snapshot
           </Button>
         </div>
+        {pending === 'snapshot' && (
+          <p role="status">
+            Creating and verifying the SQLite transfer snapshot. Large histories
+            can take several minutes.
+          </p>
+        )}
         <form
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault()
-            void run(async () => {
+            void run('settings', async () => {
               const savedFolder = data?.externalDirectory?.replace(
                 /[/\\]Good Luck Footwear Recovery$/,
                 '',
@@ -188,7 +199,7 @@ export function BackupManagement() {
                       disabled={busy}
                       aria-label={`Verify backup ${backup.backupId}`}
                       onClick={() =>
-                        void run(async () => {
+                        void run('backup', async () => {
                           const verified = await artifacts.verifyRecoveryBackup(
                             backup.backupId,
                           )

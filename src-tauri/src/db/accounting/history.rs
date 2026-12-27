@@ -54,8 +54,9 @@ pub(super) fn list(db: &Connection, input: ReceiptHistoryQuery) -> Result<Vec<Re
     } else {
         "LEFT JOIN (SELECT NULL AS cash_paisa, NULL AS is_void) AS correction ON 0"
     };
+    let date = super::date_corrections::effective_date_expression(db, "a", "1")?;
     let mut query = db.prepare(&format!(
-        "SELECT e.event_id, e.reference, a.business_date, r.customer_id, c.name,
+        "SELECT e.event_id, e.reference, {date} AS effective_date, r.customer_id, c.name,
             r.cash_paisa, m.method, r.mode = 'settlement',
             (SELECT coalesce(sum(waiver_paisa), 0) FROM {allocations} WHERE receipt_revision = r.revision),
             coalesce(correction.cash_paisa, r.cash_paisa), correction.is_void
@@ -64,8 +65,8 @@ pub(super) fn list(db: &Connection, input: ReceiptHistoryQuery) -> Result<Vec<Re
          JOIN effective_customer_receipt_metadata AS m ON m.receipt_revision = r.revision
          {correction}
          WHERE (?1 IS NULL OR r.customer_id = ?1)
-            AND (?2 IS NULL OR a.business_date >= ?2) AND (?3 IS NULL OR a.business_date <= ?3)
-         ORDER BY a.business_date DESC, e.sequence DESC",
+            AND (?2 IS NULL OR {date} >= ?2) AND (?3 IS NULL OR {date} <= ?3)
+         ORDER BY effective_date DESC, e.sequence DESC",
     ))?;
     let mut rows = query.query(params![
         input.customer_id.map(|id| id.to_string()),

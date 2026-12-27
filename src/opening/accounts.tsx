@@ -2,6 +2,7 @@ import { ExcelExports } from '../artifacts/exports'
 import { BackupManagement } from '../artifacts/backups'
 import { useCallback, useState } from 'react'
 import { Button } from '../components/ui/button'
+import { OpeningCorrectionEditor } from '../corrections/customer-records'
 import { useList, useQuery, type RecordOf } from '../master/data'
 import { money, optional, value } from '../master/editor'
 import {
@@ -179,107 +180,83 @@ export function AccountHistory({
           )
         }
       </Load>
-      {editor && (
-        <PostingEditor
-          title={
-            editor.prior ? 'Correct opening balance' : 'Enter opening balance'
-          }
-          initialDate={editor.prior?.source.businessDate}
+      {editor?.prior ? (
+        <OpeningCorrectionEditor
+          record={editor.prior}
           onDismiss={() => setEditor(undefined)}
           onPosted={(posted) =>
             setNotice(`Opening balance saved · ${posted.reference}`)
           }
-          fields={
-            <>
-              <p className="text-sm font-medium">{party.name}</p>
-              <Field label={amount}>
-                <Text
-                  name="amount"
-                  inputMode="decimal"
-                  required
-                  pattern={money}
-                  defaultValue={editor.prior?.amount}
-                />
-              </Field>
-              {customer && (
-                <Field label="Historical production cost (NPR, blank if unknown)">
+        />
+      ) : (
+        editor && (
+          <PostingEditor
+            title="Enter opening balance"
+            onDismiss={() => setEditor(undefined)}
+            onPosted={(posted) =>
+              setNotice(`Opening balance saved · ${posted.reference}`)
+            }
+            fields={
+              <>
+                <p className="text-sm font-medium">{party.name}</p>
+                <Field label={amount}>
                   <Text
-                    name="cost"
+                    name="amount"
                     inputMode="decimal"
+                    required
                     pattern={money}
-                    defaultValue={editor.prior?.historicalCost ?? ''}
                   />
                 </Field>
-              )}
-              {editor.prior && (
-                <Field label="Correction reason">
-                  <Text name="reason" required maxLength={500} />
-                </Field>
-              )}
-            </>
-          }
-          prepare={(form) => {
-            const input = value(form, 'amount')
-            exact(input, 2, 'amount')
-            const cost = optional(form, 'cost')
-            if (cost !== null) exact(cost, 2, 'historical cost')
-            const line: OpeningLine = customer
-              ? {
-                  kind: 'customer',
-                  customerId: party.id,
-                  amount: input,
-                  historicalCost: cost,
-                }
-              : { kind: 'supplier', supplierId: party.id, amount: input }
-            const prior = editor.prior
-            const reason = value(form, 'reason')
-            if (prior && !reason) throw new Error('Enter a correction reason.')
-            return {
-              change: prior
-                ? {
-                    operation: 'correctOpening',
-                    eventId: prior.source.posting.eventId,
-                    expectedRevision: prior.source.eventRevision,
-                    reason,
-                    line,
-                  }
-                : { operation: 'open', lines: [line] },
-              summary: (
-                <Details
-                  entries={[
-                    [customer ? 'Customer' : 'Supplier', party.name],
-                    [
-                      customer ? 'Opening receivable' : 'Opening payable',
-                      npr(input),
-                    ],
-                    ...(party.kind === 'customer'
-                      ? ([
-                          ['PAN', party.pan],
-                          [
-                            'Historical production cost',
-                            cost === null ? 'Unknown' : npr(cost),
-                          ],
-                          [
-                            'Collection location',
-                            locationName(
-                              prior?.collectionLocationId ??
-                                party.collectionLocationId,
-                            ),
-                          ],
-                        ] as [string, string][])
-                      : []),
-                    ...(prior
-                      ? ([
-                          ['Previous amount', npr(prior.amount)],
-                          ['Correction reason', reason],
-                        ] as [string, string][])
-                      : []),
-                  ]}
-                />
-              ),
+                {customer && (
+                  <Field label="Historical production cost (NPR, blank if unknown)">
+                    <Text name="cost" inputMode="decimal" pattern={money} />
+                  </Field>
+                )}
+              </>
             }
-          }}
-        />
+            prepare={(form) => {
+              const input = value(form, 'amount')
+              exact(input, 2, 'amount')
+              const cost = optional(form, 'cost')
+              if (cost !== null) exact(cost, 2, 'historical cost')
+              const line: OpeningLine = customer
+                ? {
+                    kind: 'customer',
+                    customerId: party.id,
+                    amount: input,
+                    historicalCost: cost,
+                  }
+                : { kind: 'supplier', supplierId: party.id, amount: input }
+              return {
+                change: { operation: 'open', lines: [line] },
+                summary: (
+                  <Details
+                    entries={[
+                      [customer ? 'Customer' : 'Supplier', party.name],
+                      [
+                        customer ? 'Opening receivable' : 'Opening payable',
+                        npr(input),
+                      ],
+                      ...(party.kind === 'customer'
+                        ? ([
+                            ['PAN', party.pan],
+                            [
+                              'Historical production cost',
+                              cost === null ? 'Unknown' : npr(cost),
+                            ],
+                            [
+                              'Collection location',
+                              locationName(party.collectionLocationId),
+                            ],
+                          ] as [string, string][])
+                        : []),
+                    ]}
+                  />
+                ),
+              }
+            }}
+          />
+        )
       )}
     </Section>
   )

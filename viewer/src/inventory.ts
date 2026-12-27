@@ -1,6 +1,7 @@
 import type { Bounds } from './calendar'
 import type { Records } from './model'
 import {
+  endedDispatches,
   groupBy,
   indexBy,
   latestBy,
@@ -41,6 +42,7 @@ interface StockEvent {
   readonly effective: boolean
   readonly observed: boolean
   readonly quantity: Quantity
+  readonly originalQuantity?: Quantity
   readonly historicalCostPerPair: bigint | null
 }
 interface Movement extends StockEvent {
@@ -112,10 +114,22 @@ function timeline(r: Records, p: Postings) {
       },
     })
   }
-  const cancellations = new Set(
-    r.dispatch_cancellations.map((row) => row.dispatch_revision),
+  const cancellations = endedDispatches(r)
+  const reconciled = latestBy(r.dispatch_stock_reconciliations, (row) =>
+    movementKey(row.dispatch_revision, row.colour_id),
   )
+  const dispatchQuantity = (row: {
+    packed_pairs: bigint
+    unpacked_pairs: bigint
+    shortage_pairs: bigint
+  }): Quantity => ({
+    ...zero,
+    packed: row.packed_pairs,
+    unpacked: row.unpacked_pairs,
+    shortage: row.shortage_pairs,
+  })
   for (const row of r.dispatch_stock_movements) {
+    const correction = reconciled.get(movementKey(row.revision, row.colour_id))
     events.push({
       targetId: row.colour_id,
       posting: p.source(row.revision),
@@ -123,12 +137,8 @@ function timeline(r: Records, p: Postings) {
       observed: false,
       effective: !cancellations.has(row.revision),
       historicalCostPerPair: null,
-      quantity: {
-        ...zero,
-        packed: row.packed_pairs,
-        unpacked: row.unpacked_pairs,
-        shortage: row.shortage_pairs,
-      },
+      quantity: dispatchQuantity(correction ?? row),
+      ...(correction ? { originalQuantity: dispatchQuantity(row) } : {}),
     })
   }
   const voids = new Set(

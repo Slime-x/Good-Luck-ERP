@@ -69,9 +69,12 @@ async function workbookPerformance() {
 
 async function reportPerformance() {
   const overview = await time('Overview IPC', () => reporting.summary(period))
+  const expectedDue = document.body.hasAttribute('data-m14d-perf')
+    ? '19201.00'
+    : '19200.00'
   if (
     overview.data.customers.length !== 240 ||
-    overview.data.customerBalances.current.outstanding !== '19200.00'
+    overview.data.customerBalances.current.outstanding !== expectedDue
   )
     throw new Error('The performance fixture balances do not match')
   const customer = await time('Customer activity IPC', () =>
@@ -137,6 +140,7 @@ const stage = workbook ? 'M12' : 'M11'
 try {
   if (workbook) await workbookPerformance()
   else await reportPerformance()
+  if (document.body.hasAttribute('data-m14d-perf')) await exportAt('6736', 0)
   result.textContent = stage + ' performance IPC checks passed'
 } catch (cause) {
   result.textContent = stage + ' performance IPC check failed'

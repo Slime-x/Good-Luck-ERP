@@ -44,7 +44,8 @@ set_review_period() {
   type_keys End Return
   m04_replace 'From date' 2 0 8 3 minus 0 "$first_month" minus "${first_day:0:1}" "${first_day:1:1}"
   m04_replace 'Through date' 2 0 8 3 minus 0 "$last_month" minus "${last_day:0:1}" "${last_day:1:1}"
-  click_named 'Apply dates'
+  focus_review_control 'Apply dates' 65
+  type_keys Return
 }
 
 check_m09e_workspaces() {

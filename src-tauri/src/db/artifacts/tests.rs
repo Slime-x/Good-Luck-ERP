@@ -279,7 +279,7 @@ fn ac20_verified_backup_restores_embedded_photograph_settings_and_revision() {
         db.verify_recovery_backup(manifest.backup_id).unwrap()
     );
     assert_eq!(manifest.metadata.data_revision, "2");
-    assert_eq!(manifest.metadata.schema_version, 12);
+    assert_eq!(manifest.metadata.schema_version, 22);
 
     let image = profile
         .path()
@@ -360,6 +360,40 @@ fn ac20_corrupt_backup_or_unsafe_manifest_cannot_activate() {
     assert_eq!(db.artifact_metadata().unwrap().origin, origin);
 }
 
+#[cfg(unix)]
+#[test]
+fn ac20_recovery_does_not_open_links_or_special_inputs() {
+    use std::os::unix::fs::symlink;
+
+    let profile = tempdir().unwrap();
+    let db = Database::open(profile.path()).unwrap();
+    let backup = db.create_recovery_backup().unwrap();
+    let folder = profile
+        .path()
+        .join("recovery")
+        .join(format!("backup-{}", backup.backup_id));
+    let settings = folder.join("settings.json");
+    let outside = profile.path().join("synthetic-settings.json");
+    std::fs::rename(&settings, &outside).unwrap();
+    symlink(&outside, &settings).unwrap();
+    assert!(db.verify_recovery_backup(backup.backup_id).is_err());
+    assert!(crate::db::open_regular_input(&settings).is_err());
+    #[cfg(target_os = "linux")]
+    {
+        let fifo = profile.path().join("synthetic-input-pipe");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR,
+            0,
+        )
+        .unwrap();
+        assert!(crate::db::open_regular_input(&fifo).is_err());
+    }
+    assert_eq!(db.status().unwrap().data_revision, "0");
+}
+
 #[test]
 fn ac19_export_metadata_failure_leaves_the_live_database_available() {
     let profile = tempdir().unwrap();
@@ -384,7 +418,7 @@ fn ac20_automatic_backup_retention_keeps_manual_and_verified_local_after_disconn
     db.save_recovery_theme(BackupTheme::Dark).unwrap();
     db.configure_backup(1, 1, Some(mount.clone())).unwrap();
     let manual = db.create_recovery_backup().unwrap();
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     db.refresh_backups_at(now).unwrap();
     assert_eq!(
         db.backup_status().unwrap().last_external.unwrap().backup_id,
@@ -397,7 +431,7 @@ fn ac20_automatic_backup_retention_keeps_manual_and_verified_local_after_disconn
     db.configure_backup(1, 1, Some(mount.clone())).unwrap();
     assert!(mount.read_dir().unwrap().next().is_none());
     update_policy(&db, 1, 2);
-    db.refresh_backups_at(now + chrono::Duration::hours(2))
+    db.refresh_backups_at(now + time::Duration::hours(2))
         .unwrap();
     let latest = db.backup_status().unwrap().last_verified.unwrap();
     assert_eq!(latest.metadata.data_revision, "1");
@@ -414,7 +448,7 @@ fn ac20_automatic_backup_retention_keeps_manual_and_verified_local_after_disconn
     fs::remove_dir(&mount).unwrap();
     fs::rename(detached, &mount).unwrap();
     update_policy(&db, 2, 3);
-    db.refresh_backups_at(now + chrono::Duration::hours(3))
+    db.refresh_backups_at(now + time::Duration::hours(3))
         .unwrap();
     let status = db.backup_status().unwrap();
     let last = status.last_verified.unwrap();
@@ -426,7 +460,7 @@ fn ac20_automatic_backup_retention_keeps_manual_and_verified_local_after_disconn
 
     drop(db);
     let db = Database::open(profile.path()).unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert_eq!(db.backup_status().unwrap().last_external.unwrap(), last);
 }
 
@@ -487,7 +521,7 @@ fn ac20_rechecks_external_bytes_on_restart_and_after_reconnecting() {
     db.configure_backup(24, 14, Some(drive.path().to_owned()))
         .unwrap();
     let local = db.create_recovery_backup().unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert_eq!(
         db.backup_status().unwrap().last_external.as_ref(),
         Some(&local)
@@ -505,13 +539,13 @@ fn ac20_rechecks_external_bytes_on_restart_and_after_reconnecting() {
     drop(db);
 
     let db = Database::open(profile.path()).unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert!(db.backup_status().unwrap().external_failure_code.is_some());
     assert_eq!(db.verify_recovery_backup(local.backup_id).unwrap(), local);
     assert_eq!(db.status().unwrap().data_revision, "0");
 
     fs::write(&external, &clean).unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert!(db.backup_status().unwrap().external_failure_code.is_none());
     assert_eq!(
         db.backup_status().unwrap().last_external.as_ref(),
@@ -521,7 +555,7 @@ fn ac20_rechecks_external_bytes_on_restart_and_after_reconnecting() {
     let folder = drive.path().join("Good Luck Footwear Recovery");
     let disconnected = drive.path().join("disconnected");
     fs::rename(&folder, &disconnected).unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert!(db.backup_status().unwrap().external_failure_code.is_some());
     fs::write(
         disconnected.join(format!("backup-{}/database.sqlite3", local.backup_id)),
@@ -529,7 +563,7 @@ fn ac20_rechecks_external_bytes_on_restart_and_after_reconnecting() {
     )
     .unwrap();
     fs::rename(disconnected, folder).unwrap();
-    db.refresh_backups_at(Utc::now()).unwrap();
+    db.refresh_backups_at(OffsetDateTime::now_utc()).unwrap();
     assert!(db.backup_status().unwrap().external_failure_code.is_some());
 }
 

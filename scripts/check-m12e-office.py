@@ -14,7 +14,9 @@ import uno
 from com.sun.star.beans import PropertyValue
 from com.sun.star.connection import NoConnectException
 
-database_dir, work = (Path(arg).resolve() for arg in sys.argv[1:])
+database_dir, work = (Path(arg).resolve() for arg in sys.argv[1:3])
+schema = int(sys.argv[3]) if len(sys.argv) > 3 else 12
+sheet_count = {12: 58, 22: 72}[schema]
 work.mkdir()
 source = database_dir / "exports/good-luck-footwear.xlsx"
 output = work / "edited-copy.xlsx"
@@ -57,7 +59,7 @@ try:
         )
 
     doc = open_file(source)
-    assert doc.getSheets().getCount() == 58
+    assert doc.getSheets().getCount() == sheet_count
     art = next(name for name in doc.Sheets.ElementNames if name.endswith(" articles"))
     article_column = doc.Sheets.getByName(art).getCellRangeByName("C2:C12")
     assert "=M12E literal" in {row[0] for row in article_column.getDataArray()}
@@ -78,7 +80,7 @@ try:
     assert source.read_bytes() == original
     assert sqlite_state() == before
     assert output.read_bytes() != original
-    print("LibreOffice opened 58 sheets and saved/reopened an edited XLSX. Original workbook and logical SQLite contents stayed identical.")
+    print(f"LibreOffice opened {sheet_count} sheets and saved/reopened an edited XLSX. Original workbook and logical SQLite contents stayed identical.")
 finally:
     process.terminate()
     try:

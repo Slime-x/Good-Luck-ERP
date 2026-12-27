@@ -1,4 +1,8 @@
 import { DispatchActions } from '../corrections/actions'
+import {
+  DispatchEditAction,
+  DispatchOriginalVersions,
+} from '../corrections/dispatch-edit'
 import { CorrectionHistory, useCorrectionHistory } from '../corrections/review'
 import { PaymentLink } from '../payments/history'
 import { useCallback } from 'react'
@@ -80,6 +84,7 @@ export function DispatchDetail({
                 Dispatches
               </Button>
               <DispatchActions record={record} />
+              <DispatchEditAction record={record} />
             </Heading>
             <Details
               entries={[
@@ -118,6 +123,7 @@ export function DispatchDetail({
               ]}
             />
             <CorrectionHistory query={history} />
+            <DispatchOriginalVersions record={record} />
             <Section title="Posted line snapshots">
               <Table
                 columns={[

@@ -161,7 +161,7 @@ async function checkReopened() {
   equal(shoe.unsettledDays, 2, 'Unpaid shoe production dates')
   equal(
     (await invoke('create_database_snapshot')).schemaVersion,
-    12,
+    22,
     'Verified snapshot schema',
   )
 }

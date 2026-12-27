@@ -1,7 +1,7 @@
 export const limits = {
   fileBytes: 48 * 1024 * 1024,
   xmlBytes: 96 * 1024 * 1024,
-  zipEntries: 80,
+  zipEntries: 84,
   rowsPerSheet: 125_000,
   totalRows: 250_000,
   totalCells: 2_500_000,

@@ -1,4 +1,6 @@
 mod corrections;
+mod edits;
+mod historical_posts;
 pub(super) mod history;
 
 use std::collections::BTreeMap;
@@ -30,7 +32,10 @@ pub(super) use corrections::verify as verify_cancellations;
 pub use corrections::{
     DispatchCancellationDraft, DispatchCancellationPreview, DispatchCancellationWrite,
 };
-pub(super) use history::read;
+pub use edits::{DispatchEditDraft, DispatchEditLine, DispatchEditPreview, DispatchEditWrite};
+pub use historical_posts::{
+    HistoricalDispatchDraft, HistoricalDispatchPreview, HistoricalDispatchWrite,
+};
 pub use history::{
     ArticleDispatch, ArticleDispatchColour, DispatchHistoryRow, DispatchRange, DispatchRecord,
     DispatchSale,
@@ -109,7 +114,7 @@ pub struct DispatchPreview {
     pub advance_applications: Vec<AdvanceApplication>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchLineSnapshot {
     pub article_id: Uuid,
@@ -125,7 +130,7 @@ pub struct DispatchLineSnapshot {
     pub totals: DispatchTotals,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchTotals {
     pub pairs: Pairs,
@@ -217,11 +222,8 @@ impl Database {
             save(
                 tx,
                 receipt.revision,
-                &preview,
+                &preview.contents(archived, shortage, draft.advance_override),
                 &plans,
-                archived,
-                shortage,
-                draft.advance_override,
             )?;
             advances.save(tx, receipt.revision, draft.customer_id)?;
             preview.advance_applications = std::mem::take(&mut advances.applications);
@@ -254,11 +256,8 @@ impl Database {
             save(
                 tx,
                 receipt.revision,
-                &preview,
+                &preview.contents(archived, shortage, input.draft.advance_override),
                 &plans,
-                archived,
-                shortage,
-                input.draft.advance_override,
             )?;
             advances.save(tx, receipt.revision, input.draft.customer_id)
         })?;
@@ -295,7 +294,7 @@ impl Database {
         }
         let dispatch = original.source;
         let revision = revision(&db)?;
-        let (removed_movements, stock) = preview_dispatch_removal(&db, revision, event_id)?;
+        let (removed_movements, stock) = preview_dispatch_removal(&db, revision, event_id, false)?;
         Ok(DispatchVoidStockPreview {
             data_revision: revision.to_string(),
             dispatch,
@@ -326,13 +325,21 @@ impl Database {
 }
 
 pub(super) fn is_effective(db: &Connection, original: i64, before: i64) -> Result<bool> {
-    if super::migration::version(db)? < 10 {
+    let Some(ends) = revision_ends(db)? else {
         return Ok(true);
-    }
+    };
     Ok(db.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM dispatch_cancellations WHERE dispatch_revision = ?1 AND revision < ?2)",
+        &format!("SELECT NOT EXISTS (SELECT 1 FROM {ends} WHERE dispatch_revision = ?1 AND revision < ?2)"),
         params![original, before], |row| row.get(0),
     )?)
+}
+
+pub(in crate::db) fn revision_ends(db: &Connection) -> Result<Option<&'static str>> {
+    Ok(match super::migration::version(db)? {
+        0..=9 => None,
+        10..=12 => Some("dispatch_cancellations"),
+        _ => Some("dispatch_revision_ends"),
+    })
 }
 
 fn read_customer_account(db: &Connection, customer_id: Uuid) -> Result<CustomerDispatchAccount> {
@@ -600,17 +607,43 @@ fn unit_amount(
     Ok((amount.nonnegative()?, source.to_owned()))
 }
 
-fn save(
-    db: &Connection,
-    revision: i64,
-    preview: &DispatchPreview,
-    plans: &[stock::Plan],
+struct DispatchContents<'a> {
+    customer_id: Uuid,
+    branch_id: Option<Uuid>,
+    lines: &'a [DispatchLineSnapshot],
+    totals: &'a DispatchTotals,
     archived: bool,
     shortage: bool,
     advance_override: Option<Money>,
+}
+
+impl DispatchPreview {
+    fn contents(
+        &self,
+        archived: bool,
+        shortage: bool,
+        advance_override: Option<Money>,
+    ) -> DispatchContents<'_> {
+        DispatchContents {
+            customer_id: self.customer_id,
+            branch_id: self.branch_id,
+            lines: &self.lines,
+            totals: &self.totals,
+            archived,
+            shortage,
+            advance_override,
+        }
+    }
+}
+
+fn save(
+    db: &Connection,
+    revision: i64,
+    contents: &DispatchContents<'_>,
+    plans: &[stock::Plan],
 ) -> Result<()> {
-    let customer = preview.customer_id.to_string();
-    let totals = &preview.totals;
+    let customer = contents.customer_id.to_string();
+    let totals = &contents.totals;
     db.execute(
         "INSERT INTO dispatches
             (revision, customer_id, branch_id, line_count, total_pairs, revenue_paisa,
@@ -619,14 +652,14 @@ fn save(
         params![
             revision,
             customer,
-            preview.branch_id.map(|id| id.to_string()),
-            i64::try_from(preview.lines.len()).map_err(|_| Error::Overflow)?,
+            contents.branch_id.map(|id| id.to_string()),
+            i64::try_from(contents.lines.len()).map_err(|_| Error::Overflow)?,
             totals.pairs.pairs(),
             totals.revenue.paisa(),
             totals.estimated_cost.paisa(),
-            archived,
-            shortage,
-            advance_override.map(Money::paisa)
+            contents.archived,
+            contents.shortage,
+            contents.advance_override.map(Money::paisa)
         ],
     )?;
     let mut insert = db.prepare(
@@ -636,7 +669,7 @@ fn save(
              cost_source, archived_variant)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?;
-    for (index, line) in preview.lines.iter().enumerate() {
+    for (index, line) in contents.lines.iter().enumerate() {
         insert.execute(params![
             revision,
             i64::try_from(index + 1).map_err(|_| Error::Overflow)?,
@@ -667,5 +700,10 @@ fn save(
 }
 
 pub(super) fn verify_state(db: &Connection) -> Result<()> {
-    history::verify(db)
+    history::verify(db)?;
+    if super::migration::version(db)? >= 13 {
+        edits::verify(db)?;
+    }
+    historical_posts::verify(db)?;
+    Ok(())
 }

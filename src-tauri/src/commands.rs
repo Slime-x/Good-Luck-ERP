@@ -1,8 +1,10 @@
+pub mod historical;
+
 use std::sync::Arc;
 
 use good_luck_footwear_erp::{
     Error,
-    calendar::{BusinessDate, Calendar, CalendarDates, supported_dates},
+    calendar::{BusinessDate, Calendar, CalendarCoverage, CalendarDates, supported_dates},
     db::{
         Database, DatabaseStatus, FiscalPolicy, Snapshot,
         accounting::{
@@ -116,6 +118,11 @@ pub struct ConvertDate {
 #[tauri::command]
 pub fn convert_date(input: ConvertDate) -> CommandResult<CalendarDates> {
     Ok(BusinessDate::parse(input.calendar, &input.date)?.calendars())
+}
+
+#[tauri::command]
+pub fn calendar_coverage() -> CalendarCoverage {
+    good_luck_footwear_erp::calendar::calendar_coverage(time::OffsetDateTime::now_utc())
 }
 
 #[tauri::command]

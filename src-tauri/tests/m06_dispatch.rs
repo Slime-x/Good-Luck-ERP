@@ -1,5 +1,8 @@
 use std::sync::{Arc, Barrier};
 
+#[path = "fixtures/m14e_evidence.rs"]
+mod m14e_evidence;
+
 use good_luck_footwear_erp::{
     Error,
     db::{
@@ -7,6 +10,7 @@ use good_luck_footwear_erp::{
         dispatch::{DispatchPreview, DispatchPricingQuery, DispatchRange},
         master::MasterRecord,
         opening_inventory::Posting,
+        reporting::ReportPeriod,
     },
 };
 use rusqlite::Connection;
@@ -592,6 +596,222 @@ fn ac13_reversal_creates_linked_reference_and_rolls_back_if_carton_replay_fails(
         sale
     );
     assert!(db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac02_ac13_m14b_posts_a_documented_historical_dispatch_and_replays_later_activity() {
+    let (_directory, db) = fresh();
+    let boxed = variant(&db, "boxed");
+    let (buyer, _) = customer(&db, "000000001");
+    open(&db, vec![stock_line(count(boxed, "1", "10", "0"))]);
+    let sale = |loose| {
+        let mut line = line(boxed, "0", loose);
+        line["sellingPriceOverride"] = json!("10");
+        line["estimatedCostOverride"] = json!("6");
+        line
+    };
+    let later = write(
+        &db,
+        &request(&db, draft(SECOND, buyer, None, vec![sale("5")])),
+    )
+    .unwrap();
+    let payment = db.write_customer_receipt(&decode(&json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":db.status().unwrap().data_revision,"allowBackdate":true,
+        "draft":{"businessDate":THIRD,"customerId":buyer,"cash":"50","method":"Synthetic bank"}
+    }))).unwrap();
+    let preserved = db.create_snapshot().unwrap();
+    let id = Uuid::new_v4();
+    let history_draft = json!({
+        "dispatchId":id,"dispatch":draft(FIRST,buyer,None,vec![sale("8")]),
+        "evidence":"Synthetic packing slip and customer invoice establish the historical shipment",
+    });
+    let preview = db
+        .preview_historical_dispatch(&decode(&history_draft))
+        .unwrap();
+    assert_eq!(preview.accounting.outstanding_after.paisa(), 8_000);
+    assert_eq!(preview.accounting.advance_after.paisa(), 0);
+    assert_eq!(
+        preview.stock.dispatch_deductions[0].event_id,
+        later.event_id
+    );
+    let input = json!({
+        "requestId":Uuid::new_v4(),"origin":preview.origin,"expectedDataRevision":preview.data_revision,
+        "review":preview.review,"confirmed":true,"allowArchivedStock":false,"stockShortages":[],
+        "cartonShortages":[],"historicalDispatchShortages":[],"manualReceipts":[],"advanceDispatches":[],
+        "draft":history_draft
+    });
+    let posted = db.write_historical_dispatch(&decode(&input)).unwrap();
+    assert_eq!(posted.event_id, id);
+    assert_eq!(posted.reference, preview.reference);
+    let check = || {
+        let account = db.customer_account(buyer).unwrap();
+        assert_eq!(account.actual_cash.paisa(), 5_000);
+        assert_eq!(account.outstanding.paisa(), 8_000);
+        assert_eq!(account.realised_margin.known.paisa(), 2_000);
+        let sale = db.dispatch_record(id).unwrap();
+        assert_eq!(sale.source.business_date, FIRST);
+        assert_eq!(sale.totals.revenue.paisa(), 8_000);
+        assert_eq!(sale.account.allocated_cash.paisa(), 5_000);
+        let newer = db.dispatch_record(later.event_id).unwrap();
+        assert_eq!(newer.account.allocated_cash.paisa(), 0);
+        assert_eq!(newer.source.posting.reference, later.reference);
+        assert_eq!(
+            db.customer_receipt(payment.event_id)
+                .unwrap()
+                .posting
+                .reference,
+            payment.reference
+        );
+        let stock = finished(&db, boxed.1);
+        assert_eq!(stock["packedCartons"], "0");
+        assert_eq!(stock["quantity"]["unpackedPairs"], "17");
+    };
+    check();
+    let after = db.create_snapshot().unwrap();
+    db.restore_snapshot(&preserved.name).unwrap();
+    assert_eq!(db.customer_account(buyer).unwrap().outstanding.paisa(), 0);
+    assert!(matches!(
+        db.write_historical_dispatch(&decode(&input)),
+        Err(Error::StaleRevision)
+    ));
+    db.restore_snapshot(&after.name).unwrap();
+    check();
+    assert_eq!(
+        db.write_historical_dispatch(&decode(&input)).unwrap(),
+        posted
+    );
+}
+
+#[test]
+fn ac13_m14b_recalculates_later_dispatch_deductions_and_restores_both_histories() {
+    for void in [false, true] {
+        let (_directory, db) = fresh();
+        let boxed = variant(&db, "boxed");
+        let (buyer, _) = customer(&db, "000000001");
+        open(&db, vec![stock_line(count(boxed, "1", "10", "0"))]);
+        let ship = |date, loose| {
+            write(
+                &db,
+                &request(&db, draft(date, buyer, None, vec![line(boxed, "0", loose)])),
+            )
+            .unwrap()
+        };
+        let first = ship(FIRST, "8");
+        let later = ship(SECOND, "5");
+        let before = db.create_snapshot().unwrap();
+        let initial_stock = finished(&db, boxed.1);
+        assert_eq!(initial_stock["packedCartons"], "0");
+        assert_eq!(initial_stock["quantity"]["unpackedPairs"], "17");
+        let corrected = if void {
+            let draft = json!({"dispatchId":first.event_id,"reason":"Synthetic duplicate warehouse entry",
+                "operation":"void","recalculateDispatchStock":true});
+            let preview = db.preview_dispatch_cancellation(&decode(&draft)).unwrap();
+            assert_eq!(preview.stock.stock.dispatch_deductions.len(), 1);
+            assert_eq!(
+                preview.stock.stock.dispatch_deductions[0].event_id,
+                later.event_id
+            );
+            let review = preview.accounting.unwrap();
+            db.write_dispatch_cancellation(&decode(&json!({
+                "requestId":Uuid::new_v4(),"expectedDataRevision":preview.stock.data_revision,
+                "expectedDispatchRevision":first.revision,"confirmed":true,"draft":draft,
+                "accountingReview":{"origin":review.origin,"review":review.review,"manualReceipts":[],"cartonShortages":[]}
+            }))).unwrap()
+        } else {
+            let draft = json!({"dispatchId":first.event_id,"expectedDispatchRevision":first.revision,
+                "businessDate":FIRST,"reason":"Synthetic shipment note","recalculateDispatchStock":true,
+                "lines":[{"priorPosition":1,"line":line(boxed,"0","3")}]
+            });
+            let preview = db.preview_dispatch_edit(&decode(&draft)).unwrap();
+            assert_eq!(preview.stock.dispatch_deductions.len(), 1);
+            assert_eq!(
+                preview.stock.dispatch_deductions[0].event_id,
+                later.event_id
+            );
+            db.write_dispatch_edit(&decode(&json!({
+                "requestId":Uuid::new_v4(),"expectedDataRevision":preview.data_revision,
+                "origin":preview.origin,"review":preview.review,"confirmEstimatedCost":false,
+                "confirmArchivedStock":false,"stockShortages":[],"cartonShortages":[],"draft":draft
+            })))
+            .unwrap()
+        };
+        assert_eq!(corrected.reference, first.reference);
+        let check = || {
+            let history = finished(&db, boxed.1);
+            assert_eq!(history["packedCartons"], "1");
+            assert_eq!(
+                history["quantity"]["unpackedPairs"],
+                if void { "5" } else { "2" }
+            );
+            let movement = history["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["source"]["posting"]["eventId"] == json!(later.event_id))
+                .unwrap();
+            assert_eq!(movement["postedDelta"]["packedPairs"], "-20");
+            assert_eq!(movement["effectiveDelta"]["packedPairs"], "0");
+            assert_eq!(movement["effectiveDelta"]["unpackedPairs"], "-5");
+            assert_eq!(movement["reconciliationRevision"], corrected.revision);
+            assert_eq!(
+                db.dispatch_record(later.event_id)
+                    .unwrap()
+                    .source
+                    .posting
+                    .reference,
+                later.reference
+            );
+        };
+        check();
+        let after = db.create_snapshot().unwrap();
+        db.restore_snapshot(&before.name).unwrap();
+        assert_eq!(finished(&db, boxed.1), initial_stock);
+        db.restore_snapshot(&after.name).unwrap();
+        check();
+    }
+}
+
+#[test]
+fn ac13_ac16_m14b_requires_consent_for_a_worsened_later_dispatch_shortage() {
+    let (_directory, db) = fresh();
+    let boxed = variant(&db, "boxed");
+    let (buyer, _) = customer(&db, "000000001");
+    open(&db, vec![stock_line(count(boxed, "1", "3", "0"))]);
+    let ship = |date, loose| {
+        write(
+            &db,
+            &request(&db, draft(date, buyer, None, vec![line(boxed, "0", loose)])),
+        )
+        .unwrap()
+    };
+    let first = ship(FIRST, "1");
+    let later = ship(SECOND, "22");
+    let before = db.status().unwrap().data_revision;
+    let draft = json!({"dispatchId":first.event_id,"expectedDispatchRevision":first.revision,
+        "businessDate":FIRST,"reason":"Synthetic shipment note","recalculateDispatchStock":true,
+        "lines":[{"priorPosition":1,"line":line(boxed,"0","2")}]
+    });
+    let preview = db.preview_dispatch_edit(&decode(&draft)).unwrap();
+    let revised = &preview.stock.dispatch_deductions[0];
+    assert_eq!(revised.event_id, later.event_id);
+    assert_eq!(revised.resulting_shortage_pairs.pairs(), 1);
+    assert!(revised.requires_shortage_confirmation);
+    let mut input = json!({
+        "requestId":Uuid::new_v4(),"expectedDataRevision":preview.data_revision,
+        "origin":preview.origin,"review":preview.review,"confirmEstimatedCost":false,
+        "confirmArchivedStock":false,"stockShortages":[],"cartonShortages":[],"draft":draft
+    });
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&input)),
+        Err(Error::DispatchShortage)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, before);
+    input["historicalDispatchShortages"] = json!([{"eventId":later.event_id,"colourId":boxed.1}]);
+    db.write_dispatch_edit(&decode(&input)).unwrap();
+    assert_eq!(finished(&db, boxed.1)["quantity"]["shortagePairs"], "1");
+    let backup = db.create_snapshot().unwrap();
+    db.restore_snapshot(&backup.name).unwrap();
+    assert_eq!(finished(&db, boxed.1)["quantity"]["shortagePairs"], "1");
 }
 
 #[test]
@@ -1263,4 +1483,231 @@ fn ac09_missing_carton_shortage_preserves_unrequested_loose_stock() {
     assert_eq!(after["quantity"]["damagedPairs"], "40");
     assert_eq!(material(&db, BOX), "0.000000");
     assert!(db.create_snapshot().is_ok());
+}
+
+#[test]
+fn ac13_m14b_edits_multiline_dispatch_and_restores_original_and_effective_history() {
+    let (directory, db) = fresh();
+    // The saved fiscal policy puts the two dispatch dates in adjacent fiscal years.
+    db.change_fiscal_policy(Uuid::new_v4(), 1, 4, 3).unwrap();
+    let boxed = variant(&db, "boxed");
+    let loose = variant(&db, "loose");
+    let (buyer, location) = customer(&db, "012345679");
+    let old_branch = branch(&db, buyer, location, "Initial delivery");
+    let new_branch = branch(&db, buyer, location, "Corrected delivery");
+    open(
+        &db,
+        vec![
+            stock_line(json!({"kind":"material","materialId":BOX,"unitId":UNIT,"quantity":"30"})),
+            stock_line(count(loose, "1", "0", "0")),
+        ],
+    );
+    produce(&db, FIRST, boxed, "210");
+    let mut other = line(loose, "1", "0");
+    other["sellingPriceOverride"] = json!("600");
+    other["estimatedCostOverride"] = json!("400");
+    let original = write(
+        &db,
+        &request(
+            &db,
+            draft(
+                SECOND,
+                buyer,
+                Some(old_branch),
+                vec![line(boxed, "0", "10"), other],
+            ),
+        ),
+    )
+    .unwrap();
+    let first_later = produce(&db, THIRD, boxed, "10");
+    let second_later = produce(&db, FOURTH, boxed, "10");
+    let pre_edit = db.create_snapshot().unwrap();
+
+    let mut corrected = line(boxed, "1", "0");
+    corrected["sellingPriceOverride"] = json!("960");
+    corrected["estimatedCostOverride"] = json!("760");
+    let draft = json!({
+        "dispatchId": original.event_id, "expectedDispatchRevision": original.revision,
+        "businessDate": FIRST, "branchId": new_branch, "reason": "Checked synthetic delivery note",
+        "lines": [
+            {"priorPosition": 1, "line": corrected},
+            {"priorPosition": 2, "line": line(loose, "1", "0")}
+        ]
+    });
+    let mut bad_branch = draft.clone();
+    bad_branch["branchId"] = json!(Uuid::new_v4());
+    assert!(db.preview_dispatch_edit(&decode(&bad_branch)).is_err());
+    let mut bad_line = draft.clone();
+    bad_line["lines"][0]["priorPosition"] = json!(8);
+    assert!(db.preview_dispatch_edit(&decode(&bad_line)).is_err());
+    let mut bad_cartons = draft.clone();
+    bad_cartons["lines"][0]["line"]["cartons"] = json!("11");
+    assert!(db.preview_dispatch_edit(&decode(&bad_cartons)).is_err());
+    assert_eq!(db.status().unwrap().data_revision, pre_edit.data_revision);
+    let preview = db.preview_dispatch_edit(&decode(&draft)).unwrap();
+    assert_eq!(preview.outstanding_before.paisa(), 2_750_000);
+    assert_eq!(preview.outstanding_after.paisa(), 3_720_000);
+    assert_eq!(preview.totals.estimated_gross_margin.paisa(), 1_000_000);
+    let movement = serde_json::to_value(&preview.stock.movements).unwrap();
+    let carton_movements: Vec<_> = movement
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["item"]["kind"] == "material")
+        .map(|row| row["eventId"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        carton_movements,
+        vec![
+            first_later.event_id.to_string(),
+            second_later.event_id.to_string()
+        ]
+    );
+
+    let mut input = json!({
+        "requestId": Uuid::new_v4(), "expectedDataRevision": preview.data_revision,
+        "origin": preview.origin, "review": preview.review, "confirmEstimatedCost": false,
+        "confirmArchivedStock": false, "stockShortages": [], "cartonShortages": [],
+        "draft": draft
+    });
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&input)),
+        Err(Error::InvalidInput(_))
+    ));
+    assert_eq!(db.status().unwrap().data_revision, pre_edit.data_revision);
+    input["confirmEstimatedCost"] = json!(true);
+
+    let sql = Connection::open(directory.path().join("erp.sqlite3")).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER fail_correction AFTER INSERT ON production_stock_movements
+         BEGIN SELECT raise(ABORT, 'synthetic late failure'); END;",
+    )
+    .unwrap();
+    assert!(db.write_dispatch_edit(&decode(&input)).is_err());
+    assert_eq!(db.status().unwrap().data_revision, pre_edit.data_revision);
+    assert_eq!(db.dispatch_versions(original.event_id).unwrap().len(), 1);
+    sql.execute_batch("DROP TRIGGER fail_correction;").unwrap();
+
+    let barrier = Barrier::new(2);
+    let effective = std::thread::scope(|scope| {
+        let retry = scope.spawn(|| {
+            barrier.wait();
+            db.write_dispatch_edit(&decode(&input)).unwrap()
+        });
+        barrier.wait();
+        let posted = db.write_dispatch_edit(&decode(&input)).unwrap();
+        assert_eq!(retry.join().unwrap(), posted);
+        posted
+    });
+    assert_eq!(effective.event_id, original.event_id);
+    assert_eq!(effective.reference, original.reference);
+    assert_eq!(effective.reference, "D-83/0001");
+    assert_eq!(db.write_dispatch_edit(&decode(&input)).unwrap(), effective);
+    let mut conflict = input.clone();
+    conflict["draft"]["reason"] = json!("Different evidence under the same request identity");
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&conflict)),
+        Err(Error::RequestConflict)
+    ));
+    let mut stale = input.clone();
+    stale["requestId"] = json!(Uuid::new_v4());
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&stale)),
+        Err(Error::StaleRevision)
+    ));
+
+    let history = db.dispatch_versions(original.event_id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].totals.revenue.paisa(), 2_750_000);
+    assert_eq!(history[0].source.business_date, SECOND);
+    assert_eq!(history[1].source.business_date, FIRST);
+    assert_eq!(history[1].branch_id, Some(new_branch));
+    let reported_sales = |period| {
+        db.reporting_summary(period)
+            .unwrap()
+            .data
+            .customer_activity
+            .dispatch_revenue
+            .paisa()
+    };
+    assert_eq!(
+        reported_sales(ReportPeriod::FiscalYear {
+            start_year_bs: 2082,
+            through_date: None,
+        }),
+        3_720_000
+    );
+    assert_eq!(
+        reported_sales(ReportPeriod::FiscalYear {
+            start_year_bs: 2083,
+            through_date: Some(SECOND.parse().unwrap()),
+        }),
+        0
+    );
+    assert!(matches!(
+        db.reporting_summary(ReportPeriod::FiscalYear {
+            start_year_bs: 2083,
+            through_date: None,
+        }),
+        Err(Error::DateOutOfRange)
+    ));
+    assert_eq!(history[1].lines[1].selling_price_per_pair.paisa(), 60_000);
+    assert_eq!(finished(&db, boxed.1)["packedCartons"], "10");
+    assert_eq!(finished(&db, boxed.1)["quantity"]["unpackedPairs"], "10");
+    assert_eq!(material(&db, BOX), "19.000000");
+    let original_and_effective: (i64, i64) = sql
+        .query_row(
+            "SELECT prior.revenue_paisa, corrected.revenue_paisa FROM dispatch_edits AS edit
+         JOIN dispatches AS prior ON prior.revision = edit.superseded_revision
+         JOIN dispatches AS corrected ON corrected.revision = edit.revision",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(original_and_effective, (2_750_000, 3_720_000));
+
+    let post_edit = db.create_snapshot().unwrap();
+    m14e_evidence::preserve(
+        directory.path(),
+        "dispatch",
+        &pre_edit.name,
+        &post_edit.name,
+    );
+    db.restore_snapshot(&pre_edit.name).unwrap();
+    assert_eq!(db.dispatch_versions(original.event_id).unwrap().len(), 1);
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&input)),
+        Err(Error::StaleRevision)
+    ));
+    db.restore_snapshot(&post_edit.name).unwrap();
+    drop(sql);
+    drop(db);
+    let db = Database::open(directory.path()).unwrap();
+    assert_eq!(db.dispatch_versions(original.event_id).unwrap().len(), 2);
+    assert_eq!(db.write_dispatch_edit(&decode(&input)).unwrap(), effective);
+    let mut next_draft = input["draft"].clone();
+    next_draft["expectedDispatchRevision"] = json!(effective.revision);
+    next_draft["businessDate"] = json!(THIRD);
+    let next_preview = db.preview_dispatch_edit(&decode(&next_draft)).unwrap();
+    let next_input = json!({
+        "requestId": Uuid::new_v4(), "expectedDataRevision": next_preview.data_revision,
+        "origin": next_preview.origin, "review": next_preview.review,
+        "confirmEstimatedCost": true, "confirmArchivedStock": false,
+        "stockShortages": [], "cartonShortages": [], "draft": next_draft
+    });
+    db.restore_snapshot(&post_edit.name).unwrap();
+    assert_eq!(db.status().unwrap().data_revision, post_edit.data_revision);
+    assert!(matches!(
+        db.write_dispatch_edit(&decode(&next_input)),
+        Err(Error::StaleRevision)
+    ));
+    assert_eq!(db.dispatch_versions(original.event_id).unwrap().len(), 2);
+    assert_eq!(
+        db.customer_dispatches(buyer)
+            .unwrap()
+            .account
+            .outstanding
+            .paisa(),
+        3_720_000
+    );
 }

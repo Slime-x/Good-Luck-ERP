@@ -17,6 +17,18 @@ import { returns, type ReturnRecord } from '../native/returns'
 import { npr } from '../opening/posting'
 import { StockReview } from '../returns/review'
 import { CorrectionEditor } from './review'
+import {
+  CustomerInstructionFields,
+  advanceAmendments,
+  manualReplacements,
+} from './instructions'
+import {
+  CustomerImpact,
+  HistoricalStockImpact,
+  customerConfirmation,
+  dispatchShortages,
+  stockConfirmations,
+} from './impact'
 
 const reasonField = (
   <Field label="Correction reason">
@@ -44,7 +56,12 @@ export function DispatchActions({ record }: { record: DispatchRecord }) {
       {operation && (
         <CorrectionEditor
           title={operation === 'void' ? 'Void dispatch' : 'Reverse dispatch'}
-          fields={reasonField}
+          fields={
+            <>
+              {reasonField}
+              <CustomerInstructionFields customerId={record.customerId} />
+            </>
+          }
           onDismiss={() => setOperation(undefined)}
           onPosted={(row) =>
             setNotice(`Correction recorded · ${row.reference}`)
@@ -54,6 +71,9 @@ export function DispatchActions({ record }: { record: DispatchRecord }) {
               dispatchId: record.source.posting.eventId,
               operation,
               reason: value(form, 'reason'),
+              recalculateDispatchStock: true,
+              manualReplacements: manualReplacements(form),
+              advanceAmendments: advanceAmendments(form),
             }
             const review = await dispatch.previewCancellation(draft)
             return {
@@ -83,10 +103,15 @@ export function DispatchActions({ record }: { record: DispatchRecord }) {
                         'Known realised margin change',
                         npr(review.realisedMarginChange),
                       ],
-                      ['Cash and allocation effects', 'Zero'],
                     ]}
                   />
-                  <StockReview
+                  {review.accounting && (
+                    <CustomerImpact
+                      plan={review.accounting.plan}
+                      customerId={record.customerId}
+                    />
+                  )}
+                  <HistoricalStockImpact
                     stock={{
                       ...review.stock.stock,
                       movements: [
@@ -97,18 +122,37 @@ export function DispatchActions({ record }: { record: DispatchRecord }) {
                   />
                 </>
               ),
-              confirmation: review.stock.stock.shortages.length
-                ? 'Confirm the new carton shortage.'
-                : undefined,
-              commit: (id, allowCartonShortage) =>
+              confirmations: [
+                ...stockConfirmations(review.stock.stock),
+                ...customerConfirmation(review.accounting?.plan),
+              ],
+              commit: (id) =>
                 dispatch.writeCancellation({
                   requestId: id,
                   expectedDataRevision: review.stock.dataRevision,
                   expectedDispatchRevision:
                     review.stock.dispatch.posting.revision,
                   confirmed: true,
-                  allowCartonShortage,
+                  allowCartonShortage: review.stock.stock.shortages.length > 0,
                   draft,
+                  accountingReview: review.accounting
+                    ? {
+                        origin: review.accounting.origin,
+                        review: review.accounting.review,
+                        manualReceipts:
+                          review.accounting.plan.affectedManualReceipts,
+                        confirmAdvanceAmendments:
+                          review.accounting.plan.approvedAdvanceChanges.map(
+                            (row) => row.dispatchId,
+                          ),
+                        cartonShortages: review.stock.stock.shortages,
+                        historicalDispatchShortages: dispatchShortages(
+                          review.stock.stock,
+                        ),
+                        manualMaterialShortages:
+                          review.stock.stock.manualMaterialShortages ?? [],
+                      }
+                    : undefined,
                 }),
             }
           }}
@@ -130,13 +174,22 @@ export function ReturnActions({ record }: { record: ReturnRecord }) {
       {open && (
         <CorrectionEditor
           title="Void return"
-          fields={reasonField}
+          fields={
+            <>
+              {reasonField}
+              <CustomerInstructionFields
+                customerId={record.customerId}
+                advances={false}
+              />
+            </>
+          }
           onDismiss={() => setOpen(false)}
           onPosted={() => {}}
           prepare={async (form) => {
             const draft = {
               returnId: record.source.posting.eventId,
               reason: value(form, 'reason'),
+              manualReplacements: manualReplacements(form),
             }
             const review = await returns.previewVoid(draft)
             return {
@@ -182,11 +235,18 @@ export function ReturnActions({ record }: { record: ReturnRecord }) {
                     ))}
                   </Table>
                   <StockReview stock={review.stock} />
+                  {review.accounting && (
+                    <CustomerImpact
+                      plan={review.accounting.plan}
+                      customerId={record.customerId}
+                    />
+                  )}
                 </>
               ),
               confirmation: review.stock.shortages.length
                 ? 'Confirm the new carton shortage.'
                 : undefined,
+              confirmations: customerConfirmation(review.accounting?.plan),
               commit: (id, allowCartonShortage) =>
                 returns.writeVoid({
                   requestId: id,
@@ -195,6 +255,15 @@ export function ReturnActions({ record }: { record: ReturnRecord }) {
                   confirmed: true,
                   allowCartonShortage,
                   draft,
+                  accountingReview: review.accounting
+                    ? {
+                        origin: review.accounting.origin,
+                        review: review.accounting.review,
+                        manualReceipts:
+                          review.accounting.plan.affectedManualReceipts,
+                        cartonShortages: review.stock.shortages,
+                      }
+                    : undefined,
                 }),
             }
           }}

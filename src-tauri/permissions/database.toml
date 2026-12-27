@@ -4,6 +4,7 @@ description = "Read database status, convert dates, manage fiscal settings and c
 commands.allow = [
     "database_status",
     "convert_date",
+    "calendar_coverage",
     "get_fiscal_policy",
     "set_fiscal_policy",
     "create_database_snapshot",

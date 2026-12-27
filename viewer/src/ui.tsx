@@ -83,13 +83,14 @@ export function DataTable({
 }) {
   return rows.length ? (
     <div className="table-frame" role="region" tabIndex={0} aria-label={title}>
-      <table aria-label={title}>
-        <thead>
-          <tr>
+      <table role="table" aria-label={title}>
+        <thead role="rowgroup">
+          <tr role="row">
             {headings.map((heading, i) => (
               <th
                 key={heading}
                 scope="col"
+                role="columnheader"
                 aria-sort={
                   sort?.column === i
                     ? sort.descending
@@ -119,11 +120,11 @@ export function DataTable({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row) => (
-            <tr key={row.id}>
+            <tr role="row" key={row.id}>
               {row.cells.map((cell, i) => (
-                <td data-column={headings[i]} key={i}>
+                <td role="cell" data-column={headings[i]} key={i}>
                   {cell}
                 </td>
               ))}

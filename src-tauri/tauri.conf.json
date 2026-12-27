@@ -40,6 +40,7 @@
             "allow-dispatch",
             "allow-customer-accounting",
             "allow-return-corrections",
+            "allow-historical-corrections",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "core:window:allow-destroy"

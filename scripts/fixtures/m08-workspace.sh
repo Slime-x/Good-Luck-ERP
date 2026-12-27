@@ -152,7 +152,7 @@ check_refund_workspace() {
     click_named 'Void return'
     m04_replace 'Correction reason' c h e c k
     click_named 'Review correction'
-    expect_window 'refund references for reconciliation under CORR-01'
+    expect_window 'would invalidate the funding of a genuine refund'
     test "$(sqlite3 -readonly "$accounting_db" 'SELECT revision FROM data_state;')" = 14
     discard_review_form
     click_named 'Synthetic M07 buyer' button
@@ -235,10 +235,19 @@ check_manual_receipt_correction() {
   click_named 'Review correction'
   expect_window 'manual or settlement allocation became ineligible'
   click_named 'Add manual allocation replacement'
-  click_named 'Receipt to reallocate'
-  type_keys Home Down Down Return
-  click_named 'Replacement obligation'
-  type_keys Home Down Return
+  focus_review_control 'Receipt to reallocate$' 55
+  type_keys space
+  type_keys Home
+  type_keys Down
+  type_keys Down
+  type_keys Return
+  expect_window 'menu item \[selected\] P-83/0002'
+  focus_review_control 'Replacement obligation$' 55
+  type_keys space
+  type_keys Home
+  type_keys Down
+  type_keys Return
+  expect_window 'menu item \[selected\] D-83/0001'
   m04_replace 'Replacement cash (NPR)' 4 2 5 0 0
   m04_replace 'Replacement waiver (NPR)' 2 5 0 0
   click_named 'Review correction'
@@ -266,7 +275,7 @@ check_manual_receipt_correction() {
     SELECT cash_paisa FROM customer_receipt_financial_corrections;
     SELECT sum(cash_paisa), sum(waiver_paisa), sum(realised_margin_paisa) FROM effective_customer_allocations;
     SELECT count(*) FROM customer_refunds;
-  ')" = $'12\nok\n11\n11000000\n5000000\n11250000|250000|2150000\n0'
+  ')" = $'22\nok\n11\n11000000\n5000000\n11250000|250000|2150000\n0'
   click_named 'Synthetic M07 buyer' button
   click_named 'View account'
   expect_window '^heading Combined account ledger$'

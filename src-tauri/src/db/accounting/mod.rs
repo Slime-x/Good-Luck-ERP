@@ -4,6 +4,7 @@ pub(super) use activity::{
     PeriodSums, activity_rows, financial_period, read_report, report_period,
 };
 mod corrections;
+pub(in crate::db) mod date_corrections;
 mod financial_corrections;
 mod history;
 mod ledger;
@@ -34,9 +35,19 @@ pub use activity::{
 pub use corrections::{
     ReceiptMetadataCorrection, ReceiptMetadataDraft, ReceiptMetadataPreview, ReceiptMetadataWrite,
 };
+pub use date_corrections::{
+    ReceiptDateCorrectionDraft, ReceiptDateCorrectionPreview, ReceiptDateCorrectionWrite,
+};
+pub(super) use financial_corrections::replay_relation;
 pub(super) use financial_corrections::verify as verify_financial_corrections;
 pub use financial_corrections::{
-    ReceiptCashCorrectionDraft, ReceiptCashCorrectionPreview, ReceiptCashCorrectionWrite,
+    AdvanceAmendment, AdvanceSource, CustomerReplay, ManualReplacement, ReceiptCashCorrectionDraft,
+    ReceiptCashCorrectionPreview, ReceiptCashCorrectionWrite, ReturnCreditAmendment,
+};
+pub(in crate::db) use financial_corrections::{
+    DispatchFundingReview, RevisedDispatch, record_dispatch_replay, replay_dispatch,
+    replay_dispatch_cancellation, replay_new_dispatch, replay_opening, replay_refund_correction,
+    replay_return_void, verify_dispatch_replay,
 };
 pub use history::{ReceiptHistoryQuery, ReceiptHistoryRow};
 pub use ledger::{CustomerAccount, Obligation, ObligationKind};
@@ -151,6 +162,8 @@ pub struct ReceiptPreview {
 #[serde(rename_all = "camelCase")]
 pub struct ReceiptRecord {
     pub posting: Posting,
+    pub event_revision: String,
+    pub effective_dates: CalendarDates,
     pub posted_at_utc: String,
     pub method: Option<String>,
     pub notes: Option<String>,
@@ -270,6 +283,17 @@ impl Database {
         let metadata = corrections::effective(&db, revision)?;
         record.method = metadata.method;
         record.notes = metadata.notes;
+        let date = date_corrections::effective_date_expression(&db, "a", "1")?;
+        let (date, current): (String, i64) = db.query_row(
+            &format!(
+                "SELECT {date}, (SELECT max(revision) FROM audit_log WHERE event_id=a.event_id)
+                      FROM audit_log AS a WHERE a.revision=?1"
+            ),
+            [revision],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        record.effective_dates = date.parse::<BusinessDate>()?.calendars();
+        record.event_revision = current.to_string();
         Ok(record)
     }
 }
@@ -473,15 +497,18 @@ fn later_accounting(db: &Connection, customer: Uuid, revision: i64, date: &str) 
             return Ok(true);
         }
     }
+    let effective = date_corrections::effective_date_expression(db, "a", "c.revision < ?2")?;
     Ok(db.query_row(
-        "SELECT EXISTS (
+        &format!(
+            "SELECT EXISTS (
             SELECT 1 FROM customer_receipts AS r JOIN audit_log AS a USING (revision)
-            WHERE r.customer_id = ?1 AND r.revision < ?2 AND a.business_date > ?3
+            WHERE r.customer_id = ?1 AND r.revision < ?2 AND {effective} > ?3
         ) OR EXISTS (
             SELECT 1 FROM customer_allocations AS x JOIN audit_log AS a USING (revision)
             WHERE x.customer_id = ?1 AND x.revision < ?2
                 AND x.dispatch_revision = x.revision AND a.business_date > ?3
-        )",
+        )"
+        ),
         params![customer.to_string(), revision, date],
         |row| row.get(0),
     )?)

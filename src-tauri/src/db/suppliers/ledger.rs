@@ -1,3 +1,5 @@
+pub(super) mod replay;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::params;
@@ -137,6 +139,7 @@ struct EffectiveActivity {
     source: Source,
     kind: SupplierActivityKind,
     amount: Money,
+    sequence: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -249,7 +252,7 @@ fn load_account(
             SELECT revision, 'opening', amount_paisa FROM opening_accounts WHERE party_id = ?1 AND party_kind = 'supplier'
          )
          SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date, w.posted_at_utc,
-                a.reason, x.kind, x.amount_paisa
+                a.reason, x.kind, x.amount_paisa, e.sequence
          FROM activity AS x JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id) JOIN write_requests AS w USING (revision)
          WHERE a.revision = CASE WHEN x.kind = 'opening' THEN (
@@ -287,6 +290,7 @@ fn load_account(
                 source: source.clone(),
                 kind,
                 amount,
+                sequence: row.get(9)?,
             });
         }
         match kind {
@@ -315,15 +319,16 @@ fn load_account(
         }
     }
 
-    let mut query = db.prepare_cached(
+    let (relation, effective) = records::effective_allocation_relation(db, "?2")?;
+    let mut query = db.prepare_cached(&format!(
         "SELECT x.payment_revision, coalesce(x.opening_revision, x.purchase_revision), x.amount_paisa, x.revision
-         FROM supplier_allocations AS x JOIN audit_log AS a USING (revision)
+         FROM {relation} AS x JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
-         WHERE x.supplier_id = ?1
+         WHERE x.supplier_id = ?1 {effective}
            AND a.revision = (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id AND revision <= ?2)
            AND (?3 IS NULL OR (a.business_date, e.sequence) < (?3, ?4)) AND e.event_id IS NOT ?5
          ORDER BY a.business_date, e.sequence, x.position",
-    )?;
+    ))?;
     let mut rows = query.query(params![supplier_key, at, date, sequence, excluded])?;
     let mut allocated = BTreeMap::new();
     while let Some(row) = rows.next()? {

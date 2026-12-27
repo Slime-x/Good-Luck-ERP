@@ -8,10 +8,16 @@ use crate::{
     calendar::BusinessDate,
     db::{
         Database, EventAction, EventRequest,
-        accounting::{CustomerAccount, dispatch_account},
+        accounting::{
+            CustomerAccount, CustomerReplay, ManualReplacement, dispatch_account,
+            record_dispatch_replay, replay_return_void, verify_dispatch_replay,
+        },
+        artifacts::DatabaseOrigin,
         opening_inventory::{
             Posting, Source, source,
-            stock::{ProductionImpact, preview_return_removal, reconcile_production},
+            stock::{
+                CartonShortage, ProductionImpact, preview_return_removal, reconcile_production,
+            },
             uuid_column,
         },
         parse_revision, revision,
@@ -27,6 +33,8 @@ const KIND: &str = "customer_return_void";
 pub struct ReturnVoidDraft {
     pub return_id: Uuid,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_replacements: Vec<ManualReplacement>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,6 +47,25 @@ pub struct ReturnVoidWrite {
     #[serde(default)]
     pub allow_carton_shortage: bool,
     pub draft: ReturnVoidDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounting_review: Option<ReturnVoidConfirmation>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReturnVoidConfirmation {
+    pub origin: DatabaseOrigin,
+    pub review: [u8; 32],
+    pub manual_receipts: Vec<Uuid>,
+    pub carton_shortages: Vec<CartonShortage>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReturnVoidAccounting {
+    pub origin: DatabaseOrigin,
+    pub review: [u8; 32],
+    pub plan: CustomerReplay,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,16 +80,19 @@ pub struct ReturnVoidPreview {
     pub advance_after: Money,
     pub realised_margin_change: MoneyTotal,
     pub stock: ProductionImpact,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounting: Option<ReturnVoidAccounting>,
 }
 
 struct Original {
     revision: i64,
     customer: Uuid,
     source: Source,
+    needs_replay: bool,
 }
 
 fn eligible(db: &Connection, id: Uuid, before: i64) -> Result<Original> {
-    let original = db.query_row(
+    let mut original = db.query_row(
         "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date, w.posted_at_utc, a.reason, r.customer_id
          FROM customer_returns AS r JOIN audit_log AS a USING (revision) JOIN posted_events AS e USING (event_id)
          JOIN write_requests AS w USING (revision)
@@ -70,7 +100,7 @@ fn eligible(db: &Connection, id: Uuid, before: i64) -> Result<Original> {
             SELECT 1 FROM customer_return_voids WHERE return_revision = r.revision AND revision < ?2
          )",
         params![id.to_string(), before],
-        |row| Ok(Original { revision: row.get(2)?, customer: uuid_column(row, 7)?, source: source(row, 0)? }),
+        |row| Ok(Original { revision: row.get(2)?, customer: uuid_column(row, 7)?, source: source(row, 0)?, needs_replay: false }),
     ).optional()?.ok_or(Error::EventUnavailable)?;
     let later = db.query_row(
         "WITH related AS (
@@ -91,11 +121,12 @@ fn eligible(db: &Connection, id: Uuid, before: i64) -> Result<Original> {
         params![original.customer.to_string(), original.revision, before],
         |row| row.get::<_, bool>(0),
     )?;
-    if later {
+    if later && crate::db::migration::version(db)? < 15 {
         return Err(Error::InvalidInput(
             "Later customer activity prevents voiding this return. Keep it as posted and record the return and later payment, dispatch, return or refund references for reconciliation under CORR-01.",
         ));
     }
+    original.needs_replay = later;
     Ok(original)
 }
 
@@ -110,6 +141,24 @@ fn balances(
     ))
 }
 
+fn accounting_plan(
+    db: &Connection,
+    original: &Original,
+    revision: i64,
+    draft: &ReturnVoidDraft,
+) -> Result<Option<CustomerReplay>> {
+    if original.needs_replay || !draft.manual_replacements.is_empty() {
+        return Ok(Some(replay_return_void(
+            db,
+            revision,
+            original.revision,
+            original.customer,
+            &draft.manual_replacements,
+        )?));
+    }
+    Ok(None)
+}
+
 impl Database {
     pub fn preview_customer_return_void(
         &self,
@@ -120,19 +169,45 @@ impl Database {
         let next = as_of.checked_add(1).ok_or(Error::Overflow)?;
         let original = eligible(&db, draft.return_id, next)?;
         let reason = correction_reason(&draft.reason)?.to_owned();
+        let plan = accounting_plan(&db, &original, next, draft)?;
         let (before, after) = balances(&db, &original, next)?;
+        let stock = preview_return_removal(&db, as_of, draft.return_id)?;
+        let (outstanding_after, advance_after, realised_margin_change) = match &plan {
+            Some(plan) => (
+                plan.outstanding_after,
+                plan.advance_after,
+                plan.estimated_margin_change,
+            ),
+            None => (
+                after.outstanding,
+                after.available_advance,
+                MoneyTotal::from_paisa(
+                    after.realised_margin.known.paisa() - before.realised_margin.known.paisa(),
+                ),
+            ),
+        };
+        let accounting = plan
+            .map(|plan| {
+                let origin = self.artifact_metadata()?.origin;
+                let review = fingerprint(&(KIND, draft, origin, as_of, &plan, &stock.shortages))?;
+                Ok::<_, Error>(ReturnVoidAccounting {
+                    origin,
+                    review,
+                    plan,
+                })
+            })
+            .transpose()?;
         Ok(ReturnVoidPreview {
             data_revision: as_of.to_string(),
             original: original.source,
             reason,
             outstanding_before: before.outstanding,
-            outstanding_after: after.outstanding,
+            outstanding_after,
             advance_before: before.available_advance,
-            advance_after: after.available_advance,
-            realised_margin_change: MoneyTotal::from_paisa(
-                after.realised_margin.known.paisa() - before.realised_margin.known.paisa(),
-            ),
-            stock: preview_return_removal(&db, as_of, draft.return_id)?,
+            advance_after,
+            realised_margin_change,
+            stock,
+            accounting,
         })
     }
 
@@ -146,13 +221,43 @@ impl Database {
         let written = self.write_and_read(
             input.request_id,
             &(KIND, input),
-            chrono::Utc::now,
+            time::OffsetDateTime::now_utc,
             |db, revision, _| {
                 if revision - 1 != expected {
                     return Err(Error::StaleRevision);
                 }
                 let original = eligible(db, input.draft.return_id, revision)?;
                 if original.revision != previous {
+                    return Err(Error::StaleRevision);
+                }
+                let plan = accounting_plan(db, &original, revision, &input.draft)?;
+                if let Some(plan) = &plan {
+                    let confirmed = input
+                        .accounting_review
+                        .as_ref()
+                        .ok_or(Error::StaleRevision)?;
+                    let origin = self.artifact_metadata()?.origin;
+                    let stock = preview_return_removal(db, revision - 1, input.draft.return_id)?;
+                    let review = fingerprint(&(
+                        KIND,
+                        &input.draft,
+                        origin,
+                        revision - 1,
+                        plan,
+                        &stock.shortages,
+                    ))?;
+                    if origin != confirmed.origin || review != confirmed.review {
+                        return Err(Error::StaleRevision);
+                    }
+                    if confirmed.manual_receipts != plan.affected_manual_receipts {
+                        return Err(Error::InvalidInput(
+                            "Confirm each changed manual receipt allocation.",
+                        ));
+                    }
+                    if confirmed.carton_shortages != stock.shortages {
+                        return Err(Error::CartonShortage);
+                    }
+                } else if input.accounting_review.is_some() {
                     return Err(Error::StaleRevision);
                 }
                 db.execute(
@@ -175,8 +280,17 @@ impl Database {
                         payload: (),
                     },
                 )?;
+                if let Some(plan) = &plan {
+                    record_dispatch_replay(db, revision, original.customer, plan)?;
+                }
                 reconcile_production(db, revision, Some(input.allow_carton_shortage))?;
-                dispatch_account(db, original.customer, None)?;
+                let account = dispatch_account(db, original.customer, None)?;
+                if let Some(plan) = &plan
+                    && (account.outstanding != plan.outstanding_after
+                        || account.available_advance != plan.advance_after)
+                {
+                    return Err(Error::Storage);
+                }
                 Ok(())
             },
             receipt,
@@ -206,7 +320,30 @@ pub(super) fn verify(db: &Connection) -> Result<()> {
             && input.request_id == uuid_column(row, 6)?
             && correction_reason(&input.draft.reason)? == row.get::<_, String>(4)?
             && row.get::<_, Vec<u8>>(7)? == fingerprint(&(KIND, &input))?;
-        if !valid || eligible(db, input.draft.return_id, revision)?.revision != original {
+        let returned = eligible(db, input.draft.return_id, revision)?;
+        if !valid || returned.revision != original {
+            return Err(Error::InvalidSnapshot);
+        }
+        if let Some(confirmed) = input.accounting_review {
+            let plan = accounting_plan(db, &returned, revision, &input.draft)?
+                .ok_or(Error::InvalidSnapshot)?;
+            let stock = preview_return_removal(db, revision - 1, input.draft.return_id)?;
+            let review = fingerprint(&(
+                KIND,
+                &input.draft,
+                confirmed.origin,
+                revision - 1,
+                &plan,
+                &stock.shortages,
+            ))?;
+            if review != confirmed.review
+                || confirmed.manual_receipts != plan.affected_manual_receipts
+                || confirmed.carton_shortages != stock.shortages
+            {
+                return Err(Error::InvalidSnapshot);
+            }
+            verify_dispatch_replay(db, revision, returned.customer, &plan)?;
+        } else if returned.needs_replay {
             return Err(Error::InvalidSnapshot);
         }
     }

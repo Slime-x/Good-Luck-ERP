@@ -116,6 +116,8 @@ check_supplier_account() {
   m04_replace 'Amount to apply (NPR)' 3
   click_named 'Correction reason' entry
   "$xapp" type adjust
+  click_named 'Evidence reference' entry
+  "$xapp" type 'synthetic payment register'
   m10_review_and_post
   expect_window 'heading Transaction audit'
   expect_window 'description value NPR 3[.]00'
@@ -123,6 +125,8 @@ check_supplier_account() {
   expect_window 'dialog Void advance application'
   click_named 'Correction reason' entry
   "$xapp" type cancel
+  click_named 'Evidence reference' entry
+  "$xapp" type 'synthetic duplicate application note'
   m10_review_and_post
   expect_window 'description value Voided'
   test "$(sqlite3 -readonly "$ipc_db" "

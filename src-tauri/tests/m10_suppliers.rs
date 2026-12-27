@@ -1,5 +1,8 @@
 use std::sync::{Arc, Barrier};
 
+#[path = "fixtures/m14e_evidence.rs"]
+mod m14e_evidence;
+
 use good_luck_footwear_erp::{
     Error,
     db::{Database, opening_inventory::Posting},
@@ -167,6 +170,341 @@ impl Fixture {
 }
 
 #[test]
+fn ac02_ac16_m14b_replays_supplier_date_corrections_and_exact_material_shortages() {
+    let f = Fixture::new();
+    let (db, supplier) = (&f.db, f.supplier);
+    f.opening(vec![
+        json!({"kind":"supplier","supplierId":supplier,"amount":"50"}),
+        json!({"kind":"stock","count":count(f.tape, f.unit,"0.20")}),
+        json!({"kind":"stock","count":count(f.paper, f.unit,"2")}),
+    ]);
+    let buy = f.purchase("30", vec![f.line(f.tape, "1.25")]);
+    let purchase = post(db, draft(FIRST, buy.clone()));
+    let use_tape = f.consume("0.30");
+    let consumption = post(db, draft(SECOND, use_tape.clone()));
+    let cash = post(db, draft(THIRD, fifo(supplier, "95")));
+    let later = post(
+        db,
+        draft(FOURTH, f.purchase("20", vec![f.line(f.paper, "1")])),
+    );
+    let application = post(
+        db,
+        draft(
+            "2026-07-23",
+            json!({
+                "kind":"advanceApplication","supplierId":supplier,"paymentId":cash.event_id,"purchaseId":later.event_id,"amount":"15"
+            }),
+        ),
+    );
+    let before = db.create_snapshot().unwrap();
+    let historical = |date, original: &Posting, transaction| {
+        json!({
+            "transaction":correction(date,original,Some(transaction)),
+            "evidence":"Synthetic dated bank and warehouse records",
+        })
+    };
+    let prepare = |draft: Value| {
+        let preview = db
+            .preview_historical_supplier_correction(&decode(draft.clone()))
+            .unwrap();
+        json!({
+            "requestId":Uuid::new_v4(),"origin":preview.origin,"expectedDataRevision":preview.data_revision,
+            "review":preview.review,"confirmed":true,"confirmHistoricalPrice":false,
+            "confirmCashEntryError":false,"manualPayments":[],"manualShortages":preview.stock.manual_shortages,
+            "cartonShortages":preview.stock.production.shortages,"draft":draft,
+        })
+    };
+    let mut costly = buy.clone();
+    costly["pricing"]["total"] = json!("31");
+    assert!(matches!(
+        db.preview_historical_supplier_correction(&decode(historical(THIRD, &purchase, costly))),
+        Err(Error::SupplierDependency(_))
+    ));
+    let moved_purchase = historical(THIRD, &purchase, buy);
+    let preview = db
+        .preview_historical_supplier_correction(&decode(moved_purchase.clone()))
+        .unwrap();
+    assert_eq!(preview.stock.manual_shortages.len(), 1);
+    assert_eq!(
+        preview.stock.manual_shortages[0].event_id,
+        consumption.event_id
+    );
+    assert_eq!(
+        preview.stock.manual_shortages[0]
+            .resulting_quantity
+            .millionths(),
+        -100_000
+    );
+    assert_eq!(preview.accounting.unwrap().after.outstanding.paisa(), 500);
+    let mut input = prepare(moved_purchase);
+    let reviewed = input["manualShortages"].clone();
+    input["manualShortages"] = json!([]);
+    assert!(matches!(
+        db.write_historical_supplier_correction(&decode(input.clone())),
+        Err(Error::MaterialShortage)
+    ));
+    assert_eq!(db.status().unwrap().data_revision, before.data_revision);
+    input["manualShortages"] = reviewed;
+    let corrected = db
+        .write_historical_supplier_correction(&decode(input.clone()))
+        .unwrap();
+    assert_eq!(corrected.event_id, purchase.event_id);
+    assert_eq!(corrected.reference, purchase.reference);
+    let corrected_history = history(db, purchase.event_id);
+    let effective = corrected_history
+        .iter()
+        .find(|row| row["effective"] == true)
+        .unwrap();
+    assert_eq!(effective["shortageConfirmed"], true);
+    assert_eq!(effective["historicalEvidence"], input["draft"]["evidence"]);
+    assert_eq!(
+        db.write_historical_supplier_correction(&decode(input.clone()))
+            .unwrap(),
+        corrected
+    );
+    assert_eq!(stock(db, f.tape)["quantity"]["quantity"], "1.150000");
+    let interim = db
+        .inventory_stock(decode(json!({
+            "target":{"kind":"material","materialId":f.tape},"throughDate":SECOND
+        })))
+        .unwrap();
+    assert_eq!(value(interim)["quantity"]["quantity"], "-0.100000");
+    assert_eq!(stock(db, f.paper)["quantity"]["quantity"], "3.000000");
+    expected_balance(db, supplier, None, "5.00", "0.00", "95.00");
+
+    let moved_cash = prepare(historical(SECOND, &cash, fifo(supplier, "95")));
+    let payment = db
+        .write_historical_supplier_correction(&decode(moved_cash))
+        .unwrap();
+    assert_eq!(payment.reference, cash.reference);
+    expected_balance(db, supplier, None, "35.00", "30.00", "95.00");
+    let current = db
+        .supplier_material_history(decode(json!({"eventId":application.event_id})))
+        .unwrap();
+    assert_eq!(current[0].allocations[0].payment_id, cash.event_id);
+    assert_eq!(current[0].allocations[0].obligation_id, later.event_id);
+    assert_eq!(current[0].allocations[0].amount.paisa(), 1500);
+    let final_snapshot = db.create_snapshot().unwrap();
+    m14e_evidence::preserve(
+        f.dir.path(),
+        "supplier-material",
+        &before.name,
+        &final_snapshot.name,
+    );
+    db.restore_snapshot(&before.name).unwrap();
+    expected_balance(db, supplier, None, "5.00", "0.00", "95.00");
+    assert_eq!(history(db, purchase.event_id).len(), 1);
+    assert!(matches!(
+        db.write_historical_supplier_correction(&decode(input)),
+        Err(Error::StaleRevision)
+    ));
+    db.restore_snapshot(&final_snapshot.name).unwrap();
+    expected_balance(db, supplier, None, "35.00", "30.00", "95.00");
+    let history = history(db, purchase.event_id);
+    assert_eq!(history[0]["source"]["businessDate"], THIRD);
+    assert_eq!(history[1]["source"]["businessDate"], FIRST);
+    assert!(history[0]["lines"][0]["unitPrice"].is_null());
+    assert_eq!(stock(db, f.tape)["quantity"]["quantity"], "1.150000");
+    let moved_consumption = prepare(historical(FOURTH, &consumption, use_tape));
+    let moved = db
+        .write_historical_supplier_correction(&decode(moved_consumption))
+        .unwrap();
+    assert_eq!(moved.reference, consumption.reference);
+    let interim = db
+        .inventory_stock(decode(json!({
+            "target":{"kind":"material","materialId":f.tape},"throughDate":SECOND
+        })))
+        .unwrap();
+    assert_eq!(value(interim)["quantity"]["quantity"], "0.200000");
+    assert_eq!(stock(db, f.tape)["quantity"]["quantity"], "1.150000");
+    let mut cash_amount = prepare(historical(SECOND, &payment, fifo(supplier, "96")));
+    assert!(matches!(
+        db.write_historical_supplier_correction(&decode(cash_amount.clone())),
+        Err(Error::InvalidInput(_))
+    ));
+    cash_amount["confirmCashEntryError"] = json!(true);
+    let corrected_payment = db
+        .write_historical_supplier_correction(&decode(cash_amount))
+        .unwrap();
+    assert_eq!(corrected_payment.reference, cash.reference);
+    expected_balance(db, supplier, None, "35.00", "31.00", "96.00");
+    let saved = db.create_snapshot().unwrap();
+    db.restore_snapshot(&saved.name).unwrap();
+    expected_balance(db, supplier, None, "35.00", "31.00", "96.00");
+    assert_eq!(stock(db, f.tape)["quantity"]["quantity"], "1.150000");
+}
+
+#[test]
+fn ac06_ac16_m14b_reconciles_supplier_openings_and_preserves_named_advance() {
+    for manual in [false, true] {
+        let f = Fixture::new();
+        let (db, supplier) = (&f.db, f.supplier);
+        let opening = f.opening(vec![
+            json!({"kind":"supplier","supplierId":supplier,"amount":"50"}),
+        ]);
+        let first = post(
+            db,
+            draft(FIRST, f.purchase("30", vec![f.line(f.tape, "1.25")])),
+        );
+        let allocations = vec![
+            json!({"obligationId":opening.event_id,"amount":"50"}),
+            json!({"obligationId":first.event_id,"amount":"30"}),
+        ];
+        let instructions = if manual {
+            json!({"mode":"manual","allocations":allocations})
+        } else {
+            json!({"mode":"fifo"})
+        };
+        let cash = post(db, draft(SECOND, payment(supplier, "95", instructions)));
+        let next = post(
+            db,
+            draft(THIRD, f.purchase("20", vec![f.line(f.tape, "0.3")])),
+        );
+        let apply = post(
+            db,
+            draft(
+                FOURTH,
+                json!({
+                    "kind":"advanceApplication","supplierId":supplier,"paymentId":cash.event_id,
+                    "purchaseId":next.event_id,"amount":"15"
+                }),
+            ),
+        );
+        expected_balance(db, supplier, None, "5.00", "0.00", "95.00");
+        let before = db.create_snapshot().unwrap();
+        let material = stock(db, f.tape);
+        let mut draft = json!({
+            "openingId":opening.event_id,"expectedOpeningRevision":opening.revision,
+            "supplierId":supplier,"amount":"40","reason":"Reconciled synthetic outstanding invoice register"
+        });
+        let mut wrong = draft.clone();
+        wrong["supplierId"] = json!(Uuid::new_v4());
+        assert!(
+            db.preview_supplier_opening_correction(&decode(wrong))
+                .is_err()
+        );
+        if manual {
+            assert!(matches!(
+                db.preview_supplier_opening_correction(&decode(draft.clone())),
+                Err(Error::SupplierDependency(_))
+            ));
+            draft["manualReplacements"] = json!([{"paymentId":cash.event_id,"allocations":[
+                {"obligationId":opening.event_id,"amount":"40"},{"obligationId":first.event_id,"amount":"30"}
+            ]}]);
+        } else {
+            let mut unfunded = draft.clone();
+            unfunded["amount"] = json!("70");
+            assert!(matches!(
+                db.preview_supplier_opening_correction(&decode(unfunded)),
+                Err(Error::SupplierDependency(_))
+            ));
+        }
+        let preview = db
+            .preview_supplier_opening_correction(&decode(draft.clone()))
+            .unwrap();
+        assert_eq!(preview.accounting.after.outstanding.paisa(), 500);
+        assert_eq!(preview.accounting.after.advance.paisa(), 1000);
+        assert_eq!(preview.accounting.after.actual_cash_paid.paisa(), 9500);
+        assert_eq!(
+            preview.accounting.changed_manual_payments,
+            if manual { vec![cash.event_id] } else { vec![] }
+        );
+        let mut write = json!({
+            "requestId":Uuid::new_v4(),"origin":preview.origin,"expectedDataRevision":preview.data_revision,
+            "review":preview.review,"confirmed":true,"manualPayments":preview.accounting.changed_manual_payments,"draft":draft
+        });
+        if manual {
+            let mut unchecked = write.clone();
+            unchecked["manualPayments"] = json!([]);
+            assert!(
+                db.write_supplier_opening_correction(&decode(unchecked))
+                    .is_err()
+            );
+        }
+        let debug = Connection::open(f.dir.path().join("erp.sqlite3")).unwrap();
+        debug.execute_batch(
+            "CREATE TRIGGER synthetic_late_supplier_opening AFTER INSERT ON supplier_allocation_replay
+            BEGIN SELECT RAISE(ABORT, 'synthetic late supplier opening failure'); END;",
+        ).unwrap();
+        assert!(
+            db.write_supplier_opening_correction(&decode(write.clone()))
+                .is_err()
+        );
+        assert_eq!(db.status().unwrap().data_revision, before.data_revision);
+        debug
+            .execute_batch("DROP TRIGGER synthetic_late_supplier_opening;")
+            .unwrap();
+        drop(debug);
+        let corrected = db
+            .write_supplier_opening_correction(&decode(write.clone()))
+            .unwrap();
+        assert_eq!(corrected.reference, opening.reference);
+        assert_eq!(corrected.event_id, opening.event_id);
+        assert_eq!(
+            db.write_supplier_opening_correction(&decode(write.clone()))
+                .unwrap(),
+            corrected
+        );
+        let check = || {
+            expected_balance(db, supplier, Some(SECOND), "0.00", "25.00", "95.00");
+            expected_balance(db, supplier, None, "5.00", "10.00", "95.00");
+            let current = |id| {
+                db.supplier_material_history(decode(json!({"eventId":id})))
+                    .unwrap()
+            };
+            let paid = current(cash.event_id).pop().unwrap();
+            assert_eq!(paid.amount.unwrap().paisa(), 9_500);
+            assert_eq!(paid.source.posting.reference, cash.reference);
+            assert_eq!(paid.allocations[0].amount.paisa(), 4_000);
+            assert_eq!(paid.allocations[0].obligation_id, opening.event_id);
+            assert_eq!(
+                history(db, cash.event_id)[0]["allocations"][0]["amount"],
+                "50.00"
+            );
+            let application = current(apply.event_id).pop().unwrap();
+            assert_eq!(application.allocations[0].payment_id, cash.event_id);
+            assert_eq!(application.allocations[0].obligation_id, next.event_id);
+            assert_eq!(application.allocations[0].amount.paisa(), 1_500);
+            let original = db.opening_account_history(supplier).unwrap();
+            assert_eq!(original[0].amount.paisa(), 4_000);
+            assert_eq!(original[0].source.business_date, OPEN);
+            assert_eq!(original[1].amount.paisa(), 5_000);
+            assert_eq!(stock(db, f.tape)["quantity"], material["quantity"]);
+            assert_eq!(
+                current(first.event_id)[0].pricing.as_deref(),
+                Some("totalOnly")
+            );
+            assert!(current(first.event_id)[0].lines[0].unit_price.is_none());
+        };
+        check();
+        let saved = db.create_snapshot().unwrap();
+        m14e_evidence::preserve(
+            f.dir.path(),
+            if manual {
+                "supplier-opening-manual"
+            } else {
+                "supplier-opening-fifo"
+            },
+            &before.name,
+            &saved.name,
+        );
+        db.restore_snapshot(&before.name).unwrap();
+        expected_balance(db, supplier, None, "5.00", "0.00", "95.00");
+        assert!(matches!(
+            db.write_supplier_opening_correction(&decode(write.clone())),
+            Err(Error::StaleRevision)
+        ));
+        db.restore_snapshot(&saved.name).unwrap();
+        check();
+        write["draft"]["amount"] = json!("42");
+        assert!(matches!(
+            db.write_supplier_opening_correction(&decode(write)),
+            Err(Error::RequestConflict)
+        ));
+    }
+}
+
+#[test]
 fn ac06_ac16_m10_supplier_fifo_and_explicit_advances_preserve_actual_cash_and_history() {
     let f = Fixture::new();
     let (db, supplier) = (&f.db, f.supplier);
@@ -317,7 +655,7 @@ fn ac06_ac16_m10_supplier_fifo_and_explicit_advances_preserve_actual_cash_and_hi
     expected_balance(db, supplier, None, "20000.00", "15000.00", "95000.00");
     assert_eq!(history(db, applied.event_id).len(), 3);
     assert_eq!(history(db, first_pay.event_id), first_rows);
-    assert_eq!(db.create_snapshot().unwrap().schema_version, 12);
+    assert_eq!(db.create_snapshot().unwrap().schema_version, 22);
 }
 
 #[test]
@@ -591,7 +929,7 @@ fn ac07_ac16_m10_cartons_and_legacy_margin_share_the_existing_projections() {
     ));
     post(db, draft(THIRD, fifo(f.supplier, "10")));
     assert_eq!(finances(), before);
-    assert_eq!(db.create_snapshot().unwrap().schema_version, 12);
+    assert_eq!(db.create_snapshot().unwrap().schema_version, 22);
 }
 
 #[test]
@@ -744,7 +1082,7 @@ fn ac15_m10e_complete_supplier_and_stock_history_survives_restore_and_restart() 
          "UPDATE supplier_material_writes SET request = json_set(request, '$.confirmShortage', json('false'))
           WHERE kind = 'consumption'"),
     ] {
-        let bad = format!("erp-v0012-r{}-{}.sqlite3", snapshot.data_revision, Uuid::new_v4());
+        let bad = format!("erp-v0022-r{}-{}.sqlite3", snapshot.data_revision, Uuid::new_v4());
         std::fs::copy(&source, backups.join(&bad)).unwrap();
         let image = Connection::open(backups.join(&bad)).unwrap();
         let sql: String = image.query_row(

@@ -287,3 +287,39 @@ The owner authorized independent R10 and AC21 verification, including fixes back
 ## M13 development checkpoint approval · 2026-12-24
 
 The owner approved the verified M13 checkpoint and authorized committing and pushing `Complete M13 offline read-only ERP web viewer` to GitHub `main`. The approval covers the R10 and AC21 development evidence. CAL-01 and CORR-01 remain mandatory production release requirements. CORR-01 also gates real-data migration. Physical iPhone Safari and Android verification remain pending. Personal end-to-end acceptance remains deferred to M15. Public website deployment and M14 require separate authorization. [Checkpoint evidence](M13E_VERIFICATION.md)
+
+## M14a authorization and decisions pending · 2026-12-24
+
+The owner authorized only the architecture and release audit after successful publication of M13. The audit covers the original AC13 correction scope, all CORR-01 dependencies including M10, CAL-01 and AC22. M14b requires separate authorization. M14c, M14d and M14e each have a review stop. Final sign-off on CORR-01 and CAL-01 and owner-operated M15 acceptance are separate gates. [Controlled stages](M14A_AUDIT.md#controlled-implementation-plan)
+
+Pending owner approval are the treatments for mistaken refund records, invalidated manual splits or explicit advances, conflicting dates or obligations, historical return credits and physical packing conflicts. The proposed calendar warning lead time is 90 days. D02–D10 and the approved waived-return, damaged-stock disposition and complex supplier deferrals still govern existing behavior. [Owner decisions and factory examples](M14A_AUDIT.md#financial-decisions-for-owner-review) · [Calendar source and warning proposal](M14A_AUDIT.md#cal-01--source-evidence-and-update-design)
+
+## M14a policy approval and M14b authorization
+
+The owner approved the M14a architecture and authorized M14b through CORR-01.1–05, including the M10 supplier and material dependencies. The owner approved the following treatments.
+
+- **F1.** Correct mistaken refund records only with adequate evidence, reason and confirmation. Preserve the original record and every genuine outflow. Money actually recovered later has its own transaction and actual business date. Refuse any undefined recovery, refund or adjustment pending owner approval.
+- **F2a and F2b.** Preserve valid deliberate manual allocations, waivers and advance funding instructions. A replacement or amended application requires explicit documented review of targets, amounts and sources. Preserve cash and waiver totals and reject unfunded applications.
+- **F3 and CORR-01.1.** Use corrected business dates and immutable sequence for deterministic replay. Keep original identities, fiscal references and immutable audit, including across fiscal boundaries. Dispatch edits keep their original identity. Use the effective date for reporting. Preserve historical price and cost snapshots and require a documented reason and explicit confirmation for intentional cost changes.
+- **F4.** Review affected return credits against the sale and return documents. Preserve actual intake, classifications and source relationships and reconcile eligible cost reversals. Refuse changes that invalidate a genuine refund or its provenance.
+- **F5a and F5b.** Recalculate derived stock deductions from documented requests and observations. Retain actual counts and packing facts. Require exact confirmation of new or worsened shortages. Unresolved conflicts stay visible and a failed or unapproved write keeps the prior database revision.
+- **CORR-01.4–05.** Replay approved customer and supplier openings, purchases, payments, advances and material dependencies. Keep opening cost uncertainty, preserve exact paisa and scaled quantities, and retain D09's named supplier advance sources. Derived carton changes keep otherwise valid settlement coverage. Actual changes to production inputs use M09 settlement review. Wage rates and automatic wage liabilities remain outside scope.
+- **CAL-01.** Start the warning 90 calendar days before the last supported date, using the Nepal business date. Calendar implementation and verification remain in M14c. The CAL-01 and CORR-01 release gates stay open.
+
+Existing deferrals for returns against waived obligations, damaged-stock disposition and complex supplier returns or refunds still apply. Implement and verify each M14b substage before advancing. Stop after M14b for review. M14c, committing, publishing and real-data migration require separate authorization. [Approved architecture and acceptance matrix](M14A_AUDIT.md)
+
+## M14c integration authorization
+
+The owner approved M14b as the verified backend checkpoint and authorized M14c desktop correction reviews, the 90-day Nepal calendar warning, schema 22 and workbook format 3 compatibility, and synthetic end-to-end verification. Extend the calendar only with verified contiguous mappings. CORR-01 and CAL-01 stay open through complete release acceptance and owner sign-off. M14d, Git publication, deployment, production release and real-data migration require separate authorization. The M08 and D09 deferrals still apply. [Execution and verification status](STATUS.md#m14c--desktop-correction-and-reader-integration)
+
+## M14d hardening and packaging authorization
+
+The owner approved M14c as a verified development checkpoint and authorized security remediation and review, synthetic performance measurement, local Linux release packaging and upgrade verification, macOS and Windows preparation, static viewer build and owner documentation. M14e, Git publication, deployment, production release and real-data migration require separate approval. CAL-01 and CORR-01 stay open through their release acceptance and owner sign-off. [Execution status](STATUS.md#m14d--security-performance-and-local-release-packages)
+
+## M14e independent release review authorization
+
+The owner approved M14d as a verified development checkpoint and authorized the independent M14e review. Acceptance requires direct reconciliation of original and effective SQLite records, positive and refusal cases, native workflows, isolated installation and recovery, security review and measured performance. The M15 owner-operated synthetic checklist is a planning deliverable. CORR-01 awaits explicit owner sign-off and CAL-01 remains a release blocker until verified calendar data and acceptance are complete. M15, Git publication, deployment, production release and real-data migration require separate authorization. [Execution status](STATUS.md#m14e--independent-release-review)
+
+## M14 development checkpoint approval · 2026-12-27
+
+The owner approved M14 as a verified technical development checkpoint and authorized committing and pushing `Complete M14 historical corrections, hardening and release verification` to GitHub `main`. CAL-01 and CORR-01 remain open. M15, production release, public website deployment and real business data migration require separate authorization. [Independent verification](M14E_VERIFICATION.md)

@@ -1,17 +1,17 @@
 use std::{
     fs::{self, File},
-    io::{Write, copy},
+    io::{Read, Write, copy},
     path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::Duration,
 };
 
-use chrono::{DateTime, Utc};
 use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
@@ -409,7 +409,7 @@ impl Database {
         let Ok(_job) = self.artifacts.backup_job.try_lock() else {
             return Ok(());
         };
-        let result = self.refresh_backups_at(Utc::now());
+        let result = self.refresh_backups_at(OffsetDateTime::now_utc());
         if let Err(error) = &result {
             self.artifacts
                 .backup_status
@@ -420,7 +420,7 @@ impl Database {
         result
     }
 
-    pub(super) fn refresh_backups_at(&self, now: DateTime<Utc>) -> Result<()> {
+    pub(super) fn refresh_backups_at(&self, now: OffsetDateTime) -> Result<()> {
         let policy: BackupPolicy = load_settings(&self.directory.join(POLICY_FILE))?;
         let root = self.recovery_root();
         let local_history = history(&root)?;
@@ -437,10 +437,10 @@ impl Database {
         }
         let due = latest
             .as_ref()
-            .and_then(|item| DateTime::parse_from_rfc3339(&item.metadata.generated_at_utc).ok())
-            .is_none_or(|date| {
-                now.signed_duration_since(date).num_hours() >= i64::from(policy.interval_hours)
-            });
+            .and_then(|item| {
+                crate::db::timestamps::parse_posted_at(&item.metadata.generated_at_utc).ok()
+            })
+            .is_none_or(|date| (now - date).whole_hours() >= i64::from(policy.interval_hours));
         if due {
             let created = self.create_backup(BackupKind::Automatic)?;
             // The new verified local image remains even if a later retention operation fails.
@@ -661,7 +661,7 @@ fn read_manifest(source: &Path) -> Result<BackupManifest> {
     };
     if manifest.backup_id.is_nil()
         || manifest.metadata.origin.database_id.is_nil()
-        || DateTime::parse_from_rfc3339(&manifest.metadata.generated_at_utc).is_err()
+        || crate::db::timestamps::parse_posted_at(&manifest.metadata.generated_at_utc).is_err()
         || manifest
             .files
             .iter()
@@ -698,9 +698,21 @@ fn check_content(directory: &Path, manifest: &BackupManifest) -> Result<()> {
 }
 
 fn inventory(path: &Path, name: &str) -> Result<BackupFile> {
-    let mut input = File::open(path)?;
+    let input = crate::db::open_regular_input(path)?;
+    let limit = if name == IMAGE_FILE {
+        snapshot::MAX_IMAGE_BYTES
+    } else {
+        super::MAX_METADATA_BYTES
+    };
+    let metadata = input.metadata()?;
+    if metadata.len() > limit {
+        return Err(Error::InvalidSnapshot);
+    }
     let mut digest = Sha256::new();
-    let size_bytes = copy(&mut input, &mut DigestWriter(&mut digest))?;
+    let size_bytes = copy(&mut input.take(limit + 1), &mut DigestWriter(&mut digest))?;
+    if size_bytes != metadata.len() || size_bytes > limit {
+        return Err(Error::InvalidSnapshot);
+    }
     Ok(BackupFile {
         name: name.into(),
         size_bytes,

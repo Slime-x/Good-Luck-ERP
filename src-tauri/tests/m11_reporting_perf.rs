@@ -49,6 +49,20 @@ fn time<T: Serialize>(name: &str, load: impl Fn() -> T) {
 #[test]
 #[ignore = "Synthetic 4,800-sale workload and opt-in performance evidence"]
 fn ac17_reporting_workload() {
+    if let Some(profile) = std::env::var_os("GLF_M14D_RECHECK_PROFILE") {
+        let profile = std::path::PathBuf::from(profile);
+        assert!(profile.join("M14D-SYNTHETIC").is_file());
+        let db = Database::open(&profile.join("data/com.goodluckfootwear.erp/database")).unwrap();
+        assert_eq!(db.status().unwrap().data_revision, "6736");
+        let start = Instant::now();
+        let snapshot = db.create_snapshot().unwrap();
+        assert_eq!(snapshot.data_revision, "6736");
+        println!(
+            "SQLite transfer recheck: {:.2} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        return;
+    }
     if let Some(profile) = std::env::var_os("GLF_M11E_PERF_PROFILE") {
         let profile = std::path::PathBuf::from(profile);
         assert!(profile.join("M11E-SYNTHETIC").is_file());
@@ -114,6 +128,7 @@ fn ac17_reporting_workload() {
         })))
         .unwrap();
     let mut revision = posting.revision;
+    let mut first_dispatch = None;
     for n in 0..60 {
         let date = if n < 30 {
             format!("2026-06-{:02}", n + 1)
@@ -134,6 +149,9 @@ fn ac17_reporting_workload() {
                 "customerId":customer,"businessDate":"2026-07-18",
                 "lines":[{"articleId":article,"colourId":colour,"cartons":"0","loosePairs":"1"}],
             })))).unwrap();
+            if first_dispatch.is_none() {
+                first_dispatch = Some(posting.clone());
+            }
             revision = posting.revision;
             if index % 5 == 0 {
                 let payment = request(
@@ -167,6 +185,13 @@ fn ac17_reporting_workload() {
         seed_start.elapsed().as_secs_f64()
     );
     sample_reports(&db);
+    if std::env::var_os("GLF_M14D_PERF").is_some() {
+        let (article, colour) = stock[0];
+        sample_correction_and_artifacts(db, first_dispatch.unwrap(), article, colour);
+        std::fs::write(profile.path().join("M14D-SYNTHETIC"), "revision 6736\n").unwrap();
+        println!("Retained M14d profile: {}", profile.keep().display());
+        return;
+    }
     if std::env::var_os("GLF_M11E_KEEP_PROFILE").is_some() {
         drop(db);
         std::fs::write(profile.path().join("M11E-SYNTHETIC"), "revision 6735\n").unwrap();
@@ -175,6 +200,89 @@ fn ac17_reporting_workload() {
             profile.keep().display()
         );
     }
+}
+
+fn sample_correction_and_artifacts(db: Database, original: Posting, article: Uuid, colour: Uuid) {
+    use good_luck_footwear_erp::db::artifacts::{ExportPhase, ExportWorker};
+    use std::{sync::Arc, thread, time::Duration};
+
+    let draft = json!({
+        "dispatchId": original.event_id, "expectedDispatchRevision": original.revision,
+        "businessDate": "2026-07-18", "reason": "Synthetic workload source invoice",
+        "recalculateDispatchStock": true, "lines": [{"priorPosition":1,"line":{
+            "articleId": article, "colourId": colour, "cartons":"0", "loosePairs":"1",
+            "sellingPriceOverride":"11.00"
+        }}]
+    });
+    let start = Instant::now();
+    let preview = db.preview_dispatch_edit(&read(draft.clone())).unwrap();
+    println!(
+        "Historical preview: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    let start = Instant::now();
+    let posted = db.write_dispatch_edit(&read(json!({
+       "requestId":Uuid::new_v4(), "origin":preview.origin, "expectedDataRevision":preview.data_revision,
+       "review":preview.review, "confirmEstimatedCost":false, "confirmArchivedStock":false,
+       "stockShortages":[], "cartonShortages":[], "draft":draft
+    }))).unwrap();
+    println!(
+        "Historical commit: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    assert_eq!(
+        (posted.event_id, posted.reference),
+        (original.event_id, original.reference)
+    );
+    let report = db.reporting_summary(ReportPeriod::All).unwrap();
+    assert_eq!(
+        report.data.customer_balances.current.outstanding.paisa(),
+        1_920_100
+    );
+    assert_eq!(report.data.customer_activity.actual_cash.paisa(), 2_880_000);
+
+    let start = Instant::now();
+    let snapshot = db.create_snapshot().unwrap();
+    assert_eq!(snapshot.data_revision, posted.revision);
+    println!(
+        "SQLite transfer: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    let start = Instant::now();
+    let backup = db.create_recovery_backup().unwrap();
+    println!(
+        "Recovery bundle creation: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    let start = Instant::now();
+    db.verify_recovery_backup(backup.backup_id).unwrap();
+    println!(
+        "Recovery bundle verification: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+
+    let db = Arc::new(db);
+    let start = Instant::now();
+    let export = ExportWorker::start(&db, Duration::from_millis(10)).unwrap();
+    loop {
+        let status = export.status().unwrap();
+        if status.phase == ExportPhase::Ready {
+            assert_eq!(
+                status.last_success.unwrap().metadata.data_revision,
+                posted.revision
+            );
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(180),
+            "Workbook performance fixture timed out: {status:?}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    println!(
+        "Full workbook export: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
 }
 
 fn sample_reports(db: &Database) {

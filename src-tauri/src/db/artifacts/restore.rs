@@ -106,7 +106,8 @@ impl Database {
                     .join(&name)
                     .metadata()?
                     .modified()?;
-                let created = chrono::DateTime::<chrono::Utc>::from(created).to_rfc3339();
+                let created =
+                    crate::db::timestamps::format_posted_at(time::OffsetDateTime::from(created));
                 (image, version, at, name, Some(created), None)
             }
         };

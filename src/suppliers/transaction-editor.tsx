@@ -1,4 +1,15 @@
 import { Button } from '../components/ui/button'
+import {
+  HistoricalStockImpact,
+  MaterialWarnings,
+  SupplierImpact,
+  nprChange,
+} from '../corrections/impact'
+import {
+  EvidenceField,
+  SupplierInstructionFields,
+  supplierReplacements,
+} from '../corrections/instructions'
 import type { TabId } from '../workspace/record-tabs'
 import type { ReactNode } from 'react'
 import { optional, requestId, value } from '../master/editor'
@@ -11,6 +22,11 @@ import {
   type SupplierTransaction,
 } from '../native/suppliers'
 import type { Posting } from '../native/opening-inventory'
+import {
+  historical,
+  reviewed,
+  type SupplierReplacement,
+} from '../native/historical'
 import { DatedPostingEditor, npr, type DateEntry } from '../opening/posting'
 import { labelOf, type Material, type Unit } from './material-lines'
 
@@ -194,7 +210,7 @@ export function TransactionEditor({
       title={title}
       className="dispatch-dialog"
       initialDate={record?.dates.ad}
-      fixedDate={!!record}
+      fixedDate={!!record && !read}
       onDate={onDate}
       onDismiss={onDismiss}
       onPosted={onPosted}
@@ -202,9 +218,22 @@ export function TransactionEditor({
         <>
           {fields}
           {record && (
-            <Field label="Correction reason">
-              <Text name="reason" required maxLength={500} />
-            </Field>
+            <>
+              <Field label="Correction reason">
+                <Text name="reason" required maxLength={500} />
+              </Field>
+              <EvidenceField />
+              {record.supplierId && (
+                <SupplierInstructionFields
+                  supplierId={record.supplierId}
+                  selectedPayment={
+                    record.kind === 'payment'
+                      ? record.source.posting.eventId
+                      : undefined
+                  }
+                />
+              )}
+            </>
           )}
         </>
       }
@@ -220,6 +249,128 @@ export function TransactionEditor({
             }
           : { operation: 'post', transaction: read!(form) }
         const draft = { businessDate, change }
+        if (record) {
+          const replacements = supplierReplacements(form)
+          if (
+            change.operation === 'correct' &&
+            change.transaction.kind === 'payment' &&
+            change.transaction.allocation?.mode === 'manual'
+          ) {
+            const previous = new Map(
+              record.allocations.map((row) => [row.obligationId, row.amount]),
+            )
+            const rows = change.transaction.allocation.allocations
+            if (
+              rows.length !== previous.size ||
+              rows.some((row) => previous.get(row.obligationId) !== row.amount)
+            ) {
+              const supplied: SupplierReplacement = {
+                paymentId: record.source.posting.eventId,
+                allocations: rows,
+              }
+              replacements.push(supplied)
+            }
+          }
+          const historicalDraft = {
+            transaction: draft,
+            evidence: value(form, 'evidence'),
+            manualReplacements: replacements,
+          }
+          const result = await historical.supplier.preview(historicalDraft)
+          const id = requestId()
+          return {
+            summary: (
+              <>
+                <Details
+                  entries={[
+                    ['Reference', record.source.posting.reference],
+                    [
+                      'Date before and after (AD)',
+                      `${result.previousDate} → ${result.transaction.dates.ad}`,
+                    ],
+                    [
+                      'Amount before and after',
+                      record.amount === null
+                        ? null
+                        : nprChange(
+                            record.amount,
+                            result.transaction.amount ?? '0',
+                          ),
+                    ],
+                  ]}
+                />
+                <details className="space-y-2">
+                  <summary className="cursor-pointer">
+                    Compare original and corrected lines
+                  </summary>
+                  <p>Before</p>
+                  <TransactionLines
+                    record={record}
+                    materials={materials}
+                    units={units}
+                  />
+                  <p>After</p>
+                  <TransactionLines
+                    record={result.transaction}
+                    materials={materials}
+                    units={units}
+                  />
+                </details>
+                {result.accounting && (
+                  <SupplierImpact plan={result.accounting} />
+                )}
+                {result.stock.balances.length > 0 && (
+                  <Table
+                    columns={['Material', 'Balance before', 'Balance after']}
+                  >
+                    {result.stock.balances.map(
+                      ({ item, before, after }) =>
+                        item.kind === 'material' && (
+                          <tr key={item.materialId}>
+                            <td>{labelOf(materials, item.materialId)}</td>
+                            <td>{before}</td>
+                            <td>{after}</td>
+                          </tr>
+                        ),
+                    )}
+                  </Table>
+                )}
+                <MaterialWarnings items={result.stock.manualShortages} />
+                <HistoricalStockImpact stock={result.stock.production} />
+              </>
+            ),
+            confirmations: [
+              ...(result.requiresHistoricalPriceConfirmation
+                ? ['Confirm the documented historical purchase pricing.']
+                : []),
+              ...(result.requiresCashEntryConfirmation
+                ? [
+                    'Confirm this was a cash entry error and the resulting amount matches actual cash paid.',
+                  ]
+                : []),
+              ...(result.accounting?.changedManualPayments.length
+                ? ['Confirm the reviewed manual supplier allocations.']
+                : []),
+              ...(result.stock.manualShortages.length
+                ? ['Confirm the listed material consumption shortages.']
+                : []),
+              ...(result.stock.production.shortages.length
+                ? ['Confirm the listed automatic carton shortages.']
+                : []),
+            ],
+            commit: () =>
+              historical.supplier.commit({
+                ...reviewed(result, id, historicalDraft),
+                confirmed: true,
+                confirmHistoricalPrice:
+                  result.requiresHistoricalPriceConfirmation,
+                confirmCashEntryError: result.requiresCashEntryConfirmation,
+                manualPayments: result.accounting?.changedManualPayments ?? [],
+                manualShortages: result.stock.manualShortages,
+                cartonShortages: result.stock.production.shortages,
+              }),
+          }
+        }
         const preview = await suppliers.preview(draft)
         const id = requestId()
         return {

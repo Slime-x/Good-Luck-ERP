@@ -89,6 +89,7 @@ export type SupplierMaterialRecord = {
   notes: string | null
   allocationMode: 'fifo' | 'manual' | null
   shortageConfirmed: boolean
+  historicalEvidence?: string
   lines: (QuantityLine & {
     unitPrice: string | null
     lineAmount: string | null

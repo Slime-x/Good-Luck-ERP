@@ -1,6 +1,8 @@
 import type { Bounds } from './calendar'
 import type { Records } from './model'
 import {
+  effectiveSupplierAllocations,
+  endedDispatches,
   groupBy,
   indexBy,
   latestBy,
@@ -130,13 +132,18 @@ function customerEvents(r: Records, p: Postings) {
   const dispatches = indexBy(r.dispatches, (row) => row.revision)
   const receipts = indexBy(r.customer_receipts, (row) => row.revision)
   const returnLines = groupBy(r.customer_return_lines, (row) => row.revision)
+  const returnLineChanges = groupBy(
+    r.customer_return_replay.filter((row) => row.kind === 'line'),
+    (row) => `${row.return_revision}:${row.line_position}`,
+  )
   const voidedReturns = indexBy(
     r.customer_return_voids,
     (row) => row.return_revision,
   )
-  const cancelled = indexBy(
-    r.dispatch_cancellations,
-    (row) => row.dispatch_revision,
+  const cancelled = endedDispatches(r)
+  const refunds = latestBy(
+    r.customer_refund_corrections,
+    (row) => row.refund_revision,
   )
   const corrected = latestBy(
     r.customer_receipt_financial_corrections,
@@ -164,7 +171,10 @@ function customerEvents(r: Records, p: Postings) {
         row.customer_id,
         row.revision,
         row.mode === 'settlement' ? 'settlement' : 'payment',
-        { cash: correction?.cash_paisa ?? row.cash_paisa },
+        {
+          cash: correction?.cash_paisa ?? row.cash_paisa,
+          posting: p.receipt(row.revision),
+        },
       )
     }
   }
@@ -176,9 +186,21 @@ function customerEvents(r: Records, p: Postings) {
     for (const line of needed(returnLines, row.revision, 'Customer Returns')) {
       returnCredit += line.credit_paisa
       const sellable = line.packed_pairs + line.unpacked_pairs
+      const changes =
+        returnLineChanges.get(`${line.revision}:${line.position}`) ?? []
+      returnCredit += changes.reduce(
+        (total, row) => total + row.amount_paisa,
+        0n,
+      )
       if (line.cost_per_pair_paisa === null)
         unknownReturnCostPairs += sellable + line.damaged_pairs
-      else recoveredCost += sellable * line.cost_per_pair_paisa
+      else {
+        const cost = changes.reduce(
+          (total, row) => total + row.cost_paisa,
+          line.cost_per_pair_paisa,
+        )
+        recoveredCost += sellable * cost
+      }
     }
     add(row.customer_id, row.revision, 'return', {
       returnCredit,
@@ -193,7 +215,10 @@ function customerEvents(r: Records, p: Postings) {
       needed(returns, row.return_revision, 'Customer Refunds').customer_id,
       row.revision,
       'refund',
-      { cash: -row.cash_paisa, original: p.source(row.return_revision) },
+      {
+        cash: -(refunds.get(row.revision)?.cash_paisa ?? row.cash_paisa),
+        original: p.source(row.return_revision),
+      },
     )
   }
   for (const row of r.customer_return_voids) {
@@ -216,6 +241,7 @@ function customerEvents(r: Records, p: Postings) {
   for (const corrections of [
     r.customer_receipt_financial_corrections,
     r.customer_receipt_metadata_corrections,
+    r.customer_receipt_date_corrections,
   ]) {
     for (const row of corrections) {
       add(
@@ -281,6 +307,8 @@ function customerEffects(r: Records) {
   for (const row of r.customer_allocations) allocate(row.revision, row)
   for (const row of r.customer_allocation_replay)
     allocate(row.event_revision, row)
+  for (const row of r.dispatch_allocation_replay)
+    allocate(row.event_revision, row)
   const knownOpenings = new Set(
     r.opening_accounts
       .filter((row) => row.historical_cost_paisa !== null)
@@ -299,6 +327,25 @@ function customerEffects(r: Records) {
   for (const row of r.customer_return_obligation_effects) {
     if (row.realised_margin_paisa !== null)
       at(row.revision, row.customer_id).known += row.realised_margin_paisa
+  }
+  const returns = indexBy(r.customer_returns, (row) => row.revision)
+  for (const row of r.customer_return_replay) {
+    if (row.kind !== 'cash' && row.kind !== 'obligation') continue
+    const customer = needed(
+      returns,
+      row.return_revision,
+      'Return Reconciliation',
+    ).customer_id
+    const effect = at(row.return_revision, customer)
+    if (row.kind === 'cash') {
+      effect.allocated += row.amount_paisa
+      if (
+        row.opening_revision !== null &&
+        !knownOpenings.has(`${row.opening_revision}:${customer}`)
+      )
+        effect.unknownCash += row.amount_paisa
+    } else if (row.realised_margin_paisa !== null)
+      effect.known += row.realised_margin_paisa
   }
   return (revision: bigint, id: string) =>
     effects.get(revision)?.get(id) ?? empty()
@@ -397,7 +444,7 @@ export function suppliers(r: Records, p: Postings) {
   const remaining = new Map(
     activities.map((row) => [row.posting.revision, row.amount]),
   )
-  for (const row of r.supplier_allocations) {
+  for (const row of effectiveSupplierAllocations(r)) {
     if (!p.current(row.revision)) continue
     const payment = needed(
       byRevision,

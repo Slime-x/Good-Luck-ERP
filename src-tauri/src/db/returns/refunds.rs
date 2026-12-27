@@ -172,17 +172,10 @@ pub(super) fn prepare(
         ));
     }
     let account = accounting::dispatch_account(db, draft.customer_id, Some(revision))?;
-    let mut query = db.prepare(
-        "SELECT a.receipt_revision FROM customer_return_advances AS a
-         JOIN audit_log AS posted ON posted.revision = a.receipt_revision
-         JOIN posted_events AS e USING (event_id) WHERE a.revision = ?1
-         ORDER BY posted.business_date, e.sequence",
-    )?;
     let mut available = ZERO;
     let mut left = draft.amount;
     let mut sources = Vec::new();
-    for receipt in query.query_map([return_revision], |row| row.get(0))? {
-        let receipt = receipt?;
+    for receipt in funding_sources(db, return_revision, revision)? {
         let lot = available_lot(db, receipt, return_revision, revision)?;
         available = available.checked_add(lot)?;
         let amount = left.min(lot);
@@ -214,43 +207,132 @@ pub(super) fn prepare(
     })
 }
 
+pub(in crate::db) fn amount_at(db: &Connection, refund: i64, before: i64) -> Result<Money> {
+    let amount = amount_expression(db, "f", "(?2 IS NULL OR v.revision < ?2)")?;
+    Ok(db.query_row(
+        &format!(
+            "SELECT {amount} FROM customer_refunds AS f WHERE f.revision = ?1 AND ?2 IS NOT NULL"
+        ),
+        params![refund, before],
+        |row| Ok(Money::from_paisa(row.get(0)?)),
+    )?)
+}
+
+pub(in crate::db) fn amount_expression(
+    db: &Connection,
+    alias: &str,
+    cutoff: &str,
+) -> Result<String> {
+    Ok(if crate::db::migration::version(db)? >= 16 {
+        format!("coalesce((SELECT v.cash_paisa FROM customer_refund_versions AS v
+             WHERE v.refund_revision = {alias}.revision AND {cutoff} ORDER BY v.revision DESC LIMIT 1), {alias}.cash_paisa)")
+    } else {
+        format!("{alias}.cash_paisa")
+    })
+}
+
+pub(in crate::db) fn sources_at(
+    db: &Connection,
+    refund: i64,
+    before: i64,
+) -> Result<BTreeMap<i64, Money>> {
+    let sql = if crate::db::migration::version(db)? >= 16 {
+        "SELECT receipt_revision, cash_paisa FROM customer_refund_funding_versions
+         WHERE refund_revision = ?1 AND revision = (
+            SELECT max(revision) FROM customer_refund_versions WHERE refund_revision = ?1 AND revision < ?2
+         )"
+    } else {
+        "SELECT receipt_revision, cash_paisa FROM customer_refund_sources WHERE revision = ?1 AND revision < ?2"
+    };
+    let mut query = db.prepare(sql)?;
+    Ok(query
+        .query_map(params![refund, before], |row| {
+            Ok((row.get(0)?, Money::from_paisa(row.get(1)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn replay_advance_rows(db: &Connection, receipt_filter: &str) -> Result<String> {
+    Ok(if crate::db::migration::version(db)? >= 15 {
+        format!("UNION ALL SELECT return_revision, receipt_revision, amount_paisa FROM customer_return_replay
+            WHERE kind = 'advance' AND revision < ?2 AND {receipt_filter}")
+    } else {
+        String::new()
+    })
+}
+
+pub(super) fn funding_sources(db: &Connection, returned: i64, before: i64) -> Result<Vec<i64>> {
+    let replay = replay_advance_rows(db, "return_revision = ?1")?;
+    let mut query = db.prepare(&format!(
+        "WITH advances AS (
+            SELECT revision AS return_revision, receipt_revision, cash_paisa FROM customer_return_advances
+            WHERE revision = ?1 AND revision < ?2
+            {replay}
+        )
+        SELECT a.receipt_revision FROM advances AS a
+        JOIN audit_log AS posted ON posted.revision = a.receipt_revision
+        JOIN posted_events AS e USING (event_id)
+        GROUP BY a.receipt_revision HAVING sum(cash_paisa) > 0 ORDER BY posted.business_date, e.sequence",
+    ))?;
+    Ok(query
+        .query_map(params![returned, before], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub(super) fn available_lot(
     db: &Connection,
     receipt: i64,
     selected_return: i64,
     before: i64,
 ) -> Result<Money> {
+    let replay = crate::db::accounting::replay_relation(db)?;
     let initial = db.query_row(
-        "SELECT coalesce((SELECT cash_paisa FROM customer_receipt_financial_corrections
+        &format!("SELECT coalesce((SELECT cash_paisa FROM customer_receipt_financial_corrections
              WHERE receipt_revision = r.revision AND revision < ?2 ORDER BY revision DESC LIMIT 1), r.cash_paisa)
            - coalesce((SELECT sum(cash_paisa) FROM customer_allocations
                WHERE receipt_revision = r.revision AND revision = r.revision), 0)
-           - coalesce((SELECT sum(cash_paisa) FROM customer_allocation_replay
+           - coalesce((SELECT sum(cash_paisa) FROM {replay}
                WHERE receipt_revision = r.revision AND event_revision = r.revision AND revision < ?2), 0)
-         FROM customer_receipts AS r WHERE r.revision = ?1",
+         FROM customer_receipts AS r WHERE r.revision = ?1"),
         params![receipt, before],
         |row| Ok(Money::from_paisa(row.get(0)?)),
     )?;
     let mut lots = BTreeMap::from([(receipt, initial.nonnegative()?)]);
-    let mut query = db.prepare(
+    let advance_replay = replay_advance_rows(db, "receipt_revision = ?1")?;
+    let refunds = if crate::db::migration::version(db)? >= 16 {
+        "SELECT f.revision, 'refund', f.return_revision, s.cash_paisa
+         FROM customer_refund_funding_versions AS s JOIN customer_refunds AS f ON f.revision = s.refund_revision
+         WHERE s.receipt_revision = ?1 AND s.revision = (
+            SELECT max(v.revision) FROM customer_refund_versions AS v
+             WHERE v.refund_revision = f.revision AND v.revision < ?2
+         )"
+    } else {
+        "SELECT s.revision, 'refund', f.return_revision, s.cash_paisa FROM customer_refund_sources AS s
+         JOIN customer_refunds AS f USING (revision) WHERE s.receipt_revision = ?1 AND s.revision < ?2"
+    };
+    let mut query = db.prepare(&format!(
         "WITH allocations AS (
             SELECT revision AS event_revision, cash_paisa FROM customer_allocations
                 WHERE receipt_revision = ?1 AND revision > ?1 AND revision < ?2
-            UNION ALL SELECT event_revision, cash_paisa FROM customer_allocation_replay
+            UNION ALL SELECT event_revision, cash_paisa FROM {replay}
                 WHERE receipt_revision = ?1 AND event_revision <> ?1 AND revision < ?2
+         ), advances AS (
+            SELECT revision AS return_revision, receipt_revision, cash_paisa FROM customer_return_advances
+                WHERE receipt_revision = ?1 AND revision < ?2
+            {advance_replay}
          )
-         SELECT revision, 'create' AS kind, revision AS source, cash_paisa FROM customer_return_advances
-            WHERE receipt_revision = ?1 AND revision < ?2
-                AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v
-                    WHERE v.return_revision = customer_return_advances.revision AND v.revision < ?2)
+         SELECT return_revision AS revision, 'create' AS kind, return_revision AS source, sum(cash_paisa)
+            FROM advances
+            WHERE NOT EXISTS (SELECT 1 FROM customer_return_voids AS v
+                WHERE v.return_revision = advances.return_revision AND v.revision < ?2)
+            GROUP BY return_revision HAVING sum(cash_paisa) > 0
          UNION ALL
          SELECT event_revision, 'allocate', 0, sum(cash_paisa) FROM allocations
             GROUP BY event_revision HAVING sum(cash_paisa) > 0
          UNION ALL
-         SELECT s.revision, 'refund', f.return_revision, s.cash_paisa FROM customer_refund_sources AS s
-            JOIN customer_refunds AS f USING (revision) WHERE s.receipt_revision = ?1 AND s.revision < ?2
+         {refunds}
          ORDER BY revision",
-    )?;
+    ))?;
     let mut rows = query.query(params![receipt, before])?;
     while let Some(row) = rows.next()? {
         let source: i64 = row.get(2)?;

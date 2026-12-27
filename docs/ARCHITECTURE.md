@@ -6,6 +6,8 @@ M00 plan and implementation through M07e, 8 December 2026. The owner approved Ta
 
 React and TypeScript render the Tauri desktop window. A small set of typed Tauri commands hands requests to Rust. Rust validates each request and performs all writes through one database service. SQLite remains authoritative. The release bundles the frontend assets for offline work. The later static viewer opens exported files locally and has read-only projections. It shares golden fixtures with the desktop to check that both paths produce the same results.
 
+The approved M14a architecture extends this service boundary to reconcile effective history in business-date and immutable-sequence order. The audit covers input versions, downstream effects, review binding, recovery and reader compatibility. [M14 reconciliation contract](M14A_AUDIT.md#proposed-reconciliation-contract) · [Implementation status](STATUS.md#m14b--historical-reconciliation)
+
 ```mermaid
 flowchart LR
     UI[React desktop UI] --> IPC[Typed Tauri commands]
@@ -230,7 +232,7 @@ Restore prepares a private staged image and a verified safety bundle before disp
 
 `viewer/vite.config.ts` builds the React entry, import worker and bundled WASM into `viewer/dist/`. The build serves static application assets without Tauri, remote runtime libraries or a server-side database. The main thread sends a browser File handle to the worker. The worker validates the file, builds typed read-only records and projects business totals. The main thread receives metadata and summary values. A successful import replaces the previous worker. A failed or cancelled attempt releases only the pending worker. Clear data releases the current dataset.
 
-The XLSX and SQLite adapters share the generated schema 12 contract and an exact-integer model. Workbook table validation uses parameter values in a disposable SQLite database with known schema definitions. SQLite inputs use a read-only in-memory connection and fixed application queries. Both paths feed the same financial, account, production and stock projections. The verification fixture pairs the outputs of the desktop M12 exporters and compares them with the M11 native reporting expectations and the independent M12 reconciliation. [Import contract](DATABASE.md#m13a-viewer-input-compatibility) · [Verification](M13A_VERIFICATION.md)
+The XLSX and SQLite adapters share generated schema 12 and schema 22 contracts and an exact-integer model. Workbook table validation uses parameter values in a disposable SQLite database with known schema definitions. SQLite inputs use a read-only in-memory connection and fixed application queries. Both paths feed the same financial, account, production and stock projections. The published M12 fixture compares native workbook and transfer data against the independent reporting expectations. The M14c fixture uses corrections from a migrated copy of that baseline. [Import contract](DATABASE.md#m13a-viewer-input-compatibility) · [Verification](STATUS.md#m14c--desktop-correction-and-reader-integration)
 
 ## M13b–M13d report workspace and local app cache
 

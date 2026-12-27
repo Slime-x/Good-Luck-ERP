@@ -1,4 +1,5 @@
 pub(super) mod accounts;
+mod customer_corrections;
 pub(super) mod stock;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -11,6 +12,10 @@ use super::{
 use crate::{Error, Result, values::Money};
 
 pub use accounts::OpeningAccount;
+pub use customer_corrections::{
+    CustomerOpeningCorrectionDraft, CustomerOpeningCorrectionPreview,
+    CustomerOpeningCorrectionWrite, OpeningCostCorrection,
+};
 pub use stock::{
     FinishedBalance, InventoryState, InventoryTarget, InventoryWindow, MaterialStockLevel,
     StockCount, StockQuery,
@@ -323,5 +328,6 @@ pub(super) fn verify_state(db: &Connection) -> Result<()> {
         return Err(Error::InvalidSnapshot);
     }
     accounts::verify_history(db)?;
+    customer_corrections::verify(db)?;
     stock::verify_history(db)
 }

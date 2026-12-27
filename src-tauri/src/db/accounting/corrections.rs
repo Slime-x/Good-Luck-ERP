@@ -78,6 +78,7 @@ pub struct ReceiptMetadataCorrection {
 struct CurrentMetadata {
     receipt_revision: i64,
     revision: i64,
+    event_revision: i64,
     reference: String,
     business_date: BusinessDate,
     actual_cash: Money,
@@ -85,22 +86,24 @@ struct CurrentMetadata {
 }
 
 fn current(db: &Connection, id: Uuid) -> Result<CurrentMetadata> {
-    let (original, revision, reference, date, cash, method, notes) = db
+    let (original, revision, reference, date, cash, method, notes, event_revision) = db
         .query_row(
-            "SELECT r.revision, m.revision, e.reference, a.business_date, r.cash_paisa, m.method, m.notes
+            "SELECT r.revision, m.revision, e.reference, a.business_date, r.cash_paisa, m.method, m.notes,
+                   (SELECT max(revision) FROM audit_log WHERE event_id=e.event_id)
              FROM customer_receipts AS r JOIN audit_log AS a USING (revision)
              JOIN posted_events AS e USING (event_id)
              JOIN effective_customer_receipt_metadata AS m ON m.receipt_revision = r.revision
              WHERE a.event_id = ?1",
             [id.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, String>(3)?,
-                      row.get(4)?, row.get(5)?, row.get(6)?)),
+                      row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
         )
         .optional()?
         .ok_or(Error::EventUnavailable)?;
     Ok(CurrentMetadata {
         receipt_revision: original,
         revision,
+        event_revision,
         reference,
         business_date: date.parse()?,
         actual_cash: Money::from_paisa(cash),
@@ -159,7 +162,7 @@ impl Database {
         let write = self.write_and_read(
             input.request_id,
             &(REQUEST_KIND, id, data_revision, previous, reason, &metadata),
-            chrono::Utc::now,
+            time::OffsetDateTime::now_utc,
             |tx, revision, _| {
                 if revision - 1 != data_revision {
                     return Err(Error::StaleRevision);
@@ -190,7 +193,7 @@ impl Database {
                         allow_backdate: true,
                         action: EventAction::Edit {
                             event_id: id,
-                            expected_revision: previous,
+                            expected_revision: current.event_revision,
                             reason: reason.to_owned(),
                         },
                         payload: (),
@@ -251,20 +254,30 @@ pub(super) fn effective(db: &Connection, original: i64) -> Result<ReceiptMetadat
 }
 
 pub(super) fn verify(db: &Connection, version: u32) -> Result<()> {
+    let date_correction = if version >= 20 {
+        "AND NOT EXISTS (SELECT 1 FROM customer_receipt_date_corrections
+                         WHERE revision=a.revision AND receipt_revision=r.revision)"
+    } else {
+        ""
+    };
     let sql = if version < 9 {
         "SELECT EXISTS (
             SELECT 1 FROM customer_receipts AS r JOIN audit_log AS original USING (revision)
             JOIN audit_log AS a USING (event_id) WHERE a.revision <> r.revision
         )"
+        .to_owned()
     } else {
-        "SELECT EXISTS (
+        format!(
+            "SELECT EXISTS (
             SELECT 1 FROM customer_receipts AS r JOIN audit_log AS original USING (revision)
             JOIN audit_log AS a USING (event_id)
             LEFT JOIN customer_receipt_metadata_corrections AS c ON c.revision = a.revision
             WHERE a.revision <> r.revision AND c.receipt_revision IS NOT r.revision
+            {date_correction}
         )"
+        )
     };
-    if db.query_row(sql, [], |row| row.get::<_, bool>(0))? {
+    if db.query_row(&sql, [], |row| row.get::<_, bool>(0))? {
         return Err(Error::InvalidSnapshot);
     }
     if version < 9 {

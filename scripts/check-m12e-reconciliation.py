@@ -68,7 +68,7 @@ def sql_text(value):
     return "" if value is None else str(value)
 
 
-def raw_reconciliation(db, tables):
+def raw_reconciliation(db, tables, expected_sources=43):
     table_names = [
         row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")
     ]
@@ -89,7 +89,7 @@ def raw_reconciliation(db, tables):
         assert header == tuple(field[0] for field in source.description), tab
         assert Counter(data) == Counter(tuple(map(sql_text, row)) for row in source), tab
         total += len(data)
-    assert len(sources) == 43
+    assert len(sources) == expected_sources
     assert {
         "articles", "article_colours", "customers", "customer_branches", "customer_article_prices",
         "dispatches", "dispatch_lines", "customer_receipts", "customer_allocations",
@@ -103,8 +103,8 @@ def paisa(text):
     return int(Decimal(text) * 100)
 
 
-def readable_reconciliation(db_path, tables):
-    source = EVIDENCE(db_path)
+def readable_reconciliation(db_path, tables, schema):
+    source = EVIDENCE(db_path, schema=schema)
     account_totals = source.verify()
     projected = {
         row["Customer"]: (paisa(row["Outstanding (NPR)"]), paisa(row["Advance (NPR)"]))
@@ -186,16 +186,18 @@ def verify_bundle(root):
     return manifest
 
 
-def main(directory, drive):
+def main(directory, drive, schema=12):
+    export_version, source_count, sheet_count = {12: (2, 43, 58), 22: (3, 57, 72)}[schema]
     db_path = directory / "erp.sqlite3"
     tables = workbook(directory / "exports/good-luck-footwear.xlsx")
     metadata = dict(tables["Metadata"][1:])
-    assert metadata["exportFormatVersion"] == "2"
-    assert metadata["schemaVersion"] == "12"
+    assert metadata["exportFormatVersion"] == str(export_version)
+    assert metadata["schemaVersion"] == str(schema)
+    assert len(tables) == sheet_count
     assert metadata["restoreGeneration"] == "2"
     generated = datetime.fromisoformat(metadata["generatedAtUtc"])
     assert generated.tzinfo is not None and generated <= datetime.now(timezone.utc)
-    (transfer,) = directory.joinpath("backups").glob("erp-v0012-*.sqlite3")
+    (transfer,) = directory.joinpath("backups").glob(f"erp-v{schema:04d}-*.sqlite3")
     (local,) = [
         path for path in directory.joinpath("recovery").glob("backup-*") if re.fullmatch("backup-[0-9a-f-]{36}", path.name)
     ]
@@ -209,7 +211,7 @@ def main(directory, drive):
         (revision,) = db.execute("SELECT revision FROM data_state").fetchone()
         assert metadata["dataRevision"] == str(revision) == local_manifest["metadata"]["dataRevision"]
         assert metadata["databaseId"] == local_manifest["metadata"]["origin"]["databaseId"]
-        raw_row_count = raw_reconciliation(db, tables)
+        raw_row_count = raw_reconciliation(db, tables, expected_sources=source_count)
         assert raw_row_count > 400
         (digest, photo) = db.execute("SELECT digest,png FROM master_photos").fetchone()
         assert sha256(photo).digest() == digest and photo.startswith(b"\x89PNG\r\n\x1a\n")
@@ -220,7 +222,7 @@ def main(directory, drive):
                 assert not old.execute("PRAGMA foreign_key_check").fetchall()
                 assert old.execute("SELECT revision FROM data_state").fetchone() == (revision,)
                 assert old.execute("SELECT digest,png FROM master_photos").fetchone() == (digest, photo)
-                assert raw_reconciliation(old, tables) == raw_row_count, baseline
+                assert raw_reconciliation(old, tables, expected_sources=source_count) == raw_row_count, baseline
         print(f"3 standalone images and restored WAL match all {raw_row_count} raw and audit rows at revision {revision}.")
         print("Recovery manifests, embedded photo SHA-256 and saved theme checked.")
     (raw_articles,) = [name for name in tables if name.endswith(" articles")]
@@ -238,9 +240,9 @@ def main(directory, drive):
     ]:
         (tab,) = [name for name in tables if name[4:].startswith(table_prefix)]
         assert expected in {row[field] for row in rows(tables, tab)}
-    readable_reconciliation(db_path, tables)
-    print(f"{len(tables)} literal, filterable, frozen-header sheets checked, including 43 named source tables and Audit.")
+    readable_reconciliation(db_path, tables, schema)
+    print(f"{len(tables)} literal, filterable, frozen-header sheets checked, including {source_count} named source tables and Audit.")
 
 
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 12)

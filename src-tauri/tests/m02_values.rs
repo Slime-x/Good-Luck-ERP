@@ -1,8 +1,10 @@
-use chrono::NaiveDate;
 use good_luck_footwear_erp::{
     Error,
     calendar::{BusinessDate, Calendar, nepal_today, supported_dates},
     values::{MaterialQuantity, Money, Pairs, cumulative_estimated_margin},
+};
+use time::{
+    Date, OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description,
 };
 
 fn money(paisa: i64) -> Money {
@@ -172,8 +174,8 @@ fn ac02_bs_calendar_matches_published_dates_and_round_trips_every_day() {
         );
     }
     let (start, end) = supported_dates();
-    let mut day = start.ad.parse::<NaiveDate>().unwrap();
-    let last = end.ad.parse::<NaiveDate>().unwrap();
+    let mut day = Date::parse(&start.ad, format_description!("[year]-[month]-[day]")).unwrap();
+    let last = Date::parse(&end.ad, format_description!("[year]-[month]-[day]")).unwrap();
     let mut count = 0;
     while day <= last {
         let ad = BusinessDate::parse(Calendar::Ad, &day.to_string()).unwrap();
@@ -181,7 +183,7 @@ fn ac02_bs_calendar_matches_published_dates_and_round_trips_every_day() {
             BusinessDate::parse(Calendar::Bs, &ad.calendars().bs).unwrap(),
             ad
         );
-        day = day.succ_opt().unwrap();
+        day = day.next_day().unwrap();
         count += 1;
     }
     assert_eq!(count, 7670);
@@ -200,8 +202,8 @@ fn ac02_strict_dates_and_nepal_midnight() {
     ] {
         assert!(BusinessDate::parse(calendar, date).is_err(), "{date}");
     }
-    let before = "2026-07-16T18:14:59.999Z".parse().unwrap();
-    let midnight = "2026-07-16T18:15:00Z".parse().unwrap();
+    let before = OffsetDateTime::parse("2026-07-16T18:14:59.999Z", &Rfc3339).unwrap();
+    let midnight = OffsetDateTime::parse("2026-07-16T18:15:00Z", &Rfc3339).unwrap();
     assert_eq!(nepal_today(before).to_string(), "2026-07-16");
     assert_eq!(nepal_today(midnight).to_string(), "2026-07-17");
     let next = "2026-07-17".parse::<BusinessDate>().unwrap();

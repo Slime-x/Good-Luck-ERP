@@ -9,6 +9,7 @@ import { npr } from '../opening/posting'
 type Review = {
   summary: ReactNode
   confirmation?: string
+  confirmations?: string[]
   commit: (id: string, confirmed: boolean) => Promise<Posting>
 }
 
@@ -26,7 +27,7 @@ export function CorrectionEditor({
   onPosted: (posting: Posting) => void
 }) {
   const [review, setReview] = useState<Review & { id: string }>()
-  const [confirmed, setConfirmed] = useState(false)
+  const [checked, setChecked] = useState<string[]>([])
   const heading = useRef<HTMLHeadingElement>(null)
   const refresh = useDataRefresh()
   useEffect(() => {
@@ -41,7 +42,7 @@ export function CorrectionEditor({
       submitLabel={review ? 'Confirm correction' : 'Review correction'}
       onEdit={() => {
         setReview(undefined)
-        setConfirmed(false)
+        setChecked([])
       }}
       review={
         review && (
@@ -50,16 +51,25 @@ export function CorrectionEditor({
               Review historical correction
             </h3>
             {review.summary}
-            {review.confirmation && (
-              <label className="flex gap-2 text-sm">
+            {[
+              ...(review.confirmation ? [review.confirmation] : []),
+              ...(review.confirmations ?? []),
+            ].map((label) => (
+              <label key={label} className="flex gap-2 text-sm">
                 <input
                   type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
+                  checked={checked.includes(label)}
+                  onChange={(event) =>
+                    setChecked(
+                      event.target.checked
+                        ? [...checked, label]
+                        : checked.filter((item) => item !== label),
+                    )
+                  }
                 />
-                {review.confirmation}
+                {label}
               </label>
-            )}
+            ))}
           </div>
         )
       }
@@ -68,9 +78,30 @@ export function CorrectionEditor({
           setReview({ ...(await prepare(form)), id: requestId() })
           return
         }
-        if (review.confirmation && !confirmed)
-          throw new Error(review.confirmation)
-        const result = await review.commit(review.id, confirmed)
+        const required = [
+          ...(review.confirmation ? [review.confirmation] : []),
+          ...(review.confirmations ?? []),
+        ]
+        if (!required.every((label) => checked.includes(label)))
+          throw new Error('Confirm each reviewed effect before posting.')
+        let result: Posting
+        try {
+          result = await review.commit(
+            review.id,
+            !!review.confirmation && checked.includes(review.confirmation),
+          )
+        } catch (error) {
+          if (
+            typeof error === 'object' &&
+            error &&
+            'code' in error &&
+            error.code === 'staleRevision'
+          ) {
+            setReview(undefined)
+            setChecked([])
+          }
+          throw error
+        }
         refresh()
         onDismiss()
         onPosted(result)
@@ -79,9 +110,9 @@ export function CorrectionEditor({
   )
 }
 
-type Change = {
+export type CorrectionVersion = {
   source: Source
-  operation: 'void' | 'reverse' | 'metadata' | 'receiptVoid' | 'receiptEdit'
+  operation: keyof typeof changeNames
   effectiveCash: string | null
 }
 const changeNames = {
@@ -90,12 +121,17 @@ const changeNames = {
   metadata: 'Method or note corrected',
   receiptVoid: 'Receipt voided',
   receiptEdit: 'Receipt amount corrected',
+  receiptDate: 'Receipt date corrected',
+  dispatchEdit: 'Dispatch corrected',
+  refundVoid: 'Duplicate refund entry voided',
+  refundEdit: 'Refund entry corrected',
+  returnReplay: 'Return reconciled',
 }
 
 export function useCorrectionHistory(eventId: string) {
   return useQuery(
     useCallback(
-      () => invoke<Change[]>('correction_history', { eventId }),
+      () => invoke<CorrectionVersion[]>('correction_history', { eventId }),
       [eventId],
     ),
   )
@@ -118,7 +154,7 @@ export function CorrectionHistory({
                 'Reason',
                 'Effective date (AD)',
                 'Recorded at (UTC)',
-                'Effective receipt cash',
+                'Effective cash',
               ]}
             >
               {query.data.map(({ source, operation, effectiveCash }) => (

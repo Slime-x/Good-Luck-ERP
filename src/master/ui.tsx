@@ -142,7 +142,7 @@ export function Details({
   entries,
   className,
 }: {
-  entries: [string, ReactNode][]
+  entries: readonly (readonly [string, ReactNode])[]
   className?: string
 }) {
   return (

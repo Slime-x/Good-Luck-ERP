@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MasterProvider } from '../master/data'
 import { database } from '../native/database'
+import { historical } from '../native/historical'
 import { master, type MasterRecord } from '../native/master'
 import {
   openingInventory,
@@ -124,26 +125,73 @@ it('selects a customer by keyboard and posts an opening only after reviewing and
 
 it('keeps correction identity and reason and preserves an explicit zero cost', async () => {
   const user = userEvent.setup()
-  vi.spyOn(openingInventory, 'accountHistory').mockResolvedValue([initial])
-  const write = vi.spyOn(openingInventory, 'write').mockResolvedValue(posting)
-  vi.spyOn(database, 'convertDate').mockResolvedValue(date)
+  vi.spyOn(openingInventory, 'accountHistory').mockResolvedValue([
+    { ...initial, historicalCost: '50.00' },
+  ])
+  const write = vi
+    .spyOn(historical.customerOpening, 'commit')
+    .mockResolvedValue(posting)
+  vi.spyOn(historical.customerOpening, 'preview').mockResolvedValue({
+    origin: { databaseId: 'synthetic', restoreGeneration: 3 },
+    dataRevision: '11',
+    review: [1, 2],
+    reference: posting.reference,
+    businessDate: date.ad,
+    amountBefore: initial.amount,
+    amountAfter: initial.amount,
+    historicalCostBefore: '50.00',
+    historicalCostAfter: '0.00',
+    accounting: {
+      outstandingBefore: initial.amount,
+      outstandingAfter: initial.amount,
+      advanceBefore: '0',
+      advanceAfter: '0',
+      estimatedMarginChange: '0',
+      affectedManualReceipts: [],
+      approvedAdvanceChanges: [],
+      allocationChanges: [],
+    },
+  })
   render(<AccountHistory party={customer} locations={[location]} />)
   await user.click(
     await screen.findByRole('button', { name: 'Correct opening balance' }),
   )
   const dialog = within(screen.getByRole('dialog'))
-  await user.type(dialog.getByLabelText(/Historical production cost/), '0')
+  await user.click(dialog.getByText('Correct documented historical cost'))
+  await user.clear(dialog.getByLabelText('Corrected historical cost (NPR)'))
+  await user.type(dialog.getByLabelText('Corrected historical cost (NPR)'), '0')
+  await user.type(
+    dialog.getByLabelText('Historical cost correction reason'),
+    'Verified nil cost',
+  )
+  await user.type(
+    dialog.getByLabelText('Historical cost evidence'),
+    'Synthetic record 122',
+  )
   await user.type(dialog.getByLabelText('Correction reason'), 'Paper tally')
-  await user.click(dialog.getByRole('button', { name: 'Review entry' }))
-  expect(await dialog.findByText('NPR 0.00')).toBeVisible()
-  await user.click(dialog.getByRole('checkbox'))
-  await user.click(dialog.getByRole('button', { name: 'Confirm and post' }))
-  expect(write.mock.calls[0]?.[0].change).toMatchObject({
-    operation: 'correctOpening',
-    eventId: 'opening',
-    expectedRevision: '9',
-    reason: 'Paper tally',
-    line: { historicalCost: '0' },
+  await user.click(dialog.getByRole('button', { name: 'Review correction' }))
+  expect(await dialog.findByText('NPR 50.00 → NPR 0.00')).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'Confirm correction' }))
+  expect(write).not.toHaveBeenCalled()
+  await user.click(
+    dialog.getByRole('checkbox', { name: /historical cost change/ }),
+  )
+  await user.click(dialog.getByRole('button', { name: 'Confirm correction' }))
+  expect(write.mock.calls[0]?.[0]).toMatchObject({
+    expectedDataRevision: '11',
+    origin: { databaseId: 'synthetic', restoreGeneration: 3 },
+    review: [1, 2],
+    confirmHistoricalCost: true,
+    draft: {
+      openingId: 'opening',
+      expectedOpeningRevision: '9',
+      reason: 'Paper tally',
+      costCorrection: {
+        amount: '0',
+        reason: 'Verified nil cost',
+        evidence: 'Synthetic record 122',
+      },
+    },
   })
 })
 

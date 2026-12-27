@@ -232,7 +232,7 @@ def main():
     parser.add_argument("--same-records-as", type=Path, help="Compare source rows with a second SQLite image")
     args = parser.parse_args()
     with sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        assert db.execute("PRAGMA user_version").fetchall() == [(12,)]
+        assert db.execute("PRAGMA user_version").fetchone() in ((12,), (22,))
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute(

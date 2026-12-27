@@ -4,6 +4,12 @@ import type { CalendarDates } from './database'
 import type { DispatchLineSnapshot, DispatchRecord } from './dispatch'
 import type { Posting, Source } from './opening-inventory'
 import type { ProductionImpact } from './production'
+import type {
+  BoundedReview,
+  CartonShortage,
+  ManualReplacement,
+  Origin,
+} from './historical'
 
 type Intake = {
   position: number
@@ -137,7 +143,11 @@ export type RefundPreview = {
   advanceAfter: string
 }
 
-export type ReturnVoidDraft = { returnId: string; reason: string }
+export type ReturnVoidDraft = {
+  returnId: string
+  reason: string
+  manualReplacements?: ManualReplacement[]
+}
 
 export type ReturnVoidPreview = {
   dataRevision: string
@@ -149,6 +159,7 @@ export type ReturnVoidPreview = {
   advanceAfter: string
   realisedMarginChange: string
   stock: ProductionImpact
+  accounting?: BoundedReview
 }
 
 export type ReturnHistoryRow = {
@@ -173,6 +184,9 @@ export type ReturnRecord = ReturnHistoryRow &
   > & {
     notes: string | null
     legacyReason: string | null
+    originalCredit: string
+    effectiveSellableCostToReverse: string
+    effectiveDamagedCostToRetain: string
   }
 
 export type RefundOption = {
@@ -190,6 +204,7 @@ export type RefundRecord = {
   customerId: string
   customerName: string
   cashOut: string
+  originallyRecordedCashOut?: string
   method: string
   notes: string | null
 }
@@ -233,6 +248,12 @@ export const returns = {
     input: Post<ReturnVoidDraft> & {
       expectedReturnRevision: string
       allowCartonShortage?: boolean
+      accountingReview?: {
+        origin: Origin
+        review: number[]
+        manualReceipts: string[]
+        cartonShortages: CartonShortage[]
+      }
     },
   ) => invoke<Posting>('write_customer_return_void', { input }),
 }

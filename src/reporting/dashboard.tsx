@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { CalendarCoverageNotice } from '../calendar/coverage'
 import { Button } from '../components/ui/button'
 import { useQuery } from '../master/data'
 import { Load, Message } from '../master/ui'
@@ -76,6 +77,7 @@ export function Dashboard({
   }
   return (
     <div className="space-y-6">
+      <CalendarCoverageNotice />
       {restoreNotice && (
         <p
           role="status"

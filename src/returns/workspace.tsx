@@ -181,8 +181,32 @@ export function ReturnDetail({
               ]}
             />
             <CorrectionHistory query={history} />
+            {(record.credit !== record.originalCredit ||
+              record.effectiveSellableCostToReverse !==
+                record.knownSellableCostToReverse ||
+              record.effectiveDamagedCostToRetain !==
+                record.knownDamagedCostToRetain) && (
+              <Section title="Effective return amounts">
+                <Details
+                  entries={[
+                    ['Return credit', npr(record.credit)],
+                    [
+                      'Sellable historical cost reversal',
+                      npr(record.effectiveSellableCostToReverse),
+                    ],
+                    [
+                      'Damaged historical cost retained',
+                      npr(record.effectiveDamagedCostToRetain),
+                    ],
+                  ]}
+                />
+              </Section>
+            )}
             <Section title="Return at posting">
-              <ReturnReview review={record} name={name} />
+              <ReturnReview
+                review={{ ...record, credit: record.originalCredit }}
+                name={name}
+              />
             </Section>
           </div>
         )

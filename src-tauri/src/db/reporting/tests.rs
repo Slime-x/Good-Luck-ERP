@@ -23,7 +23,7 @@ fn ac17_reports_pin_a_read_only_snapshot_even_during_a_write() {
         })
         .unwrap();
     assert_eq!(snapshot.contract_version, 1);
-    assert_eq!(snapshot.schema_version, 12);
+    assert_eq!(snapshot.schema_version, 22);
     assert_eq!(snapshot.data_revision, prior.data_revision);
     assert_eq!(snapshot.data, 1);
     assert_ne!(db.status().unwrap().data_revision, snapshot.data_revision);

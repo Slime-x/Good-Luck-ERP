@@ -24,15 +24,17 @@ export function SupplierTransactionDetail({
   onOpen: (tab: TabId) => void
 }) {
   const query = useSupplierTransaction(id, true)
+  const effective = useSupplierTransaction(id)
   const materials = useList('material')
   const units = useList('unit')
   const ledger = useSupplierLedger(query.data?.[0]?.supplierId ?? undefined)
   const [editing, setEditing] = useState<'correct' | 'void'>()
   const suppliers = useList('supplier')
   return (
-    <Load queries={[query, materials, units, suppliers, ledger]}>
+    <Load queries={[query, effective, materials, units, suppliers, ledger]}>
       {() => {
-        const [record, ...history] = query.data!
+        const [latest, ...history] = query.data!
+        const record = effective.data?.[0] ?? latest
         if (!record) return <Message>Transaction unavailable.</Message>
         const supplier = suppliers.data!.find(
           (row) => row.id === record.supplierId,
@@ -89,6 +91,7 @@ export function SupplierTransactionDetail({
                 ],
                 ['Notes', row.notes],
                 ['Reason', row.source.reason],
+                ['Evidence reference', row.historicalEvidence],
                 ['Posted at (UTC)', row.source.postedAtUtc],
               ]}
             />
@@ -180,21 +183,24 @@ export function SupplierTransactionDetail({
                 onPosted={close}
               />
             )}
-            {history.length > 0 && (
-              <Section title="Transaction audit">
-                {history.map((row) => (
-                  <details
-                    key={row.source.posting.revision}
-                    className="space-y-3"
-                  >
-                    <summary className="cursor-pointer">
-                      Revision {row.source.posting.revision} · {row.action}
-                    </summary>
-                    {details(row)}
-                  </details>
-                ))}
-              </Section>
-            )}
+            {(history.length > 0 ||
+              JSON.stringify(latest?.allocations) !==
+                JSON.stringify(record.allocations)) &&
+              latest && (
+                <Section title="Transaction audit">
+                  {[latest, ...history].map((row) => (
+                    <details
+                      key={row.source.posting.revision}
+                      className="space-y-3"
+                    >
+                      <summary className="cursor-pointer">
+                        Revision {row.source.posting.revision} · {row.action}
+                      </summary>
+                      {details(row)}
+                    </details>
+                  ))}
+                </Section>
+              )}
           </div>
         )
       }}

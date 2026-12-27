@@ -131,12 +131,13 @@ pub(super) fn allocations_relation(db: &Connection) -> Result<&'static str> {
     })
 }
 
-fn effective_dispatch_condition(db: &Connection) -> Result<&'static str> {
-    Ok(if crate::db::migration::version(db)? >= 10 {
-        "AND NOT EXISTS (SELECT 1 FROM dispatch_cancellations AS c
+fn effective_dispatch_condition(db: &Connection) -> Result<String> {
+    Ok(match crate::db::dispatch::revision_ends(db)? {
+        Some(ends) => format!(
+            "AND NOT EXISTS (SELECT 1 FROM {ends} AS c
            WHERE c.dispatch_revision = d.revision AND (?2 IS NULL OR c.revision < ?2))"
-    } else {
-        ""
+        ),
+        None => String::new(),
     })
 }
 
@@ -234,20 +235,34 @@ pub(super) fn funding(
     } else {
         ("0", "original.cash_paisa")
     };
+    let refunds = if crate::db::migration::version(db)? >= 16 {
+        "coalesce((SELECT sum(s.cash_paisa) FROM customer_refund_funding_versions AS s
+           WHERE s.receipt_revision = r.revision AND s.revision = (
+             SELECT max(v.revision) FROM customer_refund_versions AS v
+             WHERE v.refund_revision = s.refund_revision AND (?2 IS NULL OR v.revision < ?2)
+           )), 0)"
+    } else {
+        refunds
+    };
+    let date = super::date_corrections::effective_date_expression(
+        db,
+        "a",
+        "(?2 IS NULL OR c.revision < ?2)",
+    )?;
     let mut query = db.prepare(&format!(
         "WITH cash_source AS (
             SELECT original.revision, {effective_cash} AS cash_paisa
             FROM customer_receipts AS original WHERE original.customer_id = ?1
                 AND (?2 IS NULL OR original.revision < ?2)
          )
-         SELECT r.revision, e.event_id, e.reference, a.business_date, r.cash_paisa,
+         SELECT r.revision, e.event_id, e.reference, {date} AS effective_date, r.cash_paisa,
             r.cash_paisa - coalesce(sum(x.cash_paisa), 0) - {refunds}
          FROM cash_source AS r JOIN audit_log AS a USING (revision)
          JOIN posted_events AS e USING (event_id)
          LEFT JOIN {allocations} AS x ON x.receipt_revision = r.revision
             AND (?2 IS NULL OR x.revision < ?2)
          WHERE r.cash_paisa > 0
-         GROUP BY r.revision ORDER BY a.business_date, e.sequence",
+         GROUP BY r.revision ORDER BY effective_date, e.sequence",
     ))?;
     let rows = query.query_map(params![customer.to_string(), before], |row| {
         Ok(Funding {
@@ -296,22 +311,39 @@ pub(super) fn account(
     let mut retained_damage_cost = 0_i128;
     let mut unknown_return_pairs = 0_i128;
     if has_returns {
-        let mut query = db.prepare(
-            "SELECT f.cash_paisa FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
-             WHERE r.customer_id = ?1 AND (?2 IS NULL OR f.revision < ?2)",
+        let refund_amount = crate::db::returns::refunds::amount_expression(
+            db,
+            "f",
+            "(?2 IS NULL OR v.revision < ?2)",
         )?;
+        let mut query = db.prepare(&format!(
+            "SELECT {refund_amount} FROM customer_refunds AS f JOIN customer_returns AS r ON r.revision = f.return_revision
+             WHERE r.customer_id = ?1 AND (?2 IS NULL OR f.revision < ?2)",
+        ))?;
         for amount in query.query_map(params![customer.to_string(), before], |row| {
             row.get::<_, i64>(0)
         })? {
             actual_refunds += i128::from(amount?);
         }
-        let mut query = db.prepare(
-            "SELECT l.credit_paisa, l.cost_per_pair_paisa, l.packed_pairs, l.unpacked_pairs, l.damaged_pairs
+        let (credit, cost) = if crate::db::migration::version(db)? >= 15 {
+            (
+                "l.credit_paisa + coalesce((SELECT sum(x.amount_paisa) FROM customer_return_replay AS x
+                  WHERE x.return_revision = l.revision AND x.line_position = l.position AND x.kind = 'line'
+                    AND (?2 IS NULL OR x.revision < ?2)), 0)",
+                "l.cost_per_pair_paisa + coalesce((SELECT sum(x.cost_paisa) FROM customer_return_replay AS x
+                  WHERE x.return_revision = l.revision AND x.line_position = l.position AND x.kind = 'line'
+                    AND (?2 IS NULL OR x.revision < ?2)), 0)",
+            )
+        } else {
+            ("l.credit_paisa", "l.cost_per_pair_paisa")
+        };
+        let mut query = db.prepare(&format!(
+            "SELECT {credit}, {cost}, l.packed_pairs, l.unpacked_pairs, l.damaged_pairs
              FROM customer_return_lines AS l JOIN customer_returns AS r USING (revision)
              WHERE r.customer_id = ?1 AND (?2 IS NULL OR r.revision < ?2)
                 AND NOT EXISTS (SELECT 1 FROM customer_return_voids AS v WHERE v.return_revision = r.revision
                      AND (?2 IS NULL OR v.revision < ?2))",
-        )?;
+        ))?;
         let mut rows = query.query(params![customer.to_string(), before])?;
         while let Some(row) = rows.next()? {
             return_credits += i128::from(row.get::<_, i64>(0)?);

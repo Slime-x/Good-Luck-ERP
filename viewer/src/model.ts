@@ -1,4 +1,8 @@
-import { contract } from './contract.generated'
+import {
+  contract,
+  legacyTableCount,
+  supportedContracts,
+} from './contract.generated'
 import {
   ImportBudget,
   integer,
@@ -10,6 +14,11 @@ import {
 
 export type Table = keyof typeof contract
 export const tables = Object.keys(contract) as Table[]
+export type SupportedSchema = keyof typeof supportedContracts
+export const isSupportedSchema = (schema: number): schema is SupportedSchema =>
+  Object.hasOwn(supportedContracts, schema)
+export const tablesFor = (schema: SupportedSchema) =>
+  schema === 12 ? tables.slice(0, legacyTableCount) : tables
 type Column<T extends Table> = (typeof contract)[T]['columns'][number]
 type Value = string | bigint | null
 export type Row<T extends Table> = {

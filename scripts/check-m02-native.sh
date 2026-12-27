@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-release="$PWD/src-tauri/target/release/good-luck-footwear-erp"
+release=${GLF_M02_RELEASE_BINARY:-"$PWD/src-tauri/target/release/good-luck-footwear-erp"}
 development="$PWD/src-tauri/target/debug/good-luck-footwear-erp"
 xvfb=${GLF_M02_XVFB:-Xvfb}
 registry=${GLF_M02_ATSPI_REGISTRY:-/usr/lib/at-spi2-registryd}
@@ -56,6 +56,7 @@ expect_window() {
   for ((attempt = 0; attempt < ${GLF_M02_WINDOW_ATTEMPTS:-50}; attempt++)); do
     current=$("$probe/window-tree" "$app_pid" 2>/dev/null || true)
     if rg -q "$expected" <<<"$current"; then return; fi
+    if rg -q '^heading M14c synthetic corrections and recovery failed$' <<<"$current"; then break; fi
     if rg -q 'heading (Database|Dispatch|Accounting( review)?|Returns and corrections|Wage and settlement|M09 review|Supplier and material|M10 review|M11 reporting|M11 document|M11 independent|M11 performance|M12 artifact|M12 independent|M12 performance|M12 fault) IPC check failed' <<<"$current"; then break; fi
     sleep .2
   done
@@ -86,6 +87,42 @@ source scripts/fixtures/m09-workspace.sh
 source scripts/fixtures/m09e-workspace.sh
 source scripts/fixtures/m10-workspace.sh
 source scripts/fixtures/m10e-workspace.sh
+
+if [[ ${1:-} == --m14c ]]; then
+  source scripts/fixtures/m14c-workspace.sh
+  check_m14c "$2"
+  exit
+fi
+
+if [[ ${1:-} == --m14d-install ]]; then
+  source scripts/fixtures/m14d-install.sh
+  check_m14d_install "$2" "$3" "$4"
+  exit
+fi
+
+if [[ ${1:-} == --m14d-documents ]]; then
+  source scripts/fixtures/m14d-install.sh
+  check_m14d_documents "$2"
+  exit
+fi
+
+if [[ ${1:-} == --m14e-transfer ]]; then
+  source scripts/fixtures/m14e-transfer.sh
+  check_m14e_transfer "$2"
+  exit
+fi
+
+if [[ ${1:-} == --m14e-transfer-failure ]]; then
+  source scripts/fixtures/m14e-transfer.sh
+  check_m14e_transfer_failure
+  exit
+fi
+
+if [[ ${1:-} == --m14e-correction-dialogs ]]; then
+  source scripts/fixtures/m14e-correction-dialogs.sh
+  check_m14e_correction_dialogs "$2"
+  exit
+fi
 
 seed_native_ipc() {
   if [[ -z ${server_pid:-} ]]; then
@@ -176,7 +213,7 @@ seed_accounting_review() {
   wait "$app_pid" 2>/dev/null || true
   local review_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
   python3 scripts/check-m07-reconciliation.py "$review_dir/erp.sqlite3"
-  local -a snapshots=("$review_dir"/backups/erp-v0012-*.sqlite3)
+  local -a snapshots=("$review_dir"/backups/erp-v0022-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m07-reconciliation.py "${snapshots[0]}"
 }
@@ -232,7 +269,7 @@ if [[ ${1:-} == --m09e ]]; then
   expect_window '^heading M09 review IPC snapshot checks passed$'
   kill "$app_pid"
   wait "$app_pid" 2>/dev/null || true
-  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0012-*.sqlite3)
+  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0022-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m09-reconciliation.py "${snapshots[0]}" final
   exit
@@ -310,8 +347,8 @@ JS
     artifact_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
     test "$(sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'PRAGMA journal_mode;')" = wal
     read_app | rg 'M12 synthetic baseline|Fiscal reference'
-    python3 scripts/check-m12e-reconciliation.py "$artifact_dir" "$probe/external/Good Luck Footwear Recovery"
-    python3 scripts/check-m12e-office.py "$artifact_dir" "$probe/office"
+    python3 scripts/check-m12e-reconciliation.py "$artifact_dir" "$probe/external/Good Luck Footwear Recovery" 22
+    python3 scripts/check-m12e-office.py "$artifact_dir" "$probe/office" 22
     exit
   fi
   if [[ $1 == --m12e-perf ]]; then
@@ -388,7 +425,7 @@ if [[ ${1:-} == --m12a-ipc || ${1:-} == --m12c-ipc || ${1:-} == --m12d-ipc || ${
   launch "$development" m12a-ipc
   expect_window '^heading M12 artifact IPC checks passed$'
   artifact_dir="$XDG_DATA_HOME/com.goodluckfootwear.erp/database"
-  images=("$artifact_dir"/backups/erp-v0012-*.sqlite3 "$artifact_dir"/recovery/backup-????????-????-????-????-????????????/database.sqlite3)
+  images=("$artifact_dir"/backups/erp-v0022-*.sqlite3 "$artifact_dir"/recovery/backup-????????-????-????-????-????????????/database.sqlite3)
   test "${#images[@]}" -eq 2
   test "$(sqlite3 -readonly "$artifact_dir/erp.sqlite3" 'PRAGMA journal_mode;')" = wal
   for image in "${images[@]}"; do
@@ -547,7 +584,7 @@ if [[ ${1:-} == --m10e || ${1:-} == --m10e-seed ]]; then
   expect_window '^heading M10 review IPC snapshot checks passed$'
   kill "$app_pid"
   wait "$app_pid" 2>/dev/null || true
-  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0012-*.sqlite3)
+  snapshots=("$(dirname "$ipc_db")"/backups/erp-v0022-*.sqlite3)
   test "${#snapshots[@]}" -eq 1
   python3 scripts/check-m10-reconciliation.py "${snapshots[0]}" final --same-records-as "$ipc_db"
   exit
@@ -691,8 +728,16 @@ if [[ ${1:-} == --m08a-ipc ]]; then
 fi
 
 if [[ ${1:-} == --m08e-receipt ]]; then
-  seed_native_ipc
-  seed_accounting_ipc m08e-receipt-review
+  if [[ ${2:-} ]]; then
+    test "$(sqlite3 -readonly "$2" "PRAGMA user_version; SELECT revision FROM data_state; SELECT name FROM customers;")" = $'22\n10\nSynthetic M07 buyer'
+    profile m08e-receipt-review
+    accounting_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
+    mkdir -p "$(dirname "$accounting_db")"
+    cp "$2" "$accounting_db"
+  else
+    seed_native_ipc
+    seed_accounting_ipc m08e-receipt-review
+  fi
   check_manual_receipt_correction
   exit
 fi
@@ -795,7 +840,7 @@ launch "$release" release
 first_pid=$app_pid
 expect_window '^heading Overview$'
 release_db="$XDG_DATA_HOME/com.goodluckfootwear.erp/database/erp.sqlite3"
-test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'12\n0'
+test "$(sqlite3 -readonly "$release_db" 'PRAGMA user_version; SELECT revision FROM data_state;')" = $'22\n0'
 launch "$release" locked
 expect_window '^heading Unable to open the ERP database$'
 expect_window 'database is in use'

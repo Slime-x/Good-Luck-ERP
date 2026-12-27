@@ -1,11 +1,13 @@
+mod historical;
 pub(super) mod ledger;
+mod opening_corrections;
 pub(super) mod records;
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
@@ -21,8 +23,14 @@ use crate::{
     values::{MaterialQuantity, Money},
 };
 
+pub use historical::{HistoricalSupplierDraft, HistoricalSupplierPreview, HistoricalSupplierWrite};
 pub(super) use ledger::guard_opening;
+pub use ledger::replay::{SupplierAllocationChange, SupplierManualReplacement, SupplierReplay};
 pub use ledger::{Advance, MaterialsOverview, Obligation, SupplierBalance, SupplierQuery};
+pub use opening_corrections::{
+    SupplierOpeningCorrectionDraft, SupplierOpeningCorrectionPreview,
+    SupplierOpeningCorrectionWrite,
+};
 pub(super) use records::verify_state;
 pub use records::{Allocation, MaterialLine, SupplierMaterialRecord, TransactionQuery};
 
@@ -94,7 +102,7 @@ pub enum Pricing {
     TotalOnly { total: Money },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AllocationInput {
     pub obligation_id: Uuid,
@@ -268,6 +276,17 @@ fn prepare(
     event_id: Uuid,
     sequence: i64,
 ) -> Result<Effect> {
+    prepare_material(db, draft, revision, event_id, sequence, false)
+}
+
+fn prepare_material(
+    db: &Connection,
+    draft: &SupplierMaterialDraft,
+    revision: i64,
+    event_id: Uuid,
+    sequence: i64,
+    historical: bool,
+) -> Result<Effect> {
     let previous = match &draft.change {
         Change::Post { .. } => None,
         Change::Correct {
@@ -283,7 +302,7 @@ fn prepare(
             if previous.action == "void" {
                 return Err(Error::EventUnavailable);
             }
-            if previous.source.business_date != draft.business_date.to_string() {
+            if !historical && previous.source.business_date != draft.business_date.to_string() {
                 return Err(Error::SupplierDependency(
                     "Keep the original business date when correcting or voiding this record.",
                 ));
@@ -311,7 +330,9 @@ fn prepare(
             revision,
             kind == Kind::Purchase && previous.is_none(),
         )?;
-        ledger::guard_later_finance(db, id, revision, draft.business_date, sequence)?;
+        if !historical {
+            ledger::guard_later_finance(db, id, revision, draft.business_date, sequence)?;
+        }
     }
     let mut effect = Effect {
         kind,
@@ -403,14 +424,16 @@ fn prepare(
             allocation,
         }) => {
             let amount = positive_amount(*amount)?;
-            let account = ledger::load(
-                db,
-                *supplier_id,
-                revision - 1,
-                Some((draft.business_date, sequence)),
-                Some(event_id),
-            )?;
-            effect.allocations = account.payment(event_id, revision, amount, allocation)?;
+            if !historical {
+                let account = ledger::load(
+                    db,
+                    *supplier_id,
+                    revision - 1,
+                    Some((draft.business_date, sequence)),
+                    Some(event_id),
+                )?;
+                effect.allocations = account.payment(event_id, revision, amount, allocation)?;
+            }
             effect.amount = Some(amount);
             effect.method = Some(
                 normalized_text(Some(method), 80)?
@@ -427,14 +450,17 @@ fn prepare(
             notes,
         }) => {
             let amount = positive_amount(*amount)?;
-            let account = ledger::load(
-                db,
-                *supplier_id,
-                revision - 1,
-                Some((draft.business_date, sequence)),
-                Some(event_id),
-            )?;
-            effect.allocations = vec![account.apply_advance(*payment_id, *purchase_id, amount)?];
+            if !historical {
+                let account = ledger::load(
+                    db,
+                    *supplier_id,
+                    revision - 1,
+                    Some((draft.business_date, sequence)),
+                    Some(event_id),
+                )?;
+                effect.allocations =
+                    vec![account.apply_advance(*payment_id, *purchase_id, amount)?];
+            }
             effect.amount = Some(amount);
             notes
         }
@@ -520,7 +546,7 @@ impl Database {
         let receipt = self.write_and_read(
             input.request_id,
             &(REQUEST_KIND, input),
-            Utc::now,
+            OffsetDateTime::now_utc,
             |tx, revision, now| {
                 if expected != revision - 1 {
                     return Err(Error::StaleRevision);

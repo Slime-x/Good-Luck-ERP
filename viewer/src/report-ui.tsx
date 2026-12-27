@@ -241,6 +241,7 @@ const groups = {
   ],
   reports: [
     ['sales', 'Sales and dispatches'],
+    ['correctionHistory', 'Correction history'],
     ['customerActivity', 'Customer ledger'],
     ['supplierActivity', 'Supplier ledger'],
     ['regions', 'Regional balances'],

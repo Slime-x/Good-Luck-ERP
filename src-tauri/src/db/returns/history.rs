@@ -39,13 +39,16 @@ pub struct ReturnRecord {
     pub known_damaged_cost_to_retain: Money,
     pub pairs_with_unknown_cost: Pairs,
     pub accounting: ReturnAccounting,
+    pub original_credit: Money,
+    pub effective_sellable_cost_to_reverse: Money,
+    pub effective_damaged_cost_to_retain: Money,
 }
 
 const RETURN_HEADERS: &str = "
 SELECT e.event_id, e.reference, a.revision, coalesce(v.revision,a.revision),
        a.business_date, w.posted_at_utc, va.reason,
        r.customer_id, c.name, de.event_id, de.reference,
-       (SELECT sum(credit_paisa) FROM customer_return_lines WHERE revision = r.revision),
+       (SELECT sum(credit_paisa) FROM effective_return_lines WHERE revision = r.revision),
        v.revision IS NOT NULL, r.request
 FROM customer_returns AS r JOIN audit_log AS a USING (revision)
 JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
@@ -102,6 +105,13 @@ impl Database {
             header.source.business_date.parse()?,
             &input.draft,
         )?;
+        let (sellable_cost, damaged_cost) = db.query_row(
+            "SELECT coalesce(sum(cost_per_pair_paisa * (packed_pairs + unpacked_pairs)),0),
+                    coalesce(sum(cost_per_pair_paisa * damaged_pairs),0)
+             FROM effective_return_lines WHERE revision = ?1",
+            [revision],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         let legacy_reason = match input.draft.source {
             ReturnIntake::Legacy { reason, .. } => Some(reason),
             ReturnIntake::Linked { .. } => None,
@@ -115,6 +125,9 @@ impl Database {
             known_damaged_cost_to_retain: plan.retained_cost,
             pairs_with_unknown_cost: plan.unknown_cost,
             accounting: plan.accounting,
+            original_credit: plan.credit,
+            effective_sellable_cost_to_reverse: Money::from_paisa(sellable_cost),
+            effective_damaged_cost_to_retain: Money::from_paisa(damaged_cost),
         })
     }
 
@@ -123,7 +136,7 @@ impl Database {
         let original: i64 = db
             .query_row(
                 "SELECT d.revision FROM dispatches AS d JOIN audit_log AS a USING (revision)
-             WHERE a.event_id = ?1",
+             WHERE a.event_id = ?1 ORDER BY d.revision DESC LIMIT 1",
                 [event_id.to_string()],
                 |row| row.get(0),
             )
@@ -132,17 +145,20 @@ impl Database {
         if !crate::db::dispatch::is_effective(&db, original, i64::MAX)? {
             return Err(Error::EventUnavailable);
         }
-        let mut query = db.prepare(
-            "SELECT coalesce(sum(l.packed_pairs + l.unpacked_pairs + l.damaged_pairs), 0)
-             FROM dispatch_lines AS d
-             LEFT JOIN customer_returns AS r ON r.dispatch_revision = d.revision
-                AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = r.revision)
-             LEFT JOIN customer_return_lines AS l ON l.revision = r.revision AND l.dispatch_position = d.position
-             WHERE d.revision = ?1 GROUP BY d.position ORDER BY d.position",
+        let returned = crate::db::dispatch::history::previously_returned(&db, original, i64::MAX)?;
+        let lines: i64 = db.query_row(
+            "SELECT line_count FROM dispatches WHERE revision = ?1",
+            [original],
+            |row| row.get(0),
         )?;
-        let quantities =
-            query.query_map(params![original], |row| Ok(Pairs::from_pairs(row.get(0)?)))?;
-        Ok(quantities.collect::<rusqlite::Result<_>>()?)
+        Ok((1..=lines)
+            .map(|position| {
+                returned
+                    .get(&position)
+                    .copied()
+                    .unwrap_or(Pairs::from_pairs(0))
+            })
+            .collect())
     }
 }
 
@@ -165,6 +181,7 @@ pub struct RefundRecord {
     pub customer_id: Uuid,
     pub customer_name: String,
     pub cash_out: Money,
+    pub originally_recorded_cash_out: Money,
     pub method: String,
     pub notes: Option<String>,
 }
@@ -180,20 +197,17 @@ impl Database {
              FROM customer_returns AS r JOIN audit_log AS a USING (revision)
              JOIN posted_events AS e USING (event_id)
              WHERE r.customer_id = ?1
-               AND EXISTS (SELECT 1 FROM customer_return_advances WHERE revision = r.revision)
                AND NOT EXISTS (SELECT 1 FROM customer_return_voids WHERE return_revision = r.revision)
              ORDER BY a.business_date DESC, e.sequence DESC",
         )?;
-        let mut receipts = db
-            .prepare("SELECT receipt_revision FROM customer_return_advances WHERE revision = ?1")?;
         let mut rows = query.query([customer.to_string()])?;
         let mut options = Vec::new();
         while let Some(row) = rows.next()? {
             let revision = row.get(0)?;
             let mut available = Money::from_paisa(0);
-            for receipt in receipts.query_map([revision], |r| r.get(0))? {
+            for receipt in super::refunds::funding_sources(&db, revision, before)? {
                 available = available.checked_add(super::refunds::available_lot(
-                    &db, receipt?, revision, before,
+                    &db, receipt, revision, before,
                 )?)?;
             }
             if available.paisa() > 0 {
@@ -215,10 +229,12 @@ impl Database {
         customer: Option<Uuid>,
     ) -> Result<Vec<RefundRecord>> {
         let db = self.connection()?;
-        let mut query = db.prepare(
-            "SELECT e.event_id, e.reference, a.revision, a.revision, a.business_date,
+        let amount = super::refunds::amount_expression(&db, "f", "1")?;
+        let mut query = db.prepare(&format!(
+            "SELECT e.event_id, e.reference, a.revision,
+                (SELECT max(revision) FROM audit_log WHERE event_id = e.event_id), a.business_date,
                 w.posted_at_utc, a.reason, ra.event_id, re.reference, r.customer_id,
-                c.name, f.cash_paisa, f.request
+                c.name, {amount}, f.request, f.cash_paisa
              FROM customer_refunds AS f JOIN audit_log AS a USING (revision)
              JOIN write_requests AS w USING (revision) JOIN posted_events AS e USING (event_id)
              JOIN customer_returns AS r ON r.revision = f.return_revision
@@ -227,7 +243,7 @@ impl Database {
              JOIN customers AS c ON c.id = r.customer_id
              WHERE (?1 IS NULL OR a.event_id = ?1) AND (?2 IS NULL OR c.id = ?2)
              ORDER BY a.business_date DESC, e.sequence DESC",
-        )?;
+        ))?;
         let mut rows = query.query(params![
             event_id.map(|id| id.to_string()),
             customer.map(|id| id.to_string())
@@ -246,6 +262,7 @@ impl Database {
                 customer_id: uuid_column(row, 9)?,
                 customer_name: row.get(10)?,
                 cash_out: Money::from_paisa(row.get(11)?),
+                originally_recorded_cash_out: Money::from_paisa(row.get(13)?),
                 method: refund.draft.method,
                 notes: refund.draft.notes,
             });

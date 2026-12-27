@@ -31,6 +31,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::database_status,
             commands::convert_date,
+            commands::calendar_coverage,
             commands::get_fiscal_policy,
             commands::set_fiscal_policy,
             commands::create_database_snapshot,
@@ -114,6 +115,22 @@ fn main() {
             commands::receipt_metadata_history,
             commands::preview_receipt_cash_correction,
             commands::write_receipt_cash_correction,
+            commands::historical::preview_dispatch_edit,
+            commands::historical::write_dispatch_edit,
+            commands::historical::dispatch_versions,
+            commands::historical::preview_historical_dispatch,
+            commands::historical::write_historical_dispatch,
+            commands::historical::preview_receipt_date_correction,
+            commands::historical::write_receipt_date_correction,
+            commands::historical::preview_refund_correction,
+            commands::historical::write_refund_correction,
+            commands::historical::refund_correction_sources,
+            commands::historical::preview_customer_opening_correction,
+            commands::historical::write_customer_opening_correction,
+            commands::historical::preview_supplier_opening_correction,
+            commands::historical::write_supplier_opening_correction,
+            commands::historical::preview_historical_supplier_correction,
+            commands::historical::write_historical_supplier_correction,
         ])
         .setup(|app| {
             let database = app
